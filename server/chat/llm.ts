@@ -88,7 +88,7 @@ export interface AssistantRun {
  * Returns the messages appended to the conversation.
  */
 export async function runChat({
-  cfg, chatId, store, tools, hub, emit, signal, historyFromSeq = null, unattended = false,
+  cfg, chatId, store, tools, mcpServers = null, hub, emit, signal, historyFromSeq = null, unattended = false,
   // The catalog entry `cfg` was built from, recorded on each assistant round; null with no catalog.
   entryId = null,
   // (call) => Promise<'allow' | 'always' | 'deny'>. Asked for each call the
@@ -107,7 +107,7 @@ export async function runChat({
   // short message. null for an ordinary chat.
   assistant = null
 }: {
-  cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
+  cfg: Config; chatId: string; store: Store; tools: ToolDef[]; mcpServers?: string[] | null; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
   assistant?: AssistantRun | null;
@@ -118,7 +118,7 @@ export async function runChat({
   // Built once per turn, so every round of it sends the same system bytes.
   // Server-level MCP guidance (call order, when to prefer one tool over
   // another) rides along after the harness block.
-  const instructions = hub?.instructionsBlock?.();
+  const instructions = hub?.instructionsBlock?.(mcpServers);
   const harness = harnessBlock({
     maxRounds, hasTools: tools.length > 0, timeZone: cfg.timezone,
     canAsk: tools.some((t) => t.function?.name === ASK_USER)

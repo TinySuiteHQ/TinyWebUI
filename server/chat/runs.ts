@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
-import { effectiveConfig, findEntry, takesImages, thinkingFor, usesTools } from '../config/models.ts';
+import { effectiveConfig, findEntry, mcpServersOf, takesImages, thinkingFor, usesTools } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
 import { logger } from '../log.ts';
 import { EVENT, ERROR_KIND } from '../../shared/events.ts';
@@ -267,11 +267,18 @@ export function createRuns(app: RunsApp) {
         ].filter(Boolean).join('\n\n') };
         // A model its admin set to no tools gets none, whatever the person's role allows.
         // react is an assistant thread's alone; an assistant gets only the tools it names.
+        // A model scoped to some MCP servers gets only their tools, plus the built-ins.
         const serverOf = (name: string) => app.hub.serverOf(name);
+        const mcpServers = mcpServersOf(entry);
         const offered = usesTools(entry)
-          ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT)) : [];
+          ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT))
+            .filter((t) => {
+              if (!mcpServers) return true;
+              const server = serverOf(t.function.name);
+              return server === null || mcpServers.includes(server);
+            }) : [];
         await runChat({
-          cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
+          cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, mcpServers, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
           assistant: assistant && {
             policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
             replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null
