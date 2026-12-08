@@ -8,7 +8,7 @@
  */
 import { computed, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
-import { useViewer } from '../../stores/viewer.ts';
+import { useViewer, isPictureMime, outputUrl } from '../../stores/viewer.ts';
 import Icon from '../../ui/Icon.vue';
 import Modal from '../../ui/Modal.vue';
 import Markdown from '../Markdown.vue';
@@ -21,6 +21,7 @@ const ext = computed(() => /\.[^.]+$/.exec(item.value.name.toLowerCase())?.[0] ?
 const mode = computed<'image' | 'pdf' | 'markdown' | 'text'>(() => {
   const it = item.value;
   if (it.kind === 'image') return 'image';
+  if (it.kind === 'output' && isPictureMime(it.mime)) return 'image';
   if (it.kind === 'document' && ext.value === '.pdf') return 'pdf';
   return ext.value === '.md' || ext.value === '.markdown' ? 'markdown' : 'text';
 });
@@ -29,7 +30,16 @@ const PLAIN = new Set(['', '.txt', '.md', '.markdown', '.csv', '.tsv', '.json', 
 const extracted = computed(() => item.value.kind === 'document' && mode.value === 'text' && !PLAIN.has(ext.value));
 
 const original = computed(() => (item.value.kind === 'document' ? `/api/documents/${encodeURIComponent(item.value.id)}/original` : ''));
-const download = computed(() => (item.value.kind === 'image' ? item.value.src : original.value));
+const download = computed(() => {
+  const it = item.value;
+  if (it.kind === 'image') return it.src;
+  if (it.kind === 'output') return outputUrl(it.id, true);
+  return original.value;
+});
+const picture = computed(() => {
+  const it = item.value;
+  return it.kind === 'image' ? it.src : it.kind === 'output' ? outputUrl(it.id) : '';
+});
 
 // A document's text is fetched when it is the one shown, and only then.
 const text = ref('');
@@ -39,12 +49,19 @@ let request = 0;
 watch(item, async (it) => {
   error.value = '';
   text.value = it.kind === 'text' ? it.text : '';
-  if (it.kind !== 'document' || mode.value === 'pdf') return;
+  if ((it.kind !== 'document' && it.kind !== 'output') || mode.value === 'pdf' || mode.value === 'image') return;
   const mine = ++request;
   loading.value = true;
   try {
-    const doc = await api.get(`/api/documents/${encodeURIComponent(it.id)}`);
-    if (mine === request) text.value = String(doc.content ?? '');
+    let content: string;
+    if (it.kind === 'output') {
+      const res = await fetch(outputUrl(it.id), { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(res.status === 404 ? 'it is no longer there' : `HTTP ${res.status}`);
+      content = await res.text();
+    } else {
+      content = String((await api.get(`/api/documents/${encodeURIComponent(it.id)}`)).content ?? '');
+    }
+    if (mine === request) text.value = content;
   } catch (err) {
     if (mine === request) error.value = `Couldn't open ${it.name}: ${err.message}`;
   } finally {
@@ -69,7 +86,7 @@ function onKey(e: KeyboardEvent) {
         <button type="button" class="icon-btn" aria-label="Close" title="Close (Esc)" @click="viewer.close()"><Icon name="x" /></button>
       </header>
       <div class="viewer-body" :class="`is-${mode}`">
-        <img v-if="mode === 'image' && item.kind === 'image'" :src="item.src" :alt="item.name">
+        <img v-if="mode === 'image'" :src="picture" :alt="item.name">
         <iframe v-else-if="mode === 'pdf'" :src="original" :title="item.name" />
         <p v-else-if="error" class="viewer-msg" role="alert">{{ error }}</p>
         <p v-else-if="loading" class="viewer-msg">Loading…</p>

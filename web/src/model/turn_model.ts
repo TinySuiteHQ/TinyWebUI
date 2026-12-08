@@ -17,6 +17,7 @@ import { ORIGIN } from '../../../shared/origins.ts';
 import { splitAttachmentNotes } from '../../../shared/attachment_note.ts';
 import type { RawUsage } from '../../../shared/usage.ts';
 import { isDeclined } from '../../../shared/declined.ts';
+import { parseOutputNotes, type OutputRef } from '../../../shared/output_note.ts';
 
 export type Doc = { id: string, filename: string, char_len: number };
 /** Freshly staged images carry `dataBase64`; replayed ones the stored `data`. */
@@ -60,6 +61,8 @@ export type Turn = {
   /** Where in the activity the candidate began, so a demoted one goes back where it was spoken. */
   answerAt: number,
   pending: Pending[],
+  /** Files the turn's tools made (create_file, generate_image), shown under the answer. */
+  outputs: OutputRef[],
   notices: string[], errors: string[],
   usage: RawUsage[],
   startedAt: number | null, finishedAt: number | null,
@@ -123,7 +126,7 @@ export function statusOf(name: string, args?: unknown): string {
 
 function startTurn(m: Model, now: number): Turn {
   const turn: Turn = {
-    kind: 'turn', id: nextId(m, 't'), status: 'Thinking…', activity: [], answer: '', answerAt: 0, pending: [],
+    kind: 'turn', id: nextId(m, 't'), status: 'Thinking…', activity: [], answer: '', answerAt: 0, pending: [], outputs: [],
     notices: [], errors: [], usage: [], startedAt: m.replaying ? null : now, finishedAt: null, done: false
   };
   m.items.push(turn);
@@ -248,6 +251,12 @@ const HANDLERS: Record<EventType, Handler> = {
     s.result = String(ev.result ?? '');
     s.error = /^Error/.test(s.result);
     s.compacted = Boolean(ev.compacted);
+    // A compacted result is a stub, so a file is only found in the full one.
+    if (m.cur && !s.error) {
+      for (const out of parseOutputNotes(s.result)) {
+        if (!m.cur.outputs.some((o) => o.id === out.id)) m.cur.outputs.push(out);
+      }
+    }
     // A declined call is recognised by the result the server writes for it, so
     // a reopened chat (which keeps no approval events) says so too.
     if (isDeclined(s.result)) s.state = 'denied';

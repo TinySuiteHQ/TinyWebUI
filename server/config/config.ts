@@ -29,6 +29,10 @@ export interface RetrievalConfig {
   chunkOverlap: number;
 }
 
+/** How an endpoint makes images (imageGeneration.api). */
+export const IMAGE_APIS = ['images', 'chat'] as const;
+export interface ImageGenerationConfig { model: string; connector: string; api: typeof IMAGE_APIS[number]; size: string }
+
 /**
  * A loaded configuration. Every key but `access` has a default in DEFAULTS
  * below, which is typed against this, and `tinywebui schema` builds
@@ -87,6 +91,7 @@ export interface Config {
   autoMigrate: boolean;
   frozen: boolean;
   retrieval: RetrievalConfig;
+  imageGeneration: ImageGenerationConfig;
   access?: AccessConfig;
   // Per turn, never from a file: what the turn's model and the person chose
   // (thinkingFor in models.ts). Not in DEFAULTS, so a file that sets them is refused.
@@ -344,6 +349,17 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // the Docker image -- never by the server) and the onnxruntime-node +
   // @huggingface/tokenizers optional dependencies. 'auto' is hybrid when both
   // are there and lexical, with a warning, when they are not.
+  // generate_image: pictures the model makes, stored as outputs in the chat.
+  // Off while `model` is empty. `connector` names the endpoint (one of
+  // `connectors`; empty: the top-level baseUrl/apiKey). `api` is how that
+  // endpoint makes images: 'images' is the OpenAI-style /images/generations,
+  // 'chat' is chat completions with image output (OpenRouter and similar).
+  imageGeneration: {
+    model: '',                // the provider's image model id, e.g. 'gpt-image-1'; empty: off
+    connector: '',
+    api: 'images',            // images | chat
+    size: ''                  // e.g. '1024x1024'; empty: the provider's default
+  },
   retrieval: {
     mode: 'auto',             // auto | lexical | dense | hybrid
     model: 'fast',            // fast | balanced | quality (TinySearch's presets) | multilingual, or a name with modelDir
@@ -507,6 +523,7 @@ export function createConfigSource(opts: ConfigOptions = {}) {
     // $TINYWEBUI_RETRIEVAL_MODE=lexical is the no-config way to opt out of hybrid.
     const envRetrieval = process.env.TINYWEBUI_RETRIEVAL_MODE ? { mode: process.env.TINYWEBUI_RETRIEVAL_MODE as RetrievalMode } : {};
     cfg.retrieval = { ...DEFAULTS.retrieval, ...(fromFile.retrieval || {}), ...envRetrieval, ...(code.retrieval || {}) };
+    cfg.imageGeneration = { ...DEFAULTS.imageGeneration, ...(fromFile.imageGeneration || {}), ...(code.imageGeneration || {}) };
     // A mistyped authMode must fail validation rather than disable login.
     if (typeof cfg.baseUrl === 'string') cfg.baseUrl = cfg.baseUrl.replace(/\/+$/, '');
     Object.assign(cfg, flattenCatalog(cfg));
@@ -664,6 +681,21 @@ const kind = (v: unknown) => (v === null ? 'null' : Array.isArray(v) ? 'array' :
  * validateConfig(). Startup, reload, save and `tinywebui validate` all refuse
  * a config with any.
  */
+function imageGenerationProblems(g: any, cfg: Record<string, any>): string[] {
+  if (!g || typeof g !== 'object' || Array.isArray(g)) return ['imageGeneration must be an object'];
+  const out: string[] = [];
+  for (const k of Object.keys(g)) if (!(k in DEFAULTS.imageGeneration)) out.push(`unknown setting "imageGeneration.${k}"`);
+  for (const k of ['model', 'connector', 'size']) {
+    if (g[k] !== undefined && typeof g[k] !== 'string') out.push(`imageGeneration.${k} must be a string`);
+  }
+  if (g.api !== undefined && !IMAGE_APIS.includes(g.api)) out.push(`imageGeneration.api must be one of ${IMAGE_APIS.join(', ')}`);
+  if (g.size && !/^\d{2,5}x\d{2,5}$/.test(g.size)) out.push('imageGeneration.size must look like 1024x1024');
+  if (g.connector && Array.isArray(cfg.connectors) && !cfg.connectors.some((c: any) => c?.id === g.connector)) {
+    out.push(`imageGeneration.connector "${g.connector}" is not one of the connectors`);
+  }
+  return out;
+}
+
 function retrievalProblems(r: any): string[] {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return ['retrieval must be an object'];
   const out: string[] = [];
@@ -700,6 +732,10 @@ export function configProblems(raw: Record<string, any>): string[] {
     if (key === 'models' || key === 'connectors') continue; // modelProblems/connectorProblems, below, know the shape
     if (key === 'retrieval') {
       problems.push(...retrievalProblems(value));
+      continue;
+    }
+    if (key === 'imageGeneration') {
+      problems.push(...imageGenerationProblems(value, cfg));
       continue;
     }
     if (key === 'frozen' || key === 'autoMigrate') {

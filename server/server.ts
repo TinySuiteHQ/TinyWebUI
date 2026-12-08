@@ -22,6 +22,8 @@ import { chatSearchToolDef, callSearchChats } from './tools/chat_search_tool.ts'
 import { taskToolDef, callManageTasks } from './tools/task_tool.ts';
 import { mcpToolDef, callManageMcp, MANAGE_MCP, type McpEditor } from './tools/mcp_tool.ts';
 import { automationToolDef, manageAutomation } from './automations/automation.ts';
+import { createFileToolDef, callCreateFile, generateImageToolDef, callGenerateImage, generateImage, GENERATE_IMAGE } from './tools/output_tool.ts';
+import { imageGenerationOn } from './files/image_generation.ts';
 import { overrideFor } from './config/approval.ts';
 import { Retrieval } from './retrieval/retrieval.ts';
 import { loadEmbedder, resolveRetrieval, defaultModelsDir, type Embedder } from './retrieval/embedding.ts';
@@ -39,6 +41,7 @@ import { libraryRoutes } from './routes/library.ts';
 import { automationRoutes } from './routes/automations.ts';
 import { documentRoutes } from './routes/documents.ts';
 import { imageRoutes } from './routes/images.ts';
+import { outputRoutes } from './routes/outputs.ts';
 import { chatRoutes } from './routes/chats.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { integrationsRoutes } from './routes/integrations.ts';
@@ -113,7 +116,7 @@ function routeTable(app: App): Route[] {
   };
   return [
     ...authRoutes(deps), ...settingsRoutes(deps), ...mcpRoutes(deps), ...libraryRoutes(deps),
-    ...automationRoutes(deps), ...documentRoutes(deps), ...imageRoutes(deps), ...chatRoutes(deps), ...adminRoutes(deps),
+    ...automationRoutes(deps), ...documentRoutes(deps), ...imageRoutes(deps), ...outputRoutes(deps), ...chatRoutes(deps), ...adminRoutes(deps),
     ...integrationsRoutes(deps), ...themeRoutes(deps), ...transferRoutes(deps)
   ];
 }
@@ -255,7 +258,9 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
      * anyone whose role has no automations. */
     toolsFor: (features) => app.hub.activeTools(app.cfg.disabledTools)
       .filter((t) => features.has(FEATURE.AUTOMATIONS) || t.function.name !== 'manage_automation')
-      .filter((t) => features.has(FEATURE.MCP) || t.function.name !== MANAGE_MCP),
+      .filter((t) => features.has(FEATURE.MCP) || t.function.name !== MANAGE_MCP)
+      // Offered only while an image model is configured.
+      .filter((t) => imageGenerationOn(app.cfg) || t.function.name !== GENERATE_IMAGE),
 
     /** A stored owner's features: null (tiers 1-2) is the one person. */
     ownerFeatures: (userId) => featuresFor(app.cfg, userId ? store.users.get(userId)?.role : null),
@@ -267,7 +272,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       const mark = <T extends { name: string }>(t: T) => ({ ...t, approval: overrideFor(cfg, t.name) });
       return {
         // Built-ins never ask, so they carry no approval state to show.
-        internal: inv.internal,
+        internal: inv.internal.filter((t) => imageGenerationOn(cfg) || t.name !== GENERATE_IMAGE),
         servers: inv.servers.map((s) => ({ ...s, tools: s.tools.map(mark) })),
         disabledTools: cfg.disabledTools || [],
         toolApproval: cfg.toolApproval
@@ -336,6 +341,12 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       .registerLocal(taskToolDef(), (args, ctx) => callManageTasks(args, {
         ...ctx, store, onChange: () => runs.get(ctx.chatId)?.emit({ type: EVENT.TASKS, tasks: store.chats.visibleTasks(ctx.chatId) })
       }), { executionMode: 'sequential' })
+      // Outputs: files the model makes in the chat. They add to the chat and
+      // change nothing else, like a message, so they never wait for approval.
+      .registerLocal(createFileToolDef(), (args, ctx) => callCreateFile(args, { ...ctx, store }), { idempotent: false })
+      .registerLocal(generateImageToolDef(), (args, ctx) => callGenerateImage(args, {
+        ...ctx, store, generate: (prompt, opts) => generateImage(app.cfg, prompt, opts)
+      }), { idempotent: false })
       .registerLocal(automationToolDef(), (args, ctx) => {
         const out = manageAutomation(args, { ...ctx, store, triggerAutomation: scheduler.trigger });
         scheduler.arm();

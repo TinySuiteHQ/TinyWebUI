@@ -10,12 +10,19 @@ import { computed, ref } from 'vue';
 /**
  * An image by its URL (a data: URL or /api/images/...); a stored document by
  * id, shown as uploaded where the browser can (a PDF), else as the text the
- * model reads; or text already in hand (an admin's look at a document).
+ * model reads; text already in hand (an admin's look at a document); or a
+ * file the model made (an output), a picture or its text.
  */
 export type ViewItem =
   | { kind: 'image', name: string, src: string }
   | { kind: 'document', name: string, id: string }
-  | { kind: 'text', name: string, text: string };
+  | { kind: 'text', name: string, text: string }
+  | { kind: 'output', name: string, id: string, mime: string };
+
+/** True for an output the viewer draws as a picture (rasters, and SVG, which an <img> never runs). */
+export const isPictureMime = (mime: string) => /^image\/(png|jpeg|webp|gif|svg\+xml)$/.test(mime);
+/** Where an output's bytes are: to view, or (`download`) to save as the real file. */
+export const outputUrl = (id: string, download = false) => `/api/outputs/${encodeURIComponent(id)}/raw${download ? '?download=1' : ''}`;
 
 export const useViewer = defineStore('viewer', () => {
   const items = ref<ViewItem[]>([]);

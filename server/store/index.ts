@@ -12,6 +12,7 @@ import { TurnStore } from './turns.ts';
 import { SearchStore } from './search.ts';
 import { UserStore } from './users.ts';
 import { ThemeStore } from './themes.ts';
+import { OutputStore } from './outputs.ts';
 
 export { SCHEMA_VERSION } from './schema.ts';
 export { ALL_USERS } from './scope.ts';
@@ -69,6 +70,7 @@ export class Store {
   search: SearchStore;
   users: UserStore;
   themes: ThemeStore;
+  outputs: OutputStore;
 
   /**
    * `migrate: false` refuses to touch an existing database that is behind
@@ -105,6 +107,7 @@ export class Store {
     this.search = new SearchStore(db);
     this.users = new UserStore(db);
     this.themes = new ThemeStore(db);
+    this.outputs = new OutputStore(db);
   }
 
   schemaVersion(): number {

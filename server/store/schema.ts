@@ -208,6 +208,22 @@ CREATE TABLE IF NOT EXISTS artifacts (
   created_at INTEGER NOT NULL
 );
 
+-- Files the model made in a chat (create_file, generate_image): the bytes
+-- themselves, since an output has no source anywhere else. Owned through the
+-- chat, like attached images, and gone with it. Listing queries name their
+-- columns, never o.*, so a list never drags the bytes along.
+CREATE TABLE IF NOT EXISTS outputs (
+  id         TEXT PRIMARY KEY,
+  chat_id    TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,
+  filename   TEXT NOT NULL,
+  mime       TEXT NOT NULL,
+  size       INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  data       BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS outputs_chat ON outputs(chat_id, created_at);
+
 -- Attached documents. Full text is kept whole here, like artifacts.content.
 --
 -- Retrieval is small-to-big: a document is split into PASSAGES (what
@@ -363,7 +379,7 @@ const SUPERSEDE_CLEANUP = `
  * database. Stored in SQLite's user_version, so deployments can see where a
  * file stands and run migrations deliberately (`tinywebui migrate`).
  */
-export const SCHEMA_VERSION = 18;
+export const SCHEMA_VERSION = 19;
 
 /**
  * Adds a column if it isn't already there. `CREATE TABLE IF NOT EXISTS` is a

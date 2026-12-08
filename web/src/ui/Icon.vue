@@ -95,6 +95,7 @@ const ICONS: Record<string, Glyph> = {
   chevronDown: { line: [p('m6 9.5 6 6 6-6')] },
   chevronRight: { line: [p('m9.5 6 6 6-6 6')] },
   chevronLeft: { line: [p('m14.5 6-6 6 6 6')] },
+  download: { line: [p('M12 4v10.5'), p('m7.5 10 4.5 4.5 4.5-4.5'), p('M5 19.5h14')] },
   arrowDown: { line: [p('M12 4.5v15'), p('m6 13.5 6 6 6-6')] },
   arrowLeft: { line: [p('M19.5 12h-15'), p('m10.5 6-6 6 6 6')] },
   arrowRight: { line: [p('M4.5 12h15'), p('m13.5 6 6 6-6 6')] },

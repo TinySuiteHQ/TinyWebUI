@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
- * Files: everything the person has attached, across every chat, in one list,
- * newest first, with its type in a column. Documents and images still come
+ * Files: everything the person has attached, and every file the model made
+ * for them (outputs), across every chat, in one list, newest first, with its
+ * type in a column. Documents and images still come
  * from two places and are reused differently: a document is stored once with
  * its text and goes into another chat as is; an image lives on the message
  * that sent it, so reusing one stages its bytes again.
@@ -15,13 +16,14 @@ import { useSession } from '../../stores/session.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useAttachments } from '../../stores/attachments.ts';
 import { usePanels, PANEL } from '../../stores/panels.ts';
-import { useViewer } from '../../stores/viewer.ts';
+import { useViewer, outputUrl } from '../../stores/viewer.ts';
 import type { Doc } from '../../model/turn_model.ts';
 import Icon from '../../ui/Icon.vue';
 import { usePanel } from '../usePanel.ts';
 
 type DocRow = Doc & { mime: string | null, created_at: number, chatId: string, chatTitle: string };
 type ImageRow = { messageId: number, index: number, chatId: string, chatTitle: string, filename: string | null, mime: string, created_at: number | null };
+type OutputRow = { id: string, chatId: string, chatTitle: string, kind: string, filename: string, mime: string, size: number, created_at: number };
 type Row = {
   key: string, name: string, kind: FileKind, chatId: string, chatTitle: string, created_at: number | null,
   open: () => void, use: () => void, useBlocked: string
@@ -36,18 +38,21 @@ const canDocs = computed(() => session.can(FEATURE.ATTACHMENTS));
 const canImages = computed(() => session.can(FEATURE.IMAGES));
 const docs = ref<DocRow[] | null>(null);
 const images = ref<ImageRow[] | null>(null);
+const outputs = ref<OutputRow[] | null>(null);
 const error = ref('');
 const filter = ref('');
 
 async function load() {
   error.value = '';
-  const [d, i] = await Promise.allSettled([
+  const [d, i, o] = await Promise.allSettled([
     canDocs.value ? api.get('/api/documents') : Promise.resolve({ documents: [] }),
-    canImages.value ? api.get('/api/images') : Promise.resolve({ images: [] })
+    canImages.value ? api.get('/api/images') : Promise.resolve({ images: [] }),
+    api.get('/api/outputs')
   ]);
   docs.value = d.status === 'fulfilled' ? d.value.documents : [];
   images.value = i.status === 'fulfilled' ? i.value.images : [];
-  const failed = [d, i].find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  outputs.value = o.status === 'fulfilled' ? o.value.outputs : [];
+  const failed = [d, i, o].find((r): r is PromiseRejectedResult => r.status === 'rejected');
   if (failed) error.value = `Could not load everything: ${failed.reason?.message || failed.reason}`;
 }
 const { isOpen } = usePanel(PANEL.FILES, { onOpen: load });
@@ -57,7 +62,7 @@ const imageUrl = (i: ImageRow) => `/api/images/${i.messageId}/${i.index}`;
 const imageName = (i: ImageRow) => i.filename || i.chatTitle;
 
 const rows = computed<Row[] | null>(() => {
-  if (docs.value === null || images.value === null) return null;
+  if (docs.value === null || images.value === null || outputs.value === null) return null;
   const list: Row[] = [
     ...docs.value.map((d): Row => ({
       key: `d:${d.id}`, name: d.filename, kind: fileKind(d.filename, d.mime), chatId: d.chatId, chatTitle: d.chatTitle,
@@ -67,7 +72,16 @@ const rows = computed<Row[] | null>(() => {
       key: `i:${i.messageId}:${i.index}`, name: imageName(i), kind: IMAGE_KIND, chatId: i.chatId, chatTitle: i.chatTitle,
       created_at: i.created_at, open: () => openImage(i), use: () => useImage(i),
       useBlocked: session.modelAcceptsImages ? '' : 'The current model does not take images'
-    }))
+    })),
+    ...outputs.value.map((o): Row => {
+      const picture = o.mime.startsWith('image/') && o.mime !== 'image/svg+xml';
+      const blocked = picture ? (canImages.value && session.modelAcceptsImages ? '' : 'The current model does not take images')
+        : (canDocs.value ? '' : 'You cannot attach files');
+      return {
+        key: `o:${o.id}`, name: o.filename, kind: picture ? IMAGE_KIND : fileKind(o.filename, o.mime), chatId: o.chatId, chatTitle: o.chatTitle,
+        created_at: o.created_at, open: () => openOutput(o), use: () => useOutput(o), useBlocked: blocked
+      };
+    })
   ];
   return list.sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0));
 });
@@ -82,6 +96,7 @@ const when = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString(undefi
 const viewer = useViewer();
 function openDoc(d: DocRow) { viewer.show([{ kind: 'document', name: d.filename, id: d.id }]); }
 function openImage(i: ImageRow) { viewer.show([{ kind: 'image', name: imageName(i), src: imageUrl(i) }]); }
+function openOutput(o: OutputRow) { viewer.show([{ kind: 'output', name: o.filename, id: o.id, mime: o.mime }]); }
 function goToChat(chatId: string) { if (panels.closeAll()) chat.openChat(chatId); }
 // The page's ×: back to where a chat starts, as New chat in the sidebar does.
 function toNewChat() { if (panels.closeAll()) chat.newChat(); }
@@ -91,6 +106,18 @@ function toNewChat() { if (panels.closeAll()) chat.newChat(); }
 function useDoc(d: DocRow) {
   attachments.stageExisting(d);
   if (panels.closeAll()) chat.focusTick++;
+}
+// A file the model made goes back in like one the person picked: staged as a
+// document or an image, by its type.
+async function useOutput(o: OutputRow) {
+  try {
+    const blob = await api.blob(outputUrl(o.id, true));
+    const problem = attachments.stage(new File([blob], o.filename, { type: o.mime }));
+    if (problem) { error.value = problem; return; }
+    if (panels.closeAll()) chat.focusTick++;
+  } catch (err) {
+    error.value = `Could not use that file: ${err.message}`;
+  }
 }
 async function useImage(i: ImageRow) {
   try {
@@ -118,7 +145,7 @@ async function useImage(i: ImageRow) {
       <div v-if="error" class="pop-note pop-warn files-error">{{ error }}</div>
 
       <div v-if="rows === null" class="empty">Loading…</div>
-      <div v-else-if="!shown.length" class="empty">{{ rows.length ? 'No file matches.' : 'No files yet. Attach one in a chat and it shows up here.' }}</div>
+      <div v-else-if="!shown.length" class="empty">{{ rows.length ? 'No file matches.' : 'No files yet. Attach one in a chat, or ask for one, and it shows up here.' }}</div>
       <table v-else class="data-table files-table">
         <thead>
           <tr>

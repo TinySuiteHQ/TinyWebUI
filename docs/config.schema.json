@@ -522,6 +522,10 @@
       "type": "boolean",
       "x-change": "file-only"
     },
+    "imageGeneration": {
+      "type": "object",
+      "x-change": "file-only"
+    },
     "retrieval": {
       "type": "object",
       "additionalProperties": false,

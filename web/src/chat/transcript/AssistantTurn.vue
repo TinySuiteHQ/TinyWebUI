@@ -13,6 +13,7 @@ import ApprovalPrompt from './ApprovalPrompt.vue';
 import QuestionCard from './QuestionCard.vue';
 import Markdown from '../Markdown.vue';
 import UsageLine from './UsageLine.vue';
+import OutputCards from './OutputCards.vue';
 import Icon from '../../ui/Icon.vue';
 import { useChat } from '../../stores/chat.ts';
 
@@ -81,6 +82,7 @@ function onKey(e: KeyboardEvent) {
     <div v-if="turn.answer && !editing" class="msg assistant answer" :class="{ final: turn.done, streaming: !turn.done }">
       <Markdown :text="turn.answer" />
     </div>
+    <OutputCards v-if="turn.outputs.length && !editing" :outputs="turn.outputs" />
     <form v-if="editing" class="composer composer-inline answer-edit" @submit.prevent="save">
       <textarea ref="area" v-model="text" class="composer-input" rows="3" aria-label="Edit answer" spellcheck="true"
                 @keydown="onKey" @input="fit" />
