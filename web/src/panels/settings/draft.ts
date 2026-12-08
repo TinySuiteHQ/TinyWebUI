@@ -129,7 +129,14 @@ export function fromConfig(cfg: ConfigReply): Draft {
     expandCharBudget: str(cfg.expandCharBudget, '8000'),
     cache: String(cfg.cache !== false),
     reasoningReplay: str(cfg.reasoningReplay, 'auto'),
-    extraBody: Object.keys(cfg.extraBody || {}).length ? JSON.stringify(cfg.extraBody, null, 2) : ''
+    extraBody: Object.keys(cfg.extraBody || {}).length ? JSON.stringify(cfg.extraBody, null, 2) : '',
+    assistantEnabled: String(cfg.assistantEnabled !== false),
+    assistantModel: str(cfg.assistantModel),
+    assistantPrompt: str(cfg.assistantPrompt),
+    assistantReplyPass: String(cfg.assistantReplyPass !== false),
+    assistantNoEmDashes: String(cfg.assistantNoEmDashes !== false),
+    assistantScreenshots: String(cfg.assistantScreenshots !== false),
+    assistantCheckIn: str(cfg.assistantCheckIn, '09:00')
   };
   return {
     form,
@@ -232,6 +239,15 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
       cache: f.cache === 'true',
       reasoningReplay: f.reasoningReplay,
       extraBody: (f.extraBody || '').trim() ? JSON.parse(f.extraBody || "{}") : {},
+      // Tiny assistant (panels/tiny): the workspace's, so an admin's like the catalog.
+      assistantEnabled: f.assistantEnabled === 'true',
+      assistantModel: (f.assistantModel || '').trim(),
+      // Kept as typed, like systemPrompt; only blank means the built-in.
+      assistantPrompt: (f.assistantPrompt || '').trim() ? f.assistantPrompt : '',
+      assistantReplyPass: f.assistantReplyPass === 'true',
+      assistantNoEmDashes: f.assistantNoEmDashes === 'true',
+      assistantScreenshots: f.assistantScreenshots === 'true',
+      assistantCheckIn: (f.assistantCheckIn || '').trim(),
       ...catalog
     });
   }

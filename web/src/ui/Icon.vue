@@ -84,6 +84,8 @@ const ICONS: Record<string, Glyph> = {
   image: { solid: [rect(2.5, 4, 19, 16, 4.5)], cut: [hole(circle(8.5, 9.5, 2)), hole(p('M2.5 18.5 9 12l4 4 2.5-2.5 6 6v1h-19Z'))] },
 
   // Transcript and actions
+  // Tiny, the assistant: the bunny, eyes cut out (the full drawing is chat/assistant/TinyAvatar.vue).
+  tiny: { solid: [rect(6.75, 2, 3.75, 10, 1.875), rect(13.5, 2, 3.75, 10, 1.875), circle(12, 15, 7)], cut: [hole(circle(10.25, 14.25, 1.2)), hole(circle(13.75, 14.25, 1.2))] },
   steps: { line: [fill(circle(5, 6.5, 2)), fill(circle(5, 12, 2)), fill(circle(5, 17.5, 2)), p('M10 6.5h10M10 12h10M10 17.5h6.5')] },
   edit: { solid: [p('M4.6 20.9a1 1 0 0 1-1.2-1.2l.9-4.2a2 2 0 0 1 .55-1L15.2 4.2a2.8 2.8 0 0 1 4 0l.6.6a2.8 2.8 0 0 1 0 4L9.5 19.1a2 2 0 0 1-1 .55Z')], cut: [p('m13.5 6.5 4 4')] },
   retry: { line: [p('M19.5 12A7.5 7.5 0 1 1 17.3 6.7L19.5 9'), p('M19.5 4.5V9H15')] },
@@ -96,6 +98,8 @@ const ICONS: Record<string, Glyph> = {
   chevronRight: { line: [p('m9.5 6 6 6-6 6')] },
   chevronLeft: { line: [p('m14.5 6-6 6 6 6')] },
   download: { line: [p('M12 4v10.5'), p('m7.5 10 4.5 4.5 4.5-4.5'), p('M5 19.5h14')] },
+  reply: { line: [p('M9.5 6 4.5 11l5 5'), p('M4.5 11h9a6 6 0 0 1 6 6v1.5')] },
+  smile: { line: [circle(12, 12, 8.25), p('M8.75 14.25a4.25 4.25 0 0 0 6.5 0')], solid: [circle(9.25, 10, 1.1), circle(14.75, 10, 1.1)] },
   arrowDown: { line: [p('M12 4.5v15'), p('m6 13.5 6 6 6-6')] },
   arrowLeft: { line: [p('M19.5 12h-15'), p('m10.5 6-6 6 6 6')] },
   arrowRight: { line: [p('M4.5 12h15'), p('m13.5 6 6 6-6 6')] },

@@ -5,7 +5,7 @@ import type { Config } from '../config/config.ts';
 import { runHooks, type Delivered, type Hook } from '../harness/agent.ts';
 import type { ChatMessage, Emit, ToolCall } from '../harness/types.ts';
 import type { McpHub } from '../mcp.ts';
-import type { AskOutcome, AskRequest, ToolArgs } from '../tools/types.ts';
+import type { AskOutcome, AskRequest, ToolArgs, UserImage } from '../tools/types.ts';
 import { digest } from './compact.ts';
 import { EVENT } from '../../shared/events.ts';
 import { declinedResult } from '../../shared/declined.ts';
@@ -52,10 +52,14 @@ function stableKey(value: unknown): string {
  * stubbing. State that spans the turn (seen calls, "always allow") lives in
  * the closure, so one executor serves exactly one turn.
  */
-export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered = null, emit, unattended, approve, askUser, footer: roundFooter, hooks, signal }: {
+export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered = null, policy = null, screenshots = false, emit, unattended, approve, askUser, footer: roundFooter, hooks, signal }: {
+  // Pictures tools make for the person (browser screenshots) stream to the page: the assistant chat's, when on.
+  screenshots?: boolean;
   cfg: Config; chatId: string; userId?: string | null; store: Store; hub: McpHub; emit: Emit; unattended: boolean;
   // The names of the tools this turn offered the model; a bare name resolves only among them (null: all).
   offered?: string[] | null;
+  // A chat's own approval rule, over the deployment's: 'ask' or 'auto' decides, null defers (the assistant's, assistant.ts).
+  policy?: ((name: string, args: ToolArgs) => 'ask' | 'auto' | null) | null;
   approve: Approve | null; askUser: ((request: AskRequest) => Promise<AskOutcome>) | null;
   footer: (round: number) => string; hooks: Hooks; signal?: AbortSignal;
 }) {
@@ -75,7 +79,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
 
   /** Resolves one call against the approval policy: 'allow', 'deny' or 'unattended'. */
   const gate = async (name: string, args: ToolArgs, id: string) => {
-    if (allowedNow.has(name) || approvalFor(cfg, hub, name, args) === 'auto') return 'allow';
+    if (allowedNow.has(name) || (policy?.(name, args) ?? approvalFor(cfg, hub, name, args)) === 'auto') return 'allow';
     if (unattended) return 'unattended';
     if (!approve) return 'deny';
     emit({ type: EVENT.APPROVAL, id, name, args });
@@ -198,7 +202,11 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
       signal?.addEventListener('abort', onAbort, { once: true });
     });
     try {
-      const result = await Promise.race([hub.call(ctx.name, ctx.args, toolCtx), stopped]);
+      // A picture for the person goes out tagged with its call; the model's result stays text.
+      const onImage = screenshots && !unattended
+        ? (img: UserImage) => emit({ type: EVENT.SCREENSHOT, id: ctx.call.id, mime: img.mime, data: img.data })
+        : null;
+      const result = await Promise.race([hub.call(ctx.name, ctx.args, { ...toolCtx, onImage }), stopped]);
       if (result === STOPPED) return result;
       return await after({ ...ctx, result });
     } catch (err) {

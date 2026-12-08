@@ -15,6 +15,9 @@ import { useChat } from '../../stores/chat.ts';
 import { usePanels, PANEL } from '../../stores/panels.ts';
 import { useUi } from '../../stores/ui.ts';
 import { useAdmin } from '../../stores/admin.ts';
+import { useAssistant } from '../../stores/assistant.ts';
+import { ASSISTANT_NAME } from '../../../../shared/assistant.ts';
+import TinyAvatar from '../assistant/TinyAvatar.vue';
 import Icon from '../../ui/Icon.vue';
 import Popover from '../../ui/Popover.vue';
 import ChatItem from './ChatItem.vue';
@@ -39,6 +42,10 @@ const folderMenu = ref<string | null>(null);
 // unsaved edits the person chose to keep.
 const openChat = (id: string) => { if (panels.closeAll()) chat.openChat(id); };
 const newChat = () => { if (panels.closeAll()) chat.newChat(); };
+const assistant = useAssistant();
+const openAssistant = () => { if (panels.closeAll()) { assistant.open(); ui.closeDrawer(); } };
+// The assistant chat is not in the list, but its unread mark changes when the list does (every load and poll).
+watch(() => chats.chats, () => { void assistant.refresh(); }, { immediate: true });
 /** A folder is a place to work in, not only to file into: a chat can start there. */
 function newChatIn(folder: string) {
   folderMenu.value = null;
@@ -355,6 +362,11 @@ function rowKey(e: KeyboardEvent, go: () => void) {
         </div>
         <button id="new" ref="newEl" class="nav-item" type="button" :class="{ active: onNewChat }"
                 :aria-current="onNewChat ? 'page' : undefined" @click="newChat"><Icon name="new" /><span>New chat</span></button>
+        <button v-if="assistant.enabled" id="open-assistant" class="nav-item" type="button" :class="{ active: chat.messenger && !panels.open }"
+                :aria-current="chat.messenger ? 'page' : undefined" @click="openAssistant">
+          <TinyAvatar class="nav-tiny" still /><span>{{ ASSISTANT_NAME }} assistant</span>
+          <span v-if="assistant.unread" class="unread nav-unread" :title="`New from ${ASSISTANT_NAME}`" aria-label="new message" />
+        </button>
         <button v-if="showFiles" id="toggle-files" class="nav-item" type="button"
                 :class="{ active: panels.open === PANEL.FILES }" @click="panels.toggle(PANEL.FILES)">
           <Icon name="files" /><span>Files</span>

@@ -14,7 +14,7 @@ import { PANEL, type PanelName } from '../../stores/panels.ts';
 import { buildPatch, changedPatch, fromConfig, keyWords, type Draft } from './draft.ts';
 
 /** The pages that edit the draft: switching between them is not leaving it. */
-export const DRAFT_PANELS = new Set<PanelName>([PANEL.MODELS, PANEL.MODEL_DEFAULTS, PANEL.CHAT]);
+export const DRAFT_PANELS = new Set<PanelName>([PANEL.MODELS, PANEL.MODEL_DEFAULTS, PANEL.CHAT, PANEL.TINY]);
 
 export const useSettingsDraft = defineStore('settingsDraft', () => {
   const config = useConfig();

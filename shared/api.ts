@@ -111,6 +111,17 @@ export interface ConnectorView {
  * server.ts): an admin gets all of it, anyone else the same without the keys,
  * endpoints and trust settings, so every field is optional.
  */
+/** GET/POST /api/assistant: whether Tiny is on, and the person's chat with Tiny if they have one. */
+export interface AssistantReply {
+  enabled: boolean;
+  chatId: string | null;
+  /** The model Tiny always answers with (assistantModel), if the workspace set one. */
+  model?: string;
+  title?: string;
+  unread?: boolean;
+  running?: boolean;
+}
+
 export interface ConfigReply {
   model?: string;
   modelLabel?: string;
@@ -140,6 +151,13 @@ export interface ConfigReply {
   maxHistoryTokens?: number;
   llmCompaction?: boolean;
   autoTitle?: boolean;
+  assistantEnabled?: boolean;
+  assistantModel?: string;
+  assistantPrompt?: string;
+  assistantReplyPass?: boolean;
+  assistantNoEmDashes?: boolean;
+  assistantScreenshots?: boolean;
+  assistantCheckIn?: string;
   compactionMaxTokens?: number;
   expandCharBudget?: number;
   timezone?: string;

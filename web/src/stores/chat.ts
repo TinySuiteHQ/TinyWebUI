@@ -11,8 +11,9 @@ import { events } from '../core/sse.ts';
 import { newId } from '../core/id.ts';
 import {
   createModel, applyEvent, replay, finishTurn, beginTurn, addUser, UPLOADING, addError as modelError, adoptSeqs,
-  type Model, type StreamEvent, type StoredMessage, type Img, type QueueItem
+  type Model, type StreamEvent, type StoredMessage, type Img, type QueueItem, type UserItem
 } from '../model/turn_model.ts';
+import { ASSISTANT_KIND, type ReplyRef } from '../../../shared/assistant.ts';
 import { EVENT } from '../../../shared/events.ts';
 import { useSession } from './session.ts';
 import { useChats } from './chats.ts';
@@ -45,6 +46,12 @@ export type HistoryAction =
 
 export const useChat = defineStore('chat', () => {
   const model = ref<Model>(createModel());
+  /** What the open chat is: null for an ordinary chat, 'assistant' for the person's assistant. */
+  const kind = ref<string | null>(null);
+  /** The open chat is the person's chat with Tiny: a messenger. */
+  const messenger = computed(() => kind.value === ASSISTANT_KIND);
+  /** The earlier message the one being written answers (the assistant chat). */
+  const replyTo = ref<ReplyRef | null>(null);
   /** A turn is streaming into this view right now. */
   const busy = ref(false);
   /** The id of a chat being opened, while its history loads. */
@@ -226,6 +233,8 @@ export const useChat = defineStore('chat', () => {
     cancelLoad();
     leaveView();
     model.value = createModel();
+    kind.value = null;
+    replyTo.value = null;
     draftFolder.value = folder;
     editing.value = null;
     useAttachments().reset();
@@ -277,6 +286,8 @@ export const useChat = defineStore('chat', () => {
     m.queue = found.queued || [];
     m.tasks = found.tasks || [];
     model.value = m;
+    kind.value = found.kind ?? null;
+    if (!resume) replyTo.value = null;
     editing.value = null;
     // No images endpoint: every image rides on the user message that attached it.
     const images = (found.messages || [])
@@ -328,9 +339,12 @@ export const useChat = defineStore('chat', () => {
     // still uploading until then, rather than nothing showing at all.
     const staged = [...attachments.pending];
     const message = text || (staged.some((s) => s.isImage) && !staged.some((s) => !s.isImage) ? '(attached image)' : '(attached document)');
+    const reply = replyTo.value;
+    replyTo.value = null;
     addUser(m, message, null,
       staged.filter((s) => !s.isImage).map((s) => ({ id: `${UPLOADING}${s.key}`, filename: stagedName(s), char_len: 0 })),
-      staged.flatMap((s) => (s.isImage && s.normalized ? [{ filename: s.file?.name, mime: s.normalized.mime, dataBase64: s.normalized.data }] : [])));
+      staged.flatMap((s) => (s.isImage && s.normalized ? [{ filename: s.file?.name, mime: s.normalized.mime, dataBase64: s.normalized.data }] : [])),
+      { reply, at: Date.now() });
     const shown = m.items[m.items.length - 1];
     const takeBack = () => { const at = m.items.indexOf(shown); if (at >= 0) m.items.splice(at, 1); };
 
@@ -350,7 +364,10 @@ export const useChat = defineStore('chat', () => {
       const res = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ chatId: id, message, documentIds: docs.map((d) => d.id), images, thinking: useSession().thinkingPick, ...(folder ? { folder } : {}) }),
+        body: JSON.stringify({
+          chatId: id, message, documentIds: docs.map((d) => d.id), images, thinking: useSession().thinkingPick,
+          ...(folder ? { folder } : {}), ...(reply ? { replyTo: { seq: reply.seq, to: reply.to } } : {})
+        }),
         signal: ctrl.signal
       });
       if (!res.ok) {
@@ -600,7 +617,23 @@ export const useChat = defineStore('chat', () => {
     else newChat({ url: false });
   }
 
+  /**
+   * The person's reaction to the answer the message at `seq` got; the same
+   * emoji again takes it back. Shown at once, put back if the server refuses.
+   */
+  async function react(seq: number, emoji: string) {
+    const item = model.value.items.find((i): i is UserItem => i.kind === 'user' && i.seq === seq);
+    const id = model.value.chat.id;
+    if (!item || !id) return;
+    const before = item.reactions.user;
+    const next = before === emoji ? null : emoji;
+    item.reactions = { ...item.reactions, user: next ?? undefined };
+    try { await api.post(`/api/chats/${encodeURIComponent(id)}/reactions`, { seq, emoji: next }); }
+    catch (err) { item.reactions = { ...item.reactions, user: before }; addError(`Could not react (${err.message})`); }
+  }
+
   return {
+    kind, messenger, replyTo, react,
     model, busy, loading, draft, draftFolder, focusTick, chatId, empty, heldHere,
     addError, newChat, openChat, send, stop, queueInput, holdInput, dropHeld, sendHeld, removeQueued,
     approve, answer, rewind, init, start,

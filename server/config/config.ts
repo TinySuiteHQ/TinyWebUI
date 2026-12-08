@@ -72,6 +72,13 @@ export interface Config {
   autoApproveTools: string[];
   expandCharBudget: number;
   disabledTools: string[];
+  assistantEnabled: boolean;
+  assistantModel: string;
+  assistantPrompt: string;
+  assistantReplyPass: boolean;
+  assistantNoEmDashes: boolean;
+  assistantScreenshots: boolean;
+  assistantCheckIn: string;
   authMode: AuthMode;
   authPassword: string;
   sessionSecret: string;
@@ -298,6 +305,27 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // is offered to the model; a server can still be reached by name, so this
   // is a per-tool block, not a substitute for disabling the whole server.
   disabledTools: [],
+  // Tiny, the assistant: one persistent messenger-style chat per person
+  // (server/assistant/assistant.ts). Off hides it from everyone and pauses
+  // its check-ins; the chats themselves are kept.
+  assistantEnabled: true,
+  // The model Tiny answers with: a catalog id, or '' for the model the
+  // person has picked, as in any chat.
+  assistantModel: '',
+  // Who Tiny is, added to the system prompt in its chat. '' uses the
+  // built-in persona (DEFAULT_ASSISTANT_PROMPT in shared/assistant.ts).
+  assistantPrompt: '',
+  // After a turn that worked (tools, a long draft), one more request without
+  // tools turns the report into a short text message. Off: the draft stands.
+  assistantReplyPass: true,
+  // Tiny's text never carries an em dash: one between words becomes a comma.
+  assistantNoEmDashes: true,
+  // Pictures of the page as Tiny browses, when the browser sends them
+  // (TinySearch with browser_screenshots on). Shown, never sent to the model.
+  assistantScreenshots: true,
+  // A new Tiny chat gets a daily check-in at this time (HH:MM, in the
+  // person's timezone), as an ordinary automation. '' makes none.
+  assistantCheckIn: '09:00',
   //   'local'          explicit local-only use without login
   //   'multiuser'      local accounts: first signup is admin; later signups
   //                    require an invitation from an admin
@@ -400,7 +428,10 @@ export function defaultMcpServers(authMode: AuthMode): McpServers {
     TINYSEARCH_MANAGEMENT: 'on',
     TINYSEARCH_CONFIG_PATH: data('tinysearch', 'tinysearch_config.json'),
     TINYSEARCH_MODELS_DIR: data('tinysearch', 'models'),
-    TINYSEARCH_ACTIVITY_DB: data('tinysearch', 'activity.db')
+    TINYSEARCH_ACTIVITY_DB: data('tinysearch', 'activity.db'),
+    // A picture of the page after each browser step, marked for the person: Tiny's chat
+    // shows it while it browses (assistantScreenshots); it never reaches the model.
+    TINYSEARCH_BROWSER_SCREENSHOTS: 'on'
   };
   const contextEnv = {
     TINYCONTEXT_MANAGEMENT: 'on',
@@ -768,6 +799,8 @@ export const WRITABLE = new Set([
   'cacheTtl', 'cacheMode', 'compactThreshold', 'keepTurns', 'maxInlineChars',
   'compactMinSaved', 'maxTurnChars', 'maxHistoryTokens', 'timezone', 'theme',
   'toolApproval', 'confirmTools', 'autoApproveTools', 'disabledTools',
+  'assistantEnabled', 'assistantModel', 'assistantPrompt', 'assistantReplyPass', 'assistantNoEmDashes',
+  'assistantScreenshots', 'assistantCheckIn',
   // The deployment's endpoints and catalog: only the sole user or an admin may
   // send these (see SECRET_PATCH_KEYS in policy.js); keys are write-only.
   'baseUrl', 'apiKey', 'models', 'connectors',

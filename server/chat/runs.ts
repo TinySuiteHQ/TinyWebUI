@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { ASSISTANT_KIND, assistantPrompt, REACT } from '../assistant/assistant.ts';
+import { ASSISTANT_NAME } from '../../shared/assistant.ts';
 import { runChat } from './llm.ts';
 import { effectiveConfig, findEntry, thinkingFor, usesTools } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
@@ -115,6 +117,9 @@ export function createRuns(app: RunsApp) {
    * and sent as an event, so a live view and a reload each show it once.
    */
   function start({ chat, tools, onFinish, historyFromSeq = null, unattended = false, model = null, lead = null, instructions = null, thinking = null, role = null, titleFrom = null }: RunOptions): Run {
+    // Tiny answers with the model its settings name (assistantModel), whoever asks and whatever they picked.
+    const tiny = store.chats.byId(chat.id)?.kind === ASSISTANT_KIND;
+    if (tiny && app.cfg.assistantModel) model = app.cfg.assistantModel;
     const run: Run = {
       events: [],
       subs: new Set(),
@@ -229,14 +234,20 @@ export function createRuns(app: RunsApp) {
         // The folder's comes last, as the most specific of the three.
         const row = store.chats.byId(chat.id);
         const folderPrompt = row ? store.chats.folderPromptFor(row) : '';
+        const assistant = row?.kind === ASSISTANT_KIND;
+        // Turned off in settings: its chat stays, but nothing new runs in it.
+        if (assistant && app.cfg.assistantEnabled === false) throw new Error(`${ASSISTANT_NAME} is turned off in settings.`);
         const cfg = { ...base, systemPrompt: [
           base.systemPrompt,
+          assistant ? assistantPrompt(app.cfg) : '',
           instructions ? `The user's own instructions:\n${instructions}` : '',
           folderPrompt ? `This chat is in the user's folder "${row?.folder}". Instructions for the chats in it:\n${folderPrompt}` : ''
         ].filter(Boolean).join('\n\n') };
         // A model its admin set to no tools gets none, whatever the person's role allows.
-        const offered = usesTools(findEntry(app.cfg, model ?? app.cfg.model)) ? tools : [];
-        await runChat({ cfg, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser });
+        // react is the assistant chat's alone.
+        const offered = usesTools(findEntry(app.cfg, model ?? app.cfg.model))
+          ? tools.filter((t) => assistant || t.function.name !== REACT) : [];
+        await runChat({ cfg, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser, assistant });
       } catch (err) {
         emit({ type: EVENT.ERROR, error: run.ac.signal.aborted ? 'Stopped.' : err.message });
       } finally {

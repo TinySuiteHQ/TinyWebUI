@@ -12,8 +12,11 @@ export const EVENT = Object.freeze({
   NEXT_RUN: 'next_run',             // a queued follow-up is starting as a new run
   REASONING: 'reasoning',           // a chunk of the model's thinking
   TEXT: 'text',                     // a chunk of the model's answer
+  REPLY: 'reply',                   // the assistant's message to the person starts; what came before was its work
+  REACTION: 'reaction',             // a reaction was set on a message (the assistant chat)
   TOOL_CALL: 'tool_call',           // the model called a tool
   TOOL_RESULT: 'tool_result',       // that call's result
+  SCREENSHOT: 'screenshot',         // a picture of the page a browser call left (for the person, never the model)
   APPROVAL: 'approval',             // a call waits for the user's allow / deny
   APPROVAL_DONE: 'approval_done',   // the user decided
   QUESTION: 'question',             // ask_user put a question to the user

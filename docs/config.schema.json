@@ -443,6 +443,34 @@
       "type": "array",
       "x-change": "editable (UI writes it back here)"
     },
+    "assistantEnabled": {
+      "type": "boolean",
+      "x-change": "editable (UI writes it back here)"
+    },
+    "assistantModel": {
+      "type": "string",
+      "x-change": "editable (UI writes it back here)"
+    },
+    "assistantPrompt": {
+      "type": "string",
+      "x-change": "editable (UI writes it back here)"
+    },
+    "assistantReplyPass": {
+      "type": "boolean",
+      "x-change": "editable (UI writes it back here)"
+    },
+    "assistantNoEmDashes": {
+      "type": "boolean",
+      "x-change": "editable (UI writes it back here)"
+    },
+    "assistantScreenshots": {
+      "type": "boolean",
+      "x-change": "editable (UI writes it back here)"
+    },
+    "assistantCheckIn": {
+      "type": "string",
+      "x-change": "editable (UI writes it back here)"
+    },
     "authMode": {
       "enum": [
         "local",

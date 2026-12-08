@@ -14,15 +14,40 @@ import QuestionCard from './QuestionCard.vue';
 import Markdown from '../Markdown.vue';
 import UsageLine from './UsageLine.vue';
 import OutputCards from './OutputCards.vue';
+import BrowserCard from './BrowserCard.vue';
+import ReactionPicker from '../assistant/ReactionPicker.vue';
+import { useAssistant } from '../../stores/assistant.ts';
+import { quoteOf } from '../../../../shared/assistant.ts';
+import { clock, full } from '../../core/when.ts';
+import type { UserItem } from '../../model/turn_model.ts';
 import Icon from '../../ui/Icon.vue';
 import { useChat } from '../../stores/chat.ts';
 
 const props = defineProps<{ turn: Turn, questionSeq: number | null }>();
 const chat = useChat();
+const assistant = useAssistant();
+
+// The assistant chat: a messenger. The work behind a reply is folded away
+// unless asked for, and a reply can be reacted to and answered.
+const messenger = computed(() => chat.messenger);
+const showWork = computed(() => !messenger.value || assistant.showWork);
+const question = computed(() => chat.model.items.find((i): i is UserItem => i.kind === 'user' && i.seq === props.questionSeq) ?? null);
+const myReaction = computed(() => question.value?.reactions.user);
+function reply() {
+  if (props.questionSeq != null) chat.replyTo = { seq: props.questionSeq, to: 'assistant', quote: quoteOf(props.turn.answer) };
+}
+function react(emoji: string) { if (props.questionSeq != null) chat.react(props.questionSeq, emoji); }
+
+// A messenger shows a message once it is one. Prose after tools may be a
+// draft the message pass is about to replace, so until that pass starts
+// (or the turn ends with the draft as its message) it stays "typing…":
+// showing it would flash one answer, then another.
+const answerShown = computed(() => !messenger.value || props.turn.done || props.turn.replied);
+const typing = computed(() => messenger.value && !props.turn.done && !(answerShown.value && props.turn.answer) && !props.turn.pending.length);
 
 const hasActivity = computed(() => props.turn.activity.some((e) => e.kind !== 'usage'));
 /** The row shows while working (it is the status line) and afterwards if there was work to fold. */
-const showActivity = computed(() => !props.turn.done || hasActivity.value);
+const showActivity = computed(() => showWork.value && (!props.turn.done || hasActivity.value));
 const stepOf = (id: string) => props.turn.activity.find((e): e is ToolStep => e.kind === 'tool' && e.id === id);
 const rounds = computed(() => props.turn.usage.length);
 
@@ -72,16 +97,24 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="turn" :class="{ live: !turn.done }">
+  <div class="turn" :class="{ live: !turn.done, messenger }">
     <ActivityDrawer v-if="showActivity" :turn="turn" />
+    <BrowserCard v-if="messenger" :turn="turn" />
+    <div v-if="typing" class="msg assistant typing" aria-label="typing">
+      <span /><span /><span />
+    </div>
     <template v-for="p in turn.pending" :key="p.kind === 'approval' ? p.callId : p.qid">
       <ApprovalPrompt v-if="p.kind === 'approval'" :pending="p" :step="stepOf(p.callId)" />
       <QuestionCard v-else :pending="p" />
     </template>
     <div v-for="(n, i) in turn.notices" :key="`n${i}`" class="notice">{{ n }}</div>
-    <div v-if="turn.answer && !editing" class="msg assistant answer" :class="{ final: turn.done, streaming: !turn.done }">
+    <div v-if="turn.answer && answerShown && !editing" class="msg assistant answer" :class="{ final: turn.done, streaming: !turn.done }"
+         :data-seq="questionSeq ?? undefined" data-part="answer">
       <Markdown :text="turn.answer" />
+      <span v-if="messenger && myReaction" class="reaction-badge" :title="`You reacted ${myReaction}`">{{ myReaction }}</span>
     </div>
+    <time v-if="messenger && turn.done && turn.answer && turn.answeredAt && !editing" class="msg-time"
+          :datetime="new Date(turn.answeredAt).toISOString()" :title="full(turn.answeredAt)">{{ clock(turn.answeredAt) }}</time>
     <OutputCards v-if="turn.outputs.length && !editing" :outputs="turn.outputs" />
     <form v-if="editing" class="composer composer-inline answer-edit" @submit.prevent="save">
       <textarea ref="area" v-model="text" class="composer-input" rows="3" aria-label="Edit answer" spellcheck="true"
@@ -98,7 +131,12 @@ function onKey(e: KeyboardEvent) {
       <button v-if="turn.answer" type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy answer'" aria-label="Copy answer" @click="copy">
         <Icon :name="copied ? 'check' : 'copy'" size="1rem" />
       </button>
-      <template v-if="stored">
+      <template v-if="stored && messenger">
+        <button type="button" class="icon-btn" title="Reply to this message" aria-label="Reply" @click="reply"><Icon name="reply" size="1rem" /></button>
+        <ReactionPicker :current="myReaction" @pick="react" />
+      </template>
+      <!-- The chat with Tiny is one persistent conversation: no rewriting, forking or deleting its history. -->
+      <template v-if="stored && !messenger">
         <button v-if="turn.answer" type="button" class="icon-btn" title="Edit this answer in place" aria-label="Edit answer"
                 :disabled="chat.busy" @click="beginEdit"><Icon name="edit" size="1rem" /></button>
         <button type="button" class="icon-btn" title="Fork: a new chat up to this answer, listed under this one" aria-label="Fork from this answer"
@@ -106,7 +144,7 @@ function onKey(e: KeyboardEvent) {
         <button type="button" class="icon-btn" title="Delete this answer and everything after it" aria-label="Delete answer"
                 :disabled="chat.busy" @click="remove"><Icon name="trash" size="1rem" /></button>
       </template>
-      <UsageLine v-if="rounds" :raws="turn.usage" :label="rounds > 1 ? `${rounds} rounds` : undefined" />
+      <UsageLine v-if="rounds && showWork" :raws="turn.usage" :label="rounds > 1 ? `${rounds} rounds` : undefined" />
     </div>
   </div>
 </template>

@@ -13,7 +13,7 @@ import { PANEL } from '../stores/panels.ts';
 import Icon from '../ui/Icon.vue';
 import { LAZY } from './lazy.ts';
 
-const SECTIONS = [PANEL.ACCOUNT, PANEL.APPEARANCE, PANEL.AUTOMATIONS, PANEL.STATISTICS, PANEL.DATA,
+const SECTIONS = [PANEL.ACCOUNT, PANEL.APPEARANCE, PANEL.TINY, PANEL.AUTOMATIONS, PANEL.STATISTICS, PANEL.DATA,
   PANEL.MODELS, PANEL.MODEL_DEFAULTS, PANEL.CHAT, PANEL.ADMIN] as const;
 
 const panels = usePanels();

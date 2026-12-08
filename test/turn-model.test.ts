@@ -28,7 +28,8 @@ function replayed(messages: StoredMessage[]): Model {
 function drawn(m: Model) {
   return m.items.map((item) => {
     if (item.kind !== 'turn') {
-      const { id, ...rest } = item as Record<string, unknown>;
+      // When a message was sent is a timing, like a turn's: a live one is now, a stored one is its row's.
+      const { id, at, ...rest } = item as Record<string, unknown>;
       return rest;
     }
     return {

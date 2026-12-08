@@ -33,7 +33,16 @@ export interface ToolContext {
    * servers act for this user (McpHub.clientFor).
    */
   userId?: string | null;
+  /**
+   * A picture a tool made for the person, not the model (an MCP image marked
+   * audience: ["user"], such as a browser screenshot): shown on the page,
+   * never put in the result text. Absent where nobody is watching.
+   */
+  onImage?: ((image: UserImage) => void) | null;
 }
+
+/** An image for the person's eyes: base64 data and its type. */
+export interface UserImage { mime: string; data: string }
 
 /** A registered handler. Whatever it returns becomes the result text. */
 export type ToolHandler = (args: ToolArgs, ctx: ToolContext) => unknown;

@@ -24,6 +24,7 @@ export interface MessageRow {
   images_json: string | null;
   images_dropped: number;
   origin_json: string | null;
+  reactions_json?: string | null;
 }
 
 /** What add() stores: a message plus what rides along with it in the row. */
@@ -224,6 +225,49 @@ export class MessageStore {
    */
   setStub(messageId: number, stubText: string): void {
     this.db.prepare('UPDATE messages SET stub_text = ? WHERE id = ?').run(stubText, messageId);
+  }
+
+  /**
+   * Sets (or with null clears) a reaction on a user message: `by` 'assistant'
+   * is the assistant's on that message, 'user' the person's on its answer
+   * (see schema.ts). False when there is no such user message.
+   */
+  setReaction(chatId: string, seq: number, by: 'assistant' | 'user', emoji: string | null): boolean {
+    const row = this.db.prepare("SELECT reactions_json FROM messages WHERE chat_id = ? AND seq = ? AND role = 'user'")
+      .get(chatId, seq) as { reactions_json: string | null } | undefined;
+    if (!row) return false;
+    let current: Record<string, string> = {};
+    try { current = JSON.parse(row.reactions_json || '{}') || {}; } catch { /* a damaged value starts over */ }
+    if (emoji) current[by] = emoji; else delete current[by];
+    const next = Object.keys(current).length ? JSON.stringify(current) : null;
+    this.db.prepare('UPDATE messages SET reactions_json = ? WHERE chat_id = ? AND seq = ?').run(next, chatId, seq);
+    return true;
+  }
+
+  /** The newest message the person typed (not an automation's), or null. */
+  latestUserSeq(chatId: string): number | null {
+    const row = this.db.prepare("SELECT seq FROM messages WHERE chat_id = ? AND role = 'user' AND origin_json IS NULL ORDER BY seq DESC LIMIT 1")
+      .get(chatId) as { seq: number } | undefined;
+    return row?.seq ?? null;
+  }
+
+  /**
+   * The text of a turn, for a reply's quote: the user message at `seq`, or
+   * with `answer` the last thing the assistant said before the next user
+   * message. null when there is none.
+   */
+  turnText(chatId: string, seq: number, answer: boolean): string | null {
+    if (!answer) {
+      const row = this.db.prepare("SELECT content FROM messages WHERE chat_id = ? AND seq = ? AND role = 'user'").get(chatId, seq) as { content: string | null } | undefined;
+      return row?.content ?? null;
+    }
+    const row = this.db.prepare(`
+      SELECT content FROM messages
+      WHERE chat_id = ? AND role = 'assistant' AND seq > ? AND tool_calls_json IS NULL AND coalesce(content, '') != ''
+        AND seq < coalesce((SELECT min(seq) FROM messages WHERE chat_id = ? AND role = 'user' AND seq > ?), 1e18)
+      ORDER BY seq DESC LIMIT 1
+    `).get(chatId, seq, chatId, seq) as { content: string | null } | undefined;
+    return row?.content ?? null;
   }
 
   /** Takes a message's images off the wire at an epoch; the transcript keeps them. */

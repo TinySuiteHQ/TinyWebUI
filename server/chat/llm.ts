@@ -11,6 +11,7 @@ import { toolExecutor, type Approve, type Hooks } from './tool_executor.ts';
 import { ASK_USER } from '../tools/ask_tool.ts';
 import { openTasksNote } from '../tools/task_tool.ts';
 import { runAgentLoop, runHooks } from '../harness/agent.ts';
+import { assistantApproval, needsReply, REPLY_INSTRUCTION, emDashFilter, noEmDash } from '../assistant/assistant.ts';
 import { repairToolHistory } from '../harness/history.ts';
 import { checkpointSource, checkpointSection, summarize } from '../harness/checkpoint.ts';
 import { harnessBlock, budgetFooter } from '../harness/prompt.ts';
@@ -84,11 +85,15 @@ export async function runChat({
   takeInput = null,
   // ({ question, choices, allowFreeText }) => Promise<{ answered, answer? , reason? }>:
   // puts an ask_user question to the user. Absent on unattended runs.
-  askUser = null
+  askUser = null,
+  // The person's assistant chat (assistant/assistant.ts): its own approval
+  // rule, and a last request that turns the work into a short message.
+  assistant = false
 }: {
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
+  assistant?: boolean;
 }): Promise<(AssistantMessage | NewMessage)[]> {
   const maxRounds = Math.max(1, cfg.maxToolRounds || 12);
   const operatorPrompt = cfg.systemPrompt;
@@ -216,7 +221,7 @@ export async function runChat({
   // the chat record, so it is the owner the route already authorised and not
   // anything the caller, the browser or the model could name.
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
-  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
+  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant ? assistantApproval : null, screenshots: assistant && cfg.assistantScreenshots !== false, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
   const saved: { assistant: AssistantMessage; seq: number }[] = [];
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({
     messages: working,
@@ -225,7 +230,7 @@ export async function runChat({
     runtime: {
       onEvent: emit,
       streamTurn: ({ messages, lastCall }) => streamTurn({
-        cfg, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, stubSwap,
+        cfg, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, stubSwap, plain: assistant && cfg.assistantNoEmDashes !== false,
         attributionContext: { systemParts, owner },
         onSaved: (assistant, seq) => saved.push({ assistant, seq })
       }),
@@ -250,6 +255,23 @@ export async function runChat({
       }
     }
   });
+  // The assistant's reply: the work above ends in a full answer; one more
+  // request turns it into the short message the person reads. Same tools and
+  // prefix (tool_choice none), so it mostly reads from the cache. The full
+  // answer stays stored, and is folded into the activity like any note.
+  const draft = saved.at(-1);
+  if (assistant && cfg.assistantReplyPass !== false && draft && !draft.assistant.tool_calls?.length && !signal?.aborted
+      && needsReply(String(draft.assistant.content ?? ''), saved.some((x) => x.assistant.tool_calls?.length))) {
+    const replyRequest = [...repairToolHistory(load().map((r) => toWire(r))), { role: 'user' as const, content: REPLY_INSTRUCTION }];
+    emit({ type: EVENT.REPLY });
+    const reply = await streamTurn({
+      cfg, chatId, store, emit, signal, disabled, tools, epochIndex, messages: replyRequest, lastCall: true, stubSwap, plain: cfg.assistantNoEmDashes !== false,
+      attributionContext: { systemParts, owner },
+      onSaved: (a, seq) => saved.push({ assistant: a, seq })
+    });
+    appended.push(reply);
+  }
+
   // Hand the client the exact turns we appended -- including tool calls
   // and results -- so the next request replays an identical prefix.
   // The last reply is only known to be the answer once the run has ended.
@@ -297,7 +319,9 @@ export function prefixFingerprint(body: Pick<RequestBody, 'tools' | 'messages'>,
   return { tools, chain, matched, previous: previous ? previous.length : null };
 }
 
-async function streamTurn({ cfg, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, stubSwap, attributionContext, onSaved }: {
+async function streamTurn({ cfg, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, stubSwap, attributionContext, onSaved, plain = false }: {
+  // plain: the assistant chat's, whose text never carries an em dash (noEmDash).
+  plain?: boolean;
   cfg: Config; chatId: string; store: Store; emit: Emit; signal?: AbortSignal; disabled: Set<string>; tools: ToolDef[];
   epochIndex: number; messages: ChatMessage[]; lastCall: boolean; stubSwap: boolean;
   attributionContext: Parameters<typeof attributeRequest>[1]; onSaved?: (assistant: AssistantMessage, seq: number) => void;
@@ -334,6 +358,7 @@ async function streamTurn({ cfg, chatId, store, emit, signal, disabled, tools, e
   for (let attempt = 0; ; attempt++) {
     content = ''; reasoning = ''; reasoningDetails = []; toolCalls = [];
     usage = null; provider = null; finishReason = null;
+    const dashes = plain ? emDashFilter() : null;
     // post() has already spent its own retries on anything before the stream.
     const res = await request();
     try {
@@ -365,7 +390,8 @@ async function streamTurn({ cfg, chatId, store, emit, signal, disabled, tools, e
         }
         if (delta.content) {
           content += delta.content;
-          emit({ type: EVENT.TEXT, delta: delta.content });
+          const shown = dashes ? dashes.push(delta.content) : delta.content;
+          if (shown) emit({ type: EVENT.TEXT, delta: shown });
         }
         for (const tc of delta.tool_calls || []) {
           const slot = (toolCalls[tc.index] ||= { id: '', type: 'function', function: { name: '', arguments: '' } });
@@ -374,6 +400,8 @@ async function streamTurn({ cfg, chatId, store, emit, signal, disabled, tools, e
           if (tc.function?.arguments) slot.function.arguments += tc.function.arguments;
         }
       }
+      const rest = dashes?.flush();
+      if (rest) emit({ type: EVENT.TEXT, delta: rest });
       break;
     } catch (err) {
       if (signal?.aborted) throw err;
@@ -412,6 +440,9 @@ async function streamTurn({ cfg, chatId, store, emit, signal, disabled, tools, e
     emit({ type: EVENT.TEXT, delta: content });
   }
 
+  // The model's own text is what it is billed and attributed on (above);
+  // what is kept and replayed is what the person saw.
+  if (plain) content = noEmDash(content);
   const assistant = { role: 'assistant', content: content || null } as AssistantMessage;
   // Keep both: `reasoning_details` is what the provider needs echoed back,
   // `reasoning` is the plain text the transcript replays from. Storing only

@@ -13,11 +13,19 @@ import { useViewer, type ViewItem } from '../../stores/viewer.ts';
 import Icon from '../../ui/Icon.vue';
 import ComposerBar from '../composer/ComposerBar.vue';
 import AttachmentTray from '../composer/AttachmentTray.vue';
+import ReplyQuote from '../assistant/ReplyQuote.vue';
+import { quoteOf, ASSISTANT_NAME } from '../../../../shared/assistant.ts';
+import { clock, full } from '../../core/when.ts';
 
 const props = defineProps<{ item: UserItem }>();
 const chat = useChat();
 
 const editing = computed(() => chat.editing === props.item.id);
+const messenger = computed(() => chat.messenger);
+function reply() {
+  if (props.item.seq == null) return;
+  chat.replyTo = { seq: props.item.seq, to: 'you', quote: quoteOf(props.item.text) };
+}
 const text = ref('');
 const keptDocs = ref(new Set<string>());
 const keptImages = ref(new Set<number>());
@@ -91,8 +99,10 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="msg user" :class="{ editing }" :data-item="item.id">
-    <div v-if="!editing" class="body">{{ item.text }}</div>
+  <div class="msg user" :class="{ editing }" :data-item="item.id" :data-seq="item.seq ?? undefined" data-part="question">
+    <ReplyQuote v-if="item.reply && !editing" :reply="item.reply" />
+    <div v-if="!editing" class="body">{{ item.text }}<span v-if="item.reactions.assistant" class="reaction-badge" :title="`${ASSISTANT_NAME} reacted ${item.reactions.assistant}`">{{ item.reactions.assistant }}</span></div>
+    <time v-if="messenger && item.at && !editing" class="msg-time" :datetime="new Date(item.at).toISOString()" :title="full(item.at)">{{ clock(item.at) }}</time>
     <div v-if="!editing && item.docs.length" class="msg-attachments">
       <button v-for="(d, i) in item.docs" :key="d.id" type="button" class="attachment-chip" :class="{ uploading: isUploading(d) }"
               :disabled="isUploading(d)" :title="isUploading(d) ? `Uploading ${d.filename}…` : `Open ${d.filename}`" @click="view('doc', i)">
@@ -126,8 +136,11 @@ function onKey(e: KeyboardEvent) {
     </form>
     <!-- One that has not been saved yet (the one being sent right now) gets no controls. -->
     <div v-if="item.seq != null && !editing" class="msg-tools">
+      <button v-if="messenger" type="button" class="icon-btn" title="Reply to this message" aria-label="Reply" @click="reply">
+        <Icon name="reply" size="1rem" /></button>
       <button type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy question'" aria-label="Copy question" @click="copy">
         <Icon :name="copied ? 'check' : 'copy'" size="1rem" /></button>
+      <template v-if="!messenger">
       <button type="button" class="icon-btn" title="Edit: rewrite this question and answer it again" aria-label="Edit question"
               :disabled="chat.busy" @click="beginEdit"><Icon name="edit" size="1rem" /></button>
       <button type="button" class="icon-btn" title="Retry: answer this question again from scratch" aria-label="Retry question"
@@ -136,6 +149,7 @@ function onKey(e: KeyboardEvent) {
               :disabled="chat.busy" @click="fork"><Icon name="fork" size="1rem" /></button>
       <button type="button" class="icon-btn" title="Delete this question and everything after it" aria-label="Delete question"
               :disabled="chat.busy" @click="remove"><Icon name="trash" size="1rem" /></button>
+      </template>
     </div>
   </div>
 </template>

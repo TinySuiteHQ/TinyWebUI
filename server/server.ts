@@ -24,6 +24,7 @@ import { mcpToolDef, callManageMcp, MANAGE_MCP, type McpEditor } from './tools/m
 import { automationToolDef, manageAutomation } from './automations/automation.ts';
 import { createFileToolDef, callCreateFile, generateImageToolDef, callGenerateImage, generateImage, GENERATE_IMAGE } from './tools/output_tool.ts';
 import { imageGenerationOn } from './files/image_generation.ts';
+import { reactToolDef, callReact } from './assistant/assistant.ts';
 import { overrideFor } from './config/approval.ts';
 import { Retrieval } from './retrieval/retrieval.ts';
 import { loadEmbedder, resolveRetrieval, defaultModelsDir, type Embedder } from './retrieval/embedding.ts';
@@ -42,6 +43,7 @@ import { automationRoutes } from './routes/automations.ts';
 import { documentRoutes } from './routes/documents.ts';
 import { imageRoutes } from './routes/images.ts';
 import { outputRoutes } from './routes/outputs.ts';
+import { assistantRoutes } from './routes/assistant.ts';
 import { chatRoutes } from './routes/chats.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { integrationsRoutes } from './routes/integrations.ts';
@@ -116,7 +118,7 @@ function routeTable(app: App): Route[] {
   };
   return [
     ...authRoutes(deps), ...settingsRoutes(deps), ...mcpRoutes(deps), ...libraryRoutes(deps),
-    ...automationRoutes(deps), ...documentRoutes(deps), ...imageRoutes(deps), ...outputRoutes(deps), ...chatRoutes(deps), ...adminRoutes(deps),
+    ...automationRoutes(deps), ...documentRoutes(deps), ...imageRoutes(deps), ...outputRoutes(deps), ...assistantRoutes(deps), ...chatRoutes(deps), ...adminRoutes(deps),
     ...integrationsRoutes(deps), ...themeRoutes(deps), ...transferRoutes(deps)
   ];
 }
@@ -346,6 +348,10 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       .registerLocal(createFileToolDef(), (args, ctx) => callCreateFile(args, { ...ctx, store }), { idempotent: false })
       .registerLocal(generateImageToolDef(), (args, ctx) => callGenerateImage(args, {
         ...ctx, store, generate: (prompt, opts) => generateImage(app.cfg, prompt, opts)
+      }), { idempotent: false })
+      // The assistant chat's reactions (runs.ts offers it only there).
+      .registerLocal(reactToolDef(), (args, ctx) => callReact(args, {
+        ...ctx, store, onReact: (seq, emoji) => runs.get(ctx.chatId)?.emit({ type: EVENT.REACTION, seq, by: 'assistant', emoji })
       }), { idempotent: false })
       .registerLocal(automationToolDef(), (args, ctx) => {
         const out = manageAutomation(args, { ...ctx, store, triggerAutomation: scheduler.trigger });

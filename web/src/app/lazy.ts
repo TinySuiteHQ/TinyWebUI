@@ -18,6 +18,7 @@ const LOADERS: Record<PanelName, Loader> = {
   [PANEL.MODELS]: () => import('../panels/models/ModelsPanel.vue'),
   [PANEL.MODEL_DEFAULTS]: () => import('../panels/settings/ModelDefaultsPanel.vue'),
   [PANEL.CHAT]: () => import('../panels/settings/ChatBehaviourPanel.vue'),
+  [PANEL.TINY]: () => import('../panels/tiny/TinyPanel.vue'),
   [PANEL.ADMIN]: () => import('../panels/admin/AdminPanel.vue'),
   [PANEL.MCP]: () => import('../panels/mcp/McpPanel.vue'),
   [PANEL.FILES]: () => import('../panels/files/FilesPanel.vue')

@@ -18,6 +18,7 @@ import { splitAttachmentNotes } from '../../../shared/attachment_note.ts';
 import type { RawUsage } from '../../../shared/usage.ts';
 import { isDeclined } from '../../../shared/declined.ts';
 import { parseOutputNotes, type OutputRef } from '../../../shared/output_note.ts';
+import { splitReplyNote, type ReplyRef } from '../../../shared/assistant.ts';
 
 export type Doc = { id: string, filename: string, char_len: number };
 /** Freshly staged images carry `dataBase64`; replayed ones the stored `data`. */
@@ -60,6 +61,15 @@ export type Turn = {
   answer: string,
   /** Where in the activity the candidate began, so a demoted one goes back where it was spoken. */
   answerAt: number,
+  /** The assistant chat's message pass has begun: the answer now is the message, not a draft. */
+  replied: boolean,
+  /**
+   * The newest picture of the page a browser call left, as a data: URL, and
+   * the call it came with. Live only: never stored, so a reopened chat has none.
+   */
+  shot: { id: string, src: string } | null,
+  /** When its answer was written (ms): stored for a replayed one, the end of the run for a live one. */
+  answeredAt: number | null,
   pending: Pending[],
   /** Files the turn's tools made (create_file, generate_image), shown under the answer. */
   outputs: OutputRef[],
@@ -68,10 +78,16 @@ export type Turn = {
   startedAt: number | null, finishedAt: number | null,
   done: boolean
 };
-export type UserItem = { kind: 'user', id: string, seq: number | null, text: string, docs: Doc[], images: Img[] };
+/**
+ * `reply`: the earlier message this one answers (the assistant chat).
+ * `reactions`: the assistant's on this message, and the person's on its answer.
+ */
+export type Reactions = { assistant?: string, user?: string };
+/** `at`: when it was sent (ms), or null for an old row that never recorded one. */
+export type UserItem = { kind: 'user', id: string, seq: number | null, text: string, docs: Doc[], images: Img[], reply: ReplyRef | null, reactions: Reactions, at: number | null };
 export type Item =
   | UserItem
-  | { kind: 'automation', id: string, seq: number | null, origin: AutomationOrigin }
+  | { kind: 'automation', id: string, seq: number | null, origin: AutomationOrigin, at: number | null }
   | Turn
   | { kind: 'error', id: string, text: string };
 
@@ -126,7 +142,7 @@ export function statusOf(name: string, args?: unknown): string {
 
 function startTurn(m: Model, now: number): Turn {
   const turn: Turn = {
-    kind: 'turn', id: nextId(m, 't'), status: 'Thinking…', activity: [], answer: '', answerAt: 0, pending: [], outputs: [],
+    kind: 'turn', id: nextId(m, 't'), status: 'Thinking…', activity: [], answer: '', answerAt: 0, replied: false, shot: null, answeredAt: null, pending: [], outputs: [],
     notices: [], errors: [], usage: [], startedAt: m.replaying ? null : now, finishedAt: null, done: false
   };
   m.items.push(turn);
@@ -173,6 +189,7 @@ export function finishTurn(m: Model, now = Date.now()) {
   turn.done = true;
   turn.pending = [];
   if (!m.replaying) turn.finishedAt = now;
+  if (turn.answeredAt == null && !m.replaying && turn.answer) turn.answeredAt = now;
   // A step still marked running when its turn ended (stopped, failed) is not.
   for (const e of turn.activity) if (e.kind === 'tool' && (e.state === 'running' || e.state === 'waiting')) e.state = 'stopped';
   // A turn opened in anticipation (a send, a rejoin) that nothing landed in
@@ -198,8 +215,11 @@ export function addError(m: Model, text: string) {
 export const UPLOADING = 'uploading:';
 export const isUploading = (d: Doc) => d.id.startsWith(UPLOADING);
 
-export function addUser(m: Model, text: string, seq: number | null = null, docs: Doc[] = [], images: Img[] = []) {
-  m.items.push({ kind: 'user', id: nextId(m, 'u'), seq, text, docs, images });
+export function addUser(m: Model, text: string, seq: number | null = null, docs: Doc[] = [], images: Img[] = [],
+  { reply = null, reactions = {}, at = null }: { reply?: ReplyRef | null, reactions?: Reactions, at?: number | null } = {}) {
+  // A stored reply carries its note in the text; a message just sent is given its reply instead.
+  const split = splitReplyNote(text);
+  m.items.push({ kind: 'user', id: nextId(m, 'u'), seq, text: split.text, docs, images, reply: split.reply ?? reply, reactions: { ...reactions }, at });
 }
 
 type Handler = (m: Model, ev: StreamEvent, now: number) => void;
@@ -212,8 +232,10 @@ const HANDLERS: Record<EventType, Handler> = {
     // (a follow-up): the turn so far closes above it. A replayed history
     // carries the stored message's own seq, documents and images.
     finishTurn(m, now);
-    if (ev.origin?.type === ORIGIN.AUTOMATION) m.items.push({ kind: 'automation', id: nextId(m, 'a'), seq: ev.seq ?? null, origin: ev.origin });
-    else addUser(m, String(ev.content ?? ''), ev.seq ?? null, ev.docs ?? [], ev.images ?? []);
+    // A stored message says when it was sent; one arriving live was sent now.
+    const at = typeof ev.at === 'number' ? ev.at : m.replaying ? null : now;
+    if (ev.origin?.type === ORIGIN.AUTOMATION) m.items.push({ kind: 'automation', id: nextId(m, 'a'), seq: ev.seq ?? null, origin: ev.origin, at });
+    else addUser(m, String(ev.content ?? ''), ev.seq ?? null, ev.docs ?? [], ev.images ?? [], { reactions: ev.reactions ?? {}, at });
   },
   [EVENT.QUEUE]: (m, ev) => { m.queue = ev.items || []; },
   [EVENT.NEXT_RUN]: (m) => { m.nextRun = true; },
@@ -233,7 +255,22 @@ const HANDLERS: Record<EventType, Handler> = {
     endThought(m, now);
     if (!turn.answer) turn.answerAt = turn.activity.length;
     turn.answer += ev.delta ?? '';
+    if (typeof ev.at === 'number') turn.answeredAt = ev.at;
     if (turn.answer.trim()) turn.status = 'Writing…';
+  },
+  // The assistant's message starts: everything it wrote before was its work.
+  [EVENT.REPLY]: (m, _ev, now) => {
+    const turn = turnOf(m, now);
+    endThought(m, now);
+    demote(m, turn);
+    turn.replied = true;
+  },
+  // On the message at `seq`, or while it has none yet (just sent), the newest one.
+  [EVENT.REACTION]: (m, ev) => {
+    const users = m.items.filter((i): i is UserItem => i.kind === 'user');
+    const target = users.find((u) => u.seq === ev.seq) ?? (users.at(-1)?.seq == null ? users.at(-1) : undefined);
+    if (!target || (ev.by !== 'assistant' && ev.by !== 'user')) return;
+    target.reactions = { ...target.reactions, [ev.by]: ev.emoji ?? undefined };
   },
   [EVENT.TOOL_CALL]: (m, ev, now) => {
     const turn = turnOf(m, now);
@@ -263,6 +300,12 @@ const HANDLERS: Record<EventType, Handler> = {
     else if (s.state === 'running' || s.state === 'waiting' || s.state === 'denied') s.state = 'done';
     if (!m.replaying) s.endedAt = now;
     if (m.cur && !m.cur.answer) m.cur.status = 'Thinking…';
+  },
+  [EVENT.SCREENSHOT]: (m, ev) => {
+    const mime = String(ev.mime ?? '');
+    const data = String(ev.data ?? '');
+    if (!m.cur || !/^image\/(jpeg|png|webp)$/.test(mime) || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return;
+    m.cur.shot = { id: String(ev.id ?? ''), src: `data:${mime};base64,${data}` };
   },
   [EVENT.APPROVAL]: (m, ev, now) => {
     const turn = turnOf(m, now);
@@ -337,7 +380,7 @@ export type StoredMessage = {
   role: string, content?: string | null, seq?: number, reasoning?: string | null,
   tool_calls?: { id: string, function: { name: string, arguments?: string } }[],
   tool_call_id?: string, usage?: RawUsage | null, compacted?: boolean,
-  images?: Img[], origin?: AutomationOrigin | null
+  images?: Img[], origin?: AutomationOrigin | null, reactions?: Reactions, at?: number
 };
 
 /**
@@ -347,14 +390,18 @@ export type StoredMessage = {
  */
 export function historyToEvents(messages: StoredMessage[], documents: Doc[] = []): StreamEvent[] {
   const out: StreamEvent[] = [];
+  let lastWasAnswer = false;
   for (const msg of messages) {
+    const answer = msg.role === 'assistant' && Boolean(msg.content?.trim()) && !msg.tool_calls?.length;
+    const before = lastWasAnswer;
+    lastWasAnswer = answer;
     if (msg.role === 'user') {
-      if (msg.origin?.type === ORIGIN.AUTOMATION) { out.push({ type: EVENT.USER, origin: msg.origin, seq: msg.seq ?? null }); continue; }
+      if (msg.origin?.type === ORIGIN.AUTOMATION) { out.push({ type: EVENT.USER, origin: msg.origin, seq: msg.seq ?? null, at: msg.at }); continue; }
       // The stored text carries the model's "[Attached document ...]" notes;
       // the page shows them as chips, and edit needs them as such to drop one.
       const { text, ids } = splitAttachmentNotes(msg.content);
       const docs = ids.map((id) => documents.find((d) => d.id === id)).filter((d): d is Doc => Boolean(d));
-      out.push({ type: EVENT.USER, content: text, seq: msg.seq ?? null, docs, images: msg.images || [] });
+      out.push({ type: EVENT.USER, content: text, seq: msg.seq ?? null, docs, images: msg.images || [], reactions: msg.reactions || {}, at: msg.at });
     } else if (msg.role === 'assistant') {
       if (msg.reasoning) out.push({ type: EVENT.REASONING, delta: msg.reasoning });
       // A whitespace-only content string rides alongside tool_calls on some
@@ -366,7 +413,10 @@ export function historyToEvents(messages: StoredMessage[], documents: Doc[] = []
         try { args = JSON.parse(tc.function.arguments || '{}'); } catch { /* keep {} */ }
         out.push({ type: EVENT.TOOL_CALL, id: tc.id, name: tc.function.name, args });
       }
-      if (prose && !msg.tool_calls?.length) out.push({ type: EVENT.TEXT, delta: prose });
+      // An answer right after another answer is the assistant's message to the
+      // person (the reply pass, llm.ts): the one before it was its work.
+      if (prose && !msg.tool_calls?.length && before) out.push({ type: EVENT.REPLY });
+      if (prose && !msg.tool_calls?.length) out.push({ type: EVENT.TEXT, delta: prose, at: msg.at });
       // Per-round usage is stored on the message, so a reopened chat still
       // shows what each round cost.
       if (msg.usage) out.push({ type: EVENT.USAGE, usage: msg.usage });

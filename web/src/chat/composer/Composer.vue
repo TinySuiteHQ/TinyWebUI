@@ -5,11 +5,13 @@
  * Alt+Enter holds it for later). Staged files sit inside the box, above the
  * text, so what goes with the message is read with it.
  */
+import { ASSISTANT_NAME } from '../../../../shared/assistant.ts';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useChat } from '../../stores/chat.ts';
 import { useUi } from '../../stores/ui.ts';
 import Icon from '../../ui/Icon.vue';
 import QueueBar from './QueueBar.vue';
+import ReplyBar from '../assistant/ReplyBar.vue';
 import AttachmentTray from './AttachmentTray.vue';
 import ComposerBar from './ComposerBar.vue';
 
@@ -30,6 +32,8 @@ function autosize() {
 }
 watch(() => chat.draft, () => nextTick(autosize));
 watch(() => chat.focusTick, () => { if (!ui.narrow) nextTick(() => input.value?.focus()); });
+// Choosing Reply on a message means writing one now.
+watch(() => chat.replyTo, (r) => { if (r) nextTick(() => input.value?.focus()); });
 
 function onKey(e: KeyboardEvent) {
   if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
@@ -43,10 +47,11 @@ onMounted(() => { if (!ui.narrow) input.value?.focus(); });
 
 <template>
   <form id="form" class="composer" @submit.prevent="chat.send()" @dragover.prevent @dragenter.prevent @drop.prevent="bar?.stageAll($event.dataTransfer?.files)">
+    <ReplyBar />
     <QueueBar />
     <AttachmentTray />
     <textarea id="input" ref="input" v-model="chat.draft" class="composer-input" rows="1" aria-label="Message"
-              :placeholder="chat.busy ? 'Add a message to this turn…' : 'Ask anything…'" @keydown="onKey" @paste="bar?.onPaste($event)" />
+              :placeholder="chat.busy ? 'Add a message to this turn…' : chat.messenger ? `Message ${ASSISTANT_NAME}…` : 'Ask anything…'" @keydown="onKey" @paste="bar?.onPaste($event)" />
     <ComposerBar ref="bar" :centred="chat.empty">
       <button id="send" class="primary composer-send" type="submit" :class="{ stop }" :aria-label="sendLabel"
               :title="chat.busy && !stop ? 'Enter: next step · Alt+Enter: hold for later' : ''">

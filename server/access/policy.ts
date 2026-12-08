@@ -246,6 +246,9 @@ export function passwordProblem(password: unknown): string | null {
 
 /** Every problem with a config, as readable strings. Empty means valid. */
 // Takes the config as read, before anything about it is known to hold.
+/** HH:MM, 24-hour: when a new Tiny chat's daily check-in runs. */
+export const CHECK_IN_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 export function validateConfig(cfg: Record<string, any>, { env = process.env } = {}): string[] {
   const errors: string[] = [];
   const mode = cfg.authMode;
@@ -255,6 +258,10 @@ export function validateConfig(cfg: Record<string, any>, { env = process.env } =
   if (mode === 'single') errors.push("legacy authMode 'single' is no longer supported; choose multiuser for accounts or explicitly choose local without login");
   if (mode === 'local' && cfg.authPassword) errors.push("authMode 'local' cannot use authPassword; remove it only if you want access without login");
   if (env.TINYWEBUI_PASSWORD) errors.push('TINYWEBUI_PASSWORD no longer selects password login; unset it and use multiuser setup');
+
+  if (typeof cfg.assistantCheckIn === 'string' && cfg.assistantCheckIn !== '' && !CHECK_IN_TIME.test(cfg.assistantCheckIn)) {
+    errors.push("assistantCheckIn must be a time as HH:MM (24-hour), or '' for no daily check-in");
+  }
 
   const a: Record<string, any> | undefined = cfg.access;
   if (a !== undefined) {

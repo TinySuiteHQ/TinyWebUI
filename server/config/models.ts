@@ -328,6 +328,10 @@ export function modelProblems(cfg: Record<string, any>): string[] {
     const off = list.some((e: any) => e.id === cfg.model || e.model === cfg.model);
     out.push(`model "${cfg.model}" ${off ? 'is disabled' : 'is not in the models catalog'}; enabled ids: ${on.join(', ')}`);
   }
+  if (on.length && cfg.assistantModel && !findEntry(cfg, cfg.assistantModel)) {
+    const off = list.some((e: any) => e.id === cfg.assistantModel || e.model === cfg.assistantModel);
+    out.push(`assistantModel "${cfg.assistantModel}" ${off ? 'is disabled' : 'is not in the models catalog'}; enabled ids: ${on.join(', ')}, or '' for the person's own pick`);
+  }
   for (const [role, spec] of Object.entries<any>(cfg.access?.roles || {})) {
     if (!Array.isArray(spec?.models)) continue;
     for (const m of spec.models) if (!ids.has(m)) out.push(`access.roles.${role}.models: "${m}" is not a models catalog id`);

@@ -1,11 +1,12 @@
 import { json, readJson, oneOf, TURN_LIMIT } from '../http.ts';
+import { replyNote, quoteOf, splitReplyNote } from '../../shared/assistant.ts';
 import { LockedError } from '../config/config.ts';
 import { hasEndpoint, findEntry, takesImages, THINKING_CHOICES } from '../config/models.ts';
 import { CORPUS, toView } from '../store/index.ts';
 import { setOverride } from '../config/approval.ts';
 import { actor } from '../access/auth_gate.ts';
 import { normalizeUpload } from '../files/images.ts';
-import { attachmentNote } from '../../shared/attachment_note.ts';
+import { attachmentNote, splitAttachmentNotes } from '../../shared/attachment_note.ts';
 import { FEATURE } from '../../shared/features.ts';
 import type { Route, RouteDeps } from './types.ts';
 import type { ServerResponse } from 'node:http';
@@ -120,6 +121,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       return json(res, 200, {
         id: found.id,
         title: found.title,
+        kind: found.kind || null,
         folder: found.folder || null,
         epoch: found.epoch,
         // A turn in flight has already written some of itself to the store.
@@ -311,6 +313,13 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       // artifact -- the model sees "[Attached document: ...]" in the message
       // it's already reading and knows to call read_document on the id.
       let content = String(message);
+      // A reply to an earlier message (the assistant chat): the model reads a
+      // note naming it and quoting it, and the page draws the quote back.
+      const replyTo = body.replyTo as { seq?: unknown, to?: unknown } | undefined;
+      if (replyTo && typeof replyTo.seq === 'number' && Number.isSafeInteger(replyTo.seq) && (replyTo.to === 'you' || replyTo.to === 'assistant')) {
+        const said = store.messages.turnText(chat.id, replyTo.seq, replyTo.to === 'assistant');
+        if (said) content = replyNote({ seq: replyTo.seq, to: replyTo.to, quote: quoteOf(splitReplyNote(splitAttachmentNotes(said).text).text) }) + content;
+      }
       for (const id of Array.isArray(documentIds) ? documentIds : []) {
         if (typeof id !== 'string') continue;
         const doc = store.documents.get(id, auth.userId);
