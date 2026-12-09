@@ -13,6 +13,7 @@ import { SearchStore } from './search.ts';
 import { UserStore } from './users.ts';
 import { ThemeStore } from './themes.ts';
 import { OutputStore } from './outputs.ts';
+import { AssistantStore } from './assistants.ts';
 
 export { SCHEMA_VERSION } from './schema.ts';
 export { ALL_USERS } from './scope.ts';
@@ -71,6 +72,7 @@ export class Store {
   users: UserStore;
   themes: ThemeStore;
   outputs: OutputStore;
+  assistants: AssistantStore;
 
   /**
    * `migrate: false` refuses to touch an existing database that is behind
@@ -108,6 +110,7 @@ export class Store {
     this.users = new UserStore(db);
     this.themes = new ThemeStore(db);
     this.outputs = new OutputStore(db);
+    this.assistants = new AssistantStore(db);
   }
 
   schemaVersion(): number {
@@ -122,6 +125,7 @@ export class Store {
       this.documents.claimUnowned(userId);
       this.messages.claimUnownedArtifacts(userId);
       this.automations.claimUnowned(userId);
+      this.assistants.claimUnowned(userId);
       if (removeUserId) this.users.removePasswordless(removeUserId);
       this.db.exec('COMMIT');
     } catch (err) { this.db.exec('ROLLBACK'); throw err; }

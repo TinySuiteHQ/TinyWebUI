@@ -17,6 +17,8 @@ import { serveProblems } from './mcp_serve.ts';
 import { hashPassword } from './access/auth.ts';
 import { normalizeEmail } from './access/email.ts';
 import { audit } from './audit.ts';
+import { fromFile, toFile, accessProblems } from './assistant/definition.ts';
+import type { AssistantDef } from '../shared/assistant.ts';
 import type { UserRole, UserStatus } from './store/users.ts';
 import type { ReadableStream } from 'node:stream/web';
 
@@ -276,6 +278,70 @@ const commands: Record<string, Command> = {
     }
     process.stderr.write(`error: unknown users command "${sub}" (list, set, password)\n`);
     return 1;
+  },
+
+  /**
+   * assistants list
+   *   Every assistant: id, name, whose it is, and whether it is shared.
+   * assistants create <file> [--shared | --for <email>]
+   *   Makes one from an assistant file (what the page's Export writes, or a
+   *   bare definition): shared with everyone, or one person's own. A no-login
+   *   install's are the one person's.
+   * assistants export <id>
+   *   Prints its file, to keep or to create again elsewhere.
+   * assistants delete <id>
+   *   Deletes one (never the built-in); its threads stay as ordinary chats.
+   */
+  assistants(args, opts) {
+    const [sub, target] = args;
+    const { source, cfg } = loadAll(opts);
+    const dbFile = source.dbPath(cfg);
+    if (dbFile === ':memory:') { process.stderr.write('error: an in-memory database keeps no assistants\n'); return 1; }
+    const store = new Store(dbFile);
+    try {
+      if (sub === 'list' || !sub) {
+        out(store.assistants.all().map((a) => ({
+          id: a.id, name: a.def.name, shared: a.shared, builtin: a.builtin ?? undefined,
+          owner: a.userId ? (store.users.get(a.userId)?.email ?? a.userId) : null
+        })));
+        return 0;
+      }
+      if (sub === 'create') {
+        if (!target) { process.stderr.write('usage: tinywebui assistants create <file> [--shared | --for <email>]\n'); return 1; }
+        let raw: unknown;
+        try { raw = JSON.parse(readFileSync(target, 'utf8')); }
+        catch (err) { process.stderr.write(`error: ${target}: ${err.message}\n`); return 1; }
+        const shared = args.includes('--shared');
+        const email = flag(args, 'for');
+        const multi = cfg.authMode !== 'local';
+        if (shared && email) { process.stderr.write('error: --shared and --for are one or the other\n'); return 1; }
+        let owner: string | null = null;
+        if (email) {
+          const user = store.users.byEmail(normalizeEmail(email) || email);
+          if (!user) { process.stderr.write(`error: no account with the email ${email}\n`); return 1; }
+          owner = user.id;
+        } else if (multi && !shared) { process.stderr.write('error: say whose it is: --shared for everyone, or --for <email>\n'); return 1; }
+        const { def, problems } = fromFile(raw);
+        problems.push(...accessProblems(def, { cfg, role: owner ? store.users.get(owner)?.role : null, canShare: true, shared: shared || !owner }));
+        if (problems.length) { for (const p of problems) process.stderr.write(`error: ${p}\n`); return 1; }
+        const made = store.assistants.create(def as AssistantDef, { shared }, owner);
+        audit('assistant.create', { by: 'cli', id: made.id, name: made.def.name, shared });
+        out({ id: made.id, name: made.def.name, shared });
+        return 0;
+      }
+      if (sub === 'export' || sub === 'delete') {
+        const found = target ? store.assistants.byId(target) : null;
+        if (!found) { process.stderr.write(`error: no assistant with id "${target ?? ''}" (see assistants list)\n`); return 1; }
+        if (sub === 'export') { out(toFile(found.def)); return 0; }
+        if (found.builtin) { process.stderr.write(`error: ${found.def.name} is built in; set assistantEnabled to false to turn assistants off\n`); return 1; }
+        store.assistants.delete(found.id);
+        audit('assistant.delete', { by: 'cli', id: found.id, name: found.def.name });
+        out(`deleted ${found.def.name}; its threads stay as ordinary chats`);
+        return 0;
+      }
+      process.stderr.write(`error: unknown assistants command "${sub}" (list, create, export, delete)\n`);
+      return 1;
+    } finally { store.close(); }
   },
 
   schema() {

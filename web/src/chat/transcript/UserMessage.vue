@@ -14,8 +14,10 @@ import Icon from '../../ui/Icon.vue';
 import ComposerBar from '../composer/ComposerBar.vue';
 import AttachmentTray from '../composer/AttachmentTray.vue';
 import ReplyQuote from '../assistant/ReplyQuote.vue';
-import { quoteOf, ASSISTANT_NAME } from '../../../../shared/assistant.ts';
+import { quoteOf } from '../../../../shared/assistant.ts';
+import { useAssistant } from '../../stores/assistant.ts';
 import { clock, full } from '../../core/when.ts';
+const assistants = useAssistant();
 
 const props = defineProps<{ item: UserItem }>();
 const chat = useChat();
@@ -101,7 +103,7 @@ function onKey(e: KeyboardEvent) {
 <template>
   <div class="msg user" :class="{ editing }" :data-item="item.id" :data-seq="item.seq ?? undefined" data-part="question">
     <ReplyQuote v-if="item.reply && !editing" :reply="item.reply" />
-    <div v-if="!editing" class="body">{{ item.text }}<span v-if="item.reactions.assistant" class="reaction-badge" :title="`${ASSISTANT_NAME} reacted ${item.reactions.assistant}`">{{ item.reactions.assistant }}</span></div>
+    <div v-if="!editing" class="body">{{ item.text }}<span v-if="item.reactions.assistant" class="reaction-badge" :title="`${assistants.name} reacted ${item.reactions.assistant}`">{{ item.reactions.assistant }}</span></div>
     <time v-if="messenger && item.at && !editing" class="msg-time" :datetime="new Date(item.at).toISOString()" :title="full(item.at)">{{ clock(item.at) }}</time>
     <div v-if="!editing && item.docs.length" class="msg-attachments">
       <button v-for="(d, i) in item.docs" :key="d.id" type="button" class="attachment-chip" :class="{ uploading: isUploading(d) }"

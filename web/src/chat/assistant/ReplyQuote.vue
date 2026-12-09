@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /** The earlier message a message answers, quoted above it; a click scrolls to it. */
-import { ASSISTANT_NAME } from '../../../../shared/assistant.ts';
+import { useAssistant } from '../../stores/assistant.ts';
 import type { ReplyRef } from '../../../../shared/assistant.ts';
+const assistants = useAssistant();
 
 const props = defineProps<{ reply: ReplyRef }>();
 
@@ -17,7 +18,7 @@ function jump() {
 
 <template>
   <button type="button" class="reply-quote" :title="'Go to that message'" @click="jump">
-    <span class="reply-who">{{ reply.to === 'assistant' ? ASSISTANT_NAME : 'You' }}</span>
+    <span class="reply-who">{{ reply.to === 'assistant' ? assistants.name : 'You' }}</span>
     <span class="reply-text">{{ reply.quote }}</span>
   </button>
 </template>

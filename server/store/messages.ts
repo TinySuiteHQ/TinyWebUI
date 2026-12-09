@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ChatMessage, Role } from '../harness/types.ts';
 import { scope, type Scope } from './scope.ts';
+import { isNothingToday } from '../../shared/assistant.ts';
 
 /** An image as a message carries it: base64 bytes, already normalised for the wire. */
 export interface MessageImage { mime: string; data: string; [key: string]: unknown }
@@ -242,6 +243,23 @@ export class MessageStore {
     const next = Object.keys(current).length ? JSON.stringify(current) : null;
     this.db.prepare('UPDATE messages SET reactions_json = ? WHERE chat_id = ? AND seq = ?').run(next, chatId, seq);
     return true;
+  }
+
+  /**
+   * The newest thing said in a chat that reads as a message: the person's own
+   * text, or an answer (not a call, a tool result, or a check-in prompt).
+   * The assistants list previews it.
+   */
+  lastSaid(chatId: string): { role: 'user' | 'assistant'; content: string; at: number | null } | null {
+    const rows = this.db.prepare(`
+      SELECT role, content, created_at FROM messages
+      WHERE chat_id = ? AND coalesce(content, '') != ''
+        AND ((role = 'user' AND origin_json IS NULL) OR (role = 'assistant' AND tool_calls_json IS NULL))
+      ORDER BY seq DESC LIMIT 4
+    `).all(chatId) as { role: 'user' | 'assistant'; content: string; created_at: number | null }[];
+    // A quiet check-in's NOTHING_TODAY is no message; the caller skips it, so a few are read.
+    const said = rows.find((r) => r.role === 'user' || !isNothingToday(r.content));
+    return said ? { role: said.role, content: said.content, at: said.created_at } : null;
   }
 
   /** The newest message the person typed (not an automation's), or null. */

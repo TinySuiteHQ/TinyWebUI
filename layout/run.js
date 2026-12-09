@@ -78,6 +78,15 @@ async function seed(dbPath) {
     for (let i = 1; i <= 16; i++) store.chats.create({ title: `Another chat ${i} with a title long enough to be cut`, createdAt: Date.now() - i * day });
     const filed = store.chats.create({ title: 'A chat in a folder' });
     store.chats.organize(filed.id, { folder: 'Research' }, ALL_USERS);
+    // Assistants: one with a long name and description, a thread with a long message, so rows and the header must truncate.
+    const chef = store.assistants.create({
+      name: 'Chef Luigi the patient Italian cook', description: 'Recipes from whatever is in the fridge, in metric units, with wine pairings',
+      avatar: { kind: 'emoji', emoji: '🍳', color: 'amber' }, prompt: 'You cook.', tools: ['search_chats'], checkIn: { time: '08:00' }
+    }, {}, null);
+    const thread = store.chats.threadFor(chef.id, chef.def.name, null).chat;
+    store.messages.add(thread.id, { role: 'user', content: 'What can I make with eggs, spinach and a very old piece of parmesan that has been in there for weeks?' });
+    store.messages.add(thread.id, { role: 'assistant', content: ANSWER(1) });
+    store.assistants.create({ name: 'Scout', avatar: { kind: 'tiny', color: 'teal' } }, {}, null);
   } finally { store.close(); }
 }
 
@@ -253,6 +262,39 @@ const STATES = [
     }
   },
   { name: 'mcp', run: async (page, shape) => { await openSidebarItem(page, shape, '#toggle-mcp'); return true; } },
+  { name: 'assistants', run: async (page, shape) => { await openSidebarItem(page, shape, '#open-assistants'); return true; } },
+  {
+    name: 'assistant thread',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
+      await page.waitForSelector('.messenger-head h2');
+      await settle(page);
+      return true;
+    }
+  },
+  {
+    name: 'new assistant dialog',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.click('#newAssistant');
+      await page.waitForSelector('dialog[open] .assistant-fields');
+      await page.locator('dialog[open] .assistant-tools-mode input[type=radio]').nth(1).check();
+      await settle(page);
+      return true;
+    }
+  },
+  {
+    name: 'assistant edit dialog',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
+      await page.click('.messenger-info');
+      await page.waitForSelector('dialog[open] .assistant-fields');
+      await settle(page);
+      return true;
+    }
+  },
   { name: 'drawer', run: async (page, { narrow }) => { if (!narrow) return false; await page.click('#menu'); return true; } },
   // Every settings section, from the dialog's own rail.
   { name: 'settings', many: true }

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 /**
- * Tiny assistant: everything about Tiny in one place. First what is yours
- * (whether the work behind each reply shows, a choice per browser), then, for
- * whoever may change the workspace, Tiny itself: on or off, the model, the
- * persona, how replies are written and shown, and the daily check-in. Those
- * are ordinary config keys (assistant* in tinywebui.config.json, PATCH
- * /api/config), edited here through the shared settings draft.
+ * Assistants: what holds for all of them. First what is yours (whether the
+ * work behind each reply shows, a choice per browser), then, for whoever may
+ * change the workspace: assistants on or off, and the defaults every
+ * assistant follows where its own definition leaves a setting out (the
+ * model, how replies are written and shown), with Tiny's own persona and
+ * check-in time. Those are ordinary config keys (assistant* in
+ * tinywebui.config.json, PATCH /api/config), edited here through the shared
+ * settings draft. Each assistant's own settings are in its dialog.
  */
 import { computed } from 'vue';
 import { PANEL } from '../../stores/panels.ts';
@@ -48,8 +50,8 @@ const { isOpen } = usePanel(PANEL.TINY, {
 </script>
 
 <template>
-  <section :id="PANEL.TINY" class="set-panel" :class="{ open: isOpen }" :aria-label="`${ASSISTANT_NAME} assistant`">
-    <SettingsHead :title="`${ASSISTANT_NAME} assistant`" />
+  <section :id="PANEL.TINY" class="set-panel" :class="{ open: isOpen }" aria-label="Assistants">
+    <SettingsHead title="Assistants" />
     <div class="settings-content">
       <section class="set-group mine">
         <header><h3>For you</h3><p>Applies at once, in this browser.</p></header>
@@ -57,30 +59,30 @@ const { isOpen } = usePanel(PANEL.TINY, {
           <div><label for="tiny-show-work">Show work</label>
             <Switch id="tiny-show-work" :on="assistant.showWork" label="Show work"
                     :toggle="async (next) => { assistant.showWork = next; }" />
-            <small>Under each of {{ ASSISTANT_NAME }}'s replies, the searches, pages and tools behind it, and what it cost. Off, the chat reads like a messenger; the pages {{ ASSISTANT_NAME }} opens still show while it browses.</small></div>
+            <small>Under each assistant reply, the searches, pages and tools behind it, and what it cost. Off, a thread reads like a messenger; the pages an assistant opens still show while it browses.</small></div>
         </div>
       </section>
 
       <template v-if="workspace && draft">
         <section class="set-group">
-          <header><h3>{{ ASSISTANT_NAME }}</h3><p>For everyone in this workspace.</p></header>
+          <header><h3>Assistants</h3><p>For everyone in this workspace.</p></header>
           <div class="set-grid">
-            <div><label for="assistantEnabled">{{ ASSISTANT_NAME }} assistant</label>
+            <div><label for="assistantEnabled">Assistants</label>
               <select id="assistantEnabled" v-model="draft.form.assistantEnabled" :disabled="locked('assistantEnabled')">
                 <option value="true">On</option><option value="false">Off</option>
               </select>
-              <small>Off hides {{ ASSISTANT_NAME }} from everyone and pauses its daily check-ins. Its chats are kept, and come back when it is turned on.</small></div>
-            <div><label for="assistantModel">Model</label>
+              <small>Off hides every assistant from everyone and pauses their daily check-ins. Their threads are kept, and come back when they are turned on.</small></div>
+            <div><label for="assistantModel">Default model</label>
               <select id="assistantModel" v-model="draft.form.assistantModel" :disabled="locked('assistantModel')">
                 <option value="">The person's own pick</option>
                 <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option>
               </select>
-              <small>The model {{ ASSISTANT_NAME }} answers with, whatever is picked in the composer. A model's own settings (Model defaults) still apply.</small></div>
+              <small>The model assistants answer with when their own is left at Default, whatever is picked in the composer. A model's own settings (Model defaults) still apply.</small></div>
           </div>
         </section>
 
         <section class="set-group">
-          <header><h3>Persona</h3><p>Who {{ ASSISTANT_NAME }} is: added to the system prompt in its chat, after the workspace's own.</p></header>
+          <header><h3>{{ ASSISTANT_NAME }}'s persona</h3><p>Who {{ ASSISTANT_NAME }}, the built-in assistant, is: added to the system prompt in its threads, after the workspace's own. Its own dialog can set one too, which wins.</p></header>
           <div class="set-grid">
             <div class="span-2"><label for="assistantPrompt">{{ ASSISTANT_NAME }}'s prompt</label>
               <textarea id="assistantPrompt" v-model="draft.form.assistantPrompt" rows="12" :placeholder="DEFAULT_ASSISTANT_PROMPT"
@@ -91,7 +93,7 @@ const { isOpen } = usePanel(PANEL.TINY, {
         </section>
 
         <section class="set-group">
-          <header><h3>Replies</h3></header>
+          <header><h3>Replies</h3><p>Defaults: an assistant can set each of these for itself.</p></header>
           <div class="set-grid">
             <div><label for="assistantReplyPass">Short replies</label>
               <select id="assistantReplyPass" v-model="draft.form.assistantReplyPass" :disabled="locked('assistantReplyPass')">
@@ -107,12 +109,12 @@ const { isOpen } = usePanel(PANEL.TINY, {
               <select id="assistantScreenshots" v-model="draft.form.assistantScreenshots" :disabled="locked('assistantScreenshots')">
                 <option value="true">Show while browsing</option><option value="false">Don't show</option>
               </select>
-              <small>Pictures of the page as {{ ASSISTANT_NAME }} drives the browser, when TinySearch sends them (its browser_screenshots setting). Shown to you, never sent to the model.</small></div>
+              <small>Pictures of the page as an assistant drives the browser, when TinySearch sends them (its browser_screenshots setting). Shown to you, never sent to the model.</small></div>
           </div>
         </section>
 
         <section class="set-group">
-          <header><h3>Daily check-in</h3></header>
+          <header><h3>{{ ASSISTANT_NAME }}'s daily check-in</h3></header>
           <div class="set-grid">
             <div><label for="assistantCheckIn">Check in at</label>
               <input id="assistantCheckIn" v-model="draft.form.assistantCheckIn" type="time" :disabled="locked('assistantCheckIn')">

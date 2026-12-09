@@ -1,4 +1,3 @@
-import { ASSISTANT_NAME } from '../../shared/assistant.ts';
 import { ALL_USERS, scope, ownerOf, type Scope } from './scope.ts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
@@ -21,8 +20,10 @@ export interface ChatRow {
   checkpoint_json: string | null;
   folder: string | null;
   tags_json: string;
-  /** NULL for an ordinary chat; 'assistant' for the person's assistant. */
+  /** NULL for an ordinary chat; 'assistant' for a person's thread with an assistant. */
   kind: string | null;
+  /** The assistant a thread is with (kind 'assistant'), or NULL. */
+  assistant_id: string | null;
   /** An automation run finished here and the owner has not opened it since. */
   unread_at: number | null;
   /** A fork: the chat it was branched from (which may since be gone), and the last seq it copied. */
@@ -58,6 +59,8 @@ export interface RestoredChat {
   windowSeq: number;
   checkpointJson: string | null;
   pinnedAt: number | null;
+  /** A thread: the assistant it is with (kind 'assistant'), or null for an ordinary chat. */
+  assistantId?: string | null;
   tasks: { title: string; status: TaskStatus; createdAt: number; updatedAt: number; createdSeq: number }[];
   messages: RestoredMessage[];
 }
@@ -181,9 +184,9 @@ export class ChatStore {
     const owner = ownerOf(userId);
     this.db.exec('BEGIN');
     try {
-      this.db.prepare(`INSERT INTO chats (id, title, created_at, updated_at, user_id, folder, tags_json, parent_id, fork_seq, epoch, window_seq, checkpoint_json, pinned_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(chat.id, chat.title, chat.createdAt, chat.updatedAt, owner, chat.folder, chat.tagsJson,
-        chat.parentId, chat.forkSeq, chat.epoch, chat.windowSeq, chat.checkpointJson, chat.pinnedAt);
+      this.db.prepare(`INSERT INTO chats (id, title, created_at, updated_at, user_id, folder, tags_json, parent_id, fork_seq, epoch, window_seq, checkpoint_json, pinned_at, kind, assistant_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(chat.id, chat.title, chat.createdAt, chat.updatedAt, owner, chat.folder, chat.tagsJson,
+        chat.parentId, chat.forkSeq, chat.epoch, chat.windowSeq, chat.checkpointJson, chat.pinnedAt, chat.assistantId ? 'assistant' : null, chat.assistantId ?? null);
       for (const m of chat.messages) {
         const artifactId = m.artifact ? this.messages.restoreArtifact(chat.id, m.artifact, owner) : null;
         this.messages.restore(chat.id, m, artifactId);
@@ -217,25 +220,31 @@ export class ChatStore {
   }
 
   /**
-   * The person's assistant chat, made on first use. One per person (a unique
-   * index holds that even against two tabs racing), and kept out of list():
-   * the sidebar shows it on its own, above the chats.
+   * A person's thread with one assistant, made on first use: one per person
+   * per assistant (a unique index holds that even against two tabs racing),
+   * and kept out of list(): the sidebar lists assistants on their own.
    */
-  findAssistant(userId: Scope): ChatRow | null {
+  findThread(assistantId: string, userId: Scope): ChatRow | null {
     const s = scope(userId);
-    return (this.db.prepare(`SELECT * FROM chats WHERE kind = 'assistant' AND ${s.sql}`).get(...s.params) as ChatRow | undefined) ?? null;
+    return (this.db.prepare(`SELECT * FROM chats WHERE assistant_id = ? AND ${s.sql}`).get(assistantId, ...s.params) as ChatRow | undefined) ?? null;
   }
 
-  assistantFor(userId: Scope, title = ASSISTANT_NAME): { chat: ChatRow; created: boolean } {
-    const s = scope(userId);
-    const found = this.findAssistant(userId);
+  threadFor(assistantId: string, title: string, userId: Scope): { chat: ChatRow; created: boolean } {
+    const found = this.findThread(assistantId, userId);
     if (found) return { chat: found, created: false };
     const id = randomUUID();
     const now = Date.now();
-    const made = this.db.prepare(`INSERT OR IGNORE INTO chats (id, title, created_at, updated_at, user_id, kind) VALUES (?, ?, ?, ?, ?, 'assistant')`)
-      .run(id, title, now, now, ownerOf(userId)).changes > 0;
-    if (!made) return { chat: this.db.prepare(`SELECT * FROM chats WHERE kind = 'assistant' AND ${s.sql}`).get(...s.params) as unknown as ChatRow, created: false };
+    const made = this.db.prepare(`INSERT OR IGNORE INTO chats (id, title, created_at, updated_at, user_id, kind, assistant_id) VALUES (?, ?, ?, ?, ?, 'assistant', ?)`)
+      .run(id, title, now, now, ownerOf(userId), assistantId).changes > 0;
+    if (!made) return { chat: this.findThread(assistantId, userId)!, created: false };
     return { chat: this.byId(id)!, created: true };
+  }
+
+  /** Every thread a person has, by assistant id. */
+  threads(userId: Scope): Map<string, ChatRow> {
+    const s = scope(userId);
+    const rows = this.db.prepare(`SELECT * FROM chats WHERE assistant_id IS NOT NULL AND ${s.sql}`).all(...s.params) as unknown as ChatRow[];
+    return new Map(rows.map((r) => [r.assistant_id!, r]));
   }
 
   /** Unscoped: an automation run, which already holds the chat it ran in. */

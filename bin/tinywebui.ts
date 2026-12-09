@@ -36,6 +36,13 @@ tinywebui users set <id> [--role admin|user] [--status pending|approved|disabled
 tinywebui users password <email> [--stdin]
                            break glass: a new password for a local account (printed,
                            or read from stdin); signs that account out everywhere
+tinywebui assistants list  every assistant: id, name, whose, shared or not
+tinywebui assistants create <file> [--shared | --for <email>]
+                           make one from an assistant file (the page's Export)
+tinywebui assistants export <id>
+                           print an assistant's file
+tinywebui assistants delete <id>
+                           delete one; its threads stay as ordinary chats
 tinywebui schema           JSON Schema for the config file
 
 Config comes from ./tinywebui.config.js if it exists, then

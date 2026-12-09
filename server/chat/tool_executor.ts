@@ -52,9 +52,11 @@ function stableKey(value: unknown): string {
  * stubbing. State that spans the turn (seen calls, "always allow") lives in
  * the closure, so one executor serves exactly one turn.
  */
-export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered = null, policy = null, screenshots = false, emit, unattended, approve, askUser, footer: roundFooter, hooks, signal }: {
+export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered = null, policy = null, screenshots = false, persona = null, emit, unattended, approve, askUser, footer: roundFooter, hooks, signal }: {
   // Pictures tools make for the person (browser screenshots) stream to the page: the assistant chat's, when on.
   screenshots?: boolean;
+  // An assistant with memory of its own: per-person servers see it as this identity, not the person's (McpHub.clientFor).
+  persona?: string | null;
   cfg: Config; chatId: string; userId?: string | null; store: Store; hub: McpHub; emit: Emit; unattended: boolean;
   // The names of the tools this turn offered the model; a bare name resolves only among them (null: all).
   offered?: string[] | null;
@@ -63,7 +65,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
   approve: Approve | null; askUser: ((request: AskRequest) => Promise<AskOutcome>) | null;
   footer: (round: number) => string; hooks: Hooks; signal?: AbortSignal;
 }) {
-  const toolCtx = { store, chatId, userId, budget: cfg.expandCharBudget || 8000, unattended, askUser: unattended ? null : askUser };
+  const toolCtx = { store, chatId, userId, persona, budget: cfg.expandCharBudget || 8000, unattended, askUser: unattended ? null : askUser };
   // Same tool name + same args, seen earlier in this turn, on a tool that has
   // declared its result depends only on its arguments: re-running it only burns
   // a round. Tracked by round so the model can be told exactly when it already

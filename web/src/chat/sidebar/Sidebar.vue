@@ -16,8 +16,8 @@ import { usePanels, PANEL } from '../../stores/panels.ts';
 import { useUi } from '../../stores/ui.ts';
 import { useAdmin } from '../../stores/admin.ts';
 import { useAssistant } from '../../stores/assistant.ts';
-import { ASSISTANT_NAME } from '../../../../shared/assistant.ts';
-import TinyAvatar from '../assistant/TinyAvatar.vue';
+import AssistantList from '../assistant/AssistantList.vue';
+import AssistantDialog from '../assistant/AssistantDialog.vue';
 import Icon from '../../ui/Icon.vue';
 import Popover from '../../ui/Popover.vue';
 import ChatItem from './ChatItem.vue';
@@ -41,11 +41,25 @@ const folderMenu = ref<string | null>(null);
 // Picking a chat or New is a way out of any open panel, unless it holds
 // unsaved edits the person chose to keep.
 const openChat = (id: string) => { if (panels.closeAll()) chat.openChat(id); };
-const newChat = () => { if (panels.closeAll()) chat.newChat(); };
+const newChat = () => { if (panels.closeAll()) { ui.sideView = 'chats'; chat.newChat(); } };
+
+/* ---------- assistants ---------- */
+
 const assistant = useAssistant();
-const openAssistant = () => { if (panels.closeAll()) { assistant.open(); ui.closeDrawer(); } };
-// The assistant chat is not in the list, but its unread mark changes when the list does (every load and poll).
+const showAssistants = computed(() => assistant.enabled && ui.sideView === 'assistants');
+const openAssistant = (id: string) => { if (panels.closeAll()) { void assistant.open(id); ui.closeDrawer(); } };
+/** The assistant being made (id null) or changed, in its dialog. */
+const assistantDialog = ref<{ id: string | null } | null>(null);
+function assistantSaved(id: string) {
+  const isNew = !assistantDialog.value?.id;
+  assistantDialog.value = null;
+  if (isNew) openAssistant(id);
+}
+// Threads are not in the chat list, but a check-in may have posted into one whenever the list changes (every load and poll).
 watch(() => chats.chats, () => { void assistant.refresh(); }, { immediate: true });
+// A thread opened any way at all (a link, a reload) is where you are: the list shows the assistants.
+watch(() => chat.messenger, (on) => { if (on) ui.sideView = 'assistants'; }, { immediate: true });
+watch(() => assistant.enabled, (on) => { if (!on) ui.sideView = 'chats'; });
 /** A folder is a place to work in, not only to file into: a chat can start there. */
 function newChatIn(folder: string) {
   folderMenu.value = null;
@@ -362,10 +376,11 @@ function rowKey(e: KeyboardEvent, go: () => void) {
         </div>
         <button id="new" ref="newEl" class="nav-item" type="button" :class="{ active: onNewChat }"
                 :aria-current="onNewChat ? 'page' : undefined" @click="newChat"><Icon name="new" /><span>New chat</span></button>
-        <button v-if="assistant.enabled" id="open-assistant" class="nav-item" type="button" :class="{ active: chat.messenger && !panels.open }"
-                :aria-current="chat.messenger ? 'page' : undefined" @click="openAssistant">
-          <TinyAvatar class="nav-tiny" still /><span>{{ ASSISTANT_NAME }} assistant</span>
-          <span v-if="assistant.unread" class="unread nav-unread" :title="`New from ${ASSISTANT_NAME}`" aria-label="new message" />
+        <button v-if="assistant.enabled" id="open-assistants" class="nav-item" type="button" :class="{ active: showAssistants }"
+                :aria-pressed="showAssistants" @click="ui.sideView = showAssistants ? 'chats' : 'assistants'">
+          <Icon :name="showAssistants ? 'arrowLeft' : 'tiny'" /><span>{{ showAssistants ? 'Back to chats' : 'Assistants' }}</span>
+          <span v-if="assistant.unreadCount && !showAssistants" class="adm-badge" :title="`${assistant.unreadCount} with something new`"
+                :aria-label="`${assistant.unreadCount} new`">{{ assistant.unreadCount }}</span>
         </button>
         <button v-if="showFiles" id="toggle-files" class="nav-item" type="button"
                 :class="{ active: panels.open === PANEL.FILES }" @click="panels.toggle(PANEL.FILES)">
@@ -377,7 +392,8 @@ function rowKey(e: KeyboardEvent, go: () => void) {
         </button>
       </nav>
       <div id="chats">
-        <template v-if="searching">
+        <AssistantList v-if="showAssistants && !searching" @open="openAssistant" @create="assistantDialog = { id: null }" />
+        <template v-else-if="searching">
           <div class="side-label" role="status">
             <span>{{ chats.pending ? 'Searching…' : 'Search results' }}</span>
             <span v-if="chats.pending" class="side-spinner" aria-hidden="true" />
@@ -494,6 +510,7 @@ function rowKey(e: KeyboardEvent, go: () => void) {
     </div>
     <div id="side-resize" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize chat history"
          title="Drag to resize, double-click to reset" @pointerdown="startResize" @dblclick="resetSideWidth" @keydown="resizeKey" />
+    <AssistantDialog v-if="assistantDialog" :id="assistantDialog.id" @close="assistantDialog = null" @saved="assistantSaved" />
     <FolderDialog v-if="folderDialog" :folder="folderDialog.folder" :mode="folderDialog.mode" @close="folderDialog = undefined" />
   </aside>
 </template>

@@ -11,7 +11,8 @@ import { toolExecutor, type Approve, type Hooks } from './tool_executor.ts';
 import { ASK_USER } from '../tools/ask_tool.ts';
 import { openTasksNote } from '../tools/task_tool.ts';
 import { runAgentLoop, runHooks } from '../harness/agent.ts';
-import { assistantApproval, needsReply, REPLY_INSTRUCTION, emDashFilter, noEmDash } from '../assistant/assistant.ts';
+import { needsReply, REPLY_INSTRUCTION, emDashFilter, noEmDash } from '../assistant/assistant.ts';
+import type { ToolArgs } from '../tools/types.ts';
 import { repairToolHistory } from '../harness/history.ts';
 import { checkpointSource, checkpointSection, summarize } from '../harness/checkpoint.ts';
 import { harnessBlock, budgetFooter } from '../harness/prompt.ts';
@@ -67,6 +68,19 @@ export function swapsStubThisTurn(rows: MessageRow[], cfg: Pick<Config, 'maxTurn
     r.role === 'tool' && r.stub_text && !(turnCap > 0 && (r.content?.length ?? 0) > turnCap));
 }
 
+/** How a turn in an assistant's thread differs (resolved by runs.ts from the assistant's definition). */
+export interface AssistantRun {
+  /** Its approval preset, over the workspace's rule; null defers. */
+  policy: ((name: string, args: ToolArgs) => 'ask' | 'auto' | null) | null;
+  screenshots: boolean;
+  /** Its text never carries an em dash (noEmDash). */
+  plain: boolean;
+  /** One more request turns a report into a short message. */
+  replyPass: boolean;
+  /** Its own memory: the identity it reaches per-person servers as, or null for the person's. */
+  persona: string | null;
+}
+
 /**
  * One chat turn: decides compaction and the hard window up front, then drives
  * the generic loop in agent.js with TinyWebUI's runtime -- the provider stream,
@@ -86,14 +100,15 @@ export async function runChat({
   // ({ question, choices, allowFreeText }) => Promise<{ answered, answer? , reason? }>:
   // puts an ask_user question to the user. Absent on unattended runs.
   askUser = null,
-  // The person's assistant chat (assistant/assistant.ts): its own approval
-  // rule, and a last request that turns the work into a short message.
-  assistant = false
+  // A thread with an assistant (assistant/assistant.ts): its own approval
+  // rule and memory identity, and a last request that turns the work into a
+  // short message. null for an ordinary chat.
+  assistant = null
 }: {
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
-  assistant?: boolean;
+  assistant?: AssistantRun | null;
 }): Promise<(AssistantMessage | NewMessage)[]> {
   const maxRounds = Math.max(1, cfg.maxToolRounds || 12);
   const operatorPrompt = cfg.systemPrompt;
@@ -221,7 +236,7 @@ export async function runChat({
   // the chat record, so it is the owner the route already authorised and not
   // anything the caller, the browser or the model could name.
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
-  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant ? assistantApproval : null, screenshots: assistant && cfg.assistantScreenshots !== false, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
+  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, screenshots: Boolean(assistant?.screenshots), persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
   const saved: { assistant: AssistantMessage; seq: number }[] = [];
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({
     messages: working,
@@ -230,7 +245,7 @@ export async function runChat({
     runtime: {
       onEvent: emit,
       streamTurn: ({ messages, lastCall }) => streamTurn({
-        cfg, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, stubSwap, plain: assistant && cfg.assistantNoEmDashes !== false,
+        cfg, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, stubSwap, plain: Boolean(assistant?.plain),
         attributionContext: { systemParts, owner },
         onSaved: (assistant, seq) => saved.push({ assistant, seq })
       }),
@@ -260,12 +275,12 @@ export async function runChat({
   // prefix (tool_choice none), so it mostly reads from the cache. The full
   // answer stays stored, and is folded into the activity like any note.
   const draft = saved.at(-1);
-  if (assistant && cfg.assistantReplyPass !== false && draft && !draft.assistant.tool_calls?.length && !signal?.aborted
+  if (assistant?.replyPass && draft && !draft.assistant.tool_calls?.length && !signal?.aborted
       && needsReply(String(draft.assistant.content ?? ''), saved.some((x) => x.assistant.tool_calls?.length))) {
     const replyRequest = [...repairToolHistory(load().map((r) => toWire(r))), { role: 'user' as const, content: REPLY_INSTRUCTION }];
     emit({ type: EVENT.REPLY });
     const reply = await streamTurn({
-      cfg, chatId, store, emit, signal, disabled, tools, epochIndex, messages: replyRequest, lastCall: true, stubSwap, plain: cfg.assistantNoEmDashes !== false,
+      cfg, chatId, store, emit, signal, disabled, tools, epochIndex, messages: replyRequest, lastCall: true, stubSwap, plain: assistant.plain,
       attributionContext: { systemParts, owner },
       onSaved: (a, seq) => saved.push({ assistant: a, seq })
     });

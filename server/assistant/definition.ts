@@ -1,0 +1,151 @@
+/**
+ * An assistant's definition as it arrives from outside (the page, a file, the
+ * CLI, the manage_assistant tool): checked field by field before it is
+ * stored, so a stored one can be trusted to have its shape. Anything unknown
+ * is a problem rather than silently dropped, so a typo in a file is named.
+ */
+import {
+  APPROVAL_PRESETS, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, ASSISTANT_FILE,
+  type AssistantDef, type AssistantAvatar
+} from '../../shared/assistant.ts';
+import { CHECK_IN_TIME, modelsFor, type PolicyConfig } from '../access/policy.ts';
+import { findEntry } from '../config/models.ts';
+import type { UserRole } from '../store/users.ts';
+
+export const NAME_MAX = 40;
+export const DESCRIPTION_MAX = 200;
+export const PROMPT_MAX = 20_000;
+export const CHECK_IN_PROMPT_MAX = 4_000;
+export const TOOLS_MAX = 200;
+/** A picture a list can carry: a 128px square comes to a few KB as webp. */
+export const IMAGE_MAX = 200_000;
+const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+// An emoji, maybe with modifiers and joiners: short, and nothing that could be markup.
+const EMOJI = /^[^\s<>&"'`\\]{1,16}$/u;
+
+const FIELDS = new Set(['name', 'description', 'avatar', 'prompt', 'model', 'tools', 'approval', 'memory', 'replyPass', 'noEmDashes', 'screenshots', 'checkIn']);
+// What a file carries around the definition itself.
+const FILE_FIELDS = new Set(['format', 'version']);
+
+const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * A definition from untrusted input, or what is wrong with it. `partial`
+ * checks only the fields present (a PATCH), and the result holds only those.
+ */
+export function checkDefinition(raw: unknown, { partial = false } = {}): { def: Partial<AssistantDef>; problems: string[] } {
+  const problems: string[] = [];
+  const def: Partial<AssistantDef> = {};
+  if (!isObject(raw)) return { def, problems: ['an assistant must be a JSON object'] };
+  for (const key of Object.keys(raw)) if (!FIELDS.has(key) && !FILE_FIELDS.has(key)) problems.push(`"${key}" is not an assistant setting`);
+  const has = (k: string) => raw[k] !== undefined;
+  const text = (k: 'name' | 'description' | 'prompt' | 'model', max: number) => {
+    if (!has(k)) return;
+    if (typeof raw[k] !== 'string') { problems.push(`${k} must be text`); return; }
+    const v = k === 'prompt' ? raw[k] as string : (raw[k] as string).trim();
+    if (v.length > max) problems.push(`${k} is longer than ${max} characters`);
+    else def[k] = v;
+  };
+
+  if (!partial && !has('name')) problems.push('name is required');
+  text('name', NAME_MAX);
+  if (has('name') && def.name === '') { problems.push('name cannot be empty'); delete def.name; }
+  text('description', DESCRIPTION_MAX);
+  text('prompt', PROMPT_MAX);
+  text('model', 200);
+
+  if (has('avatar')) {
+    const a = raw.avatar;
+    if (!isObject(a)) problems.push('avatar must be an object');
+    else {
+      const out: Partial<AssistantAvatar> = {};
+      for (const key of Object.keys(a)) if (!['kind', 'color', 'emoji', 'image'].includes(key)) problems.push(`avatar.${key} is not an avatar setting`);
+      if (!(AVATAR_KINDS as readonly unknown[]).includes(a.kind)) problems.push(`avatar.kind must be one of ${AVATAR_KINDS.join(', ')}`);
+      else out.kind = a.kind as AssistantAvatar['kind'];
+      if (a.color !== undefined) {
+        if (!(AVATAR_COLORS as readonly unknown[]).includes(a.color)) problems.push(`avatar.color must be one of ${AVATAR_COLORS.join(', ')}`);
+        else out.color = a.color as AssistantAvatar['color'];
+      }
+      if (out.kind === 'emoji') {
+        if (typeof a.emoji !== 'string' || !EMOJI.test(a.emoji)) problems.push('avatar.emoji must be one emoji');
+        else out.emoji = a.emoji;
+      }
+      if (out.kind === 'image') {
+        if (typeof a.image !== 'string' || !IMAGE.test(a.image)) problems.push('avatar.image must be a data: URL of a png, jpeg or webp image');
+        else if (a.image.length > IMAGE_MAX) problems.push(`avatar.image is larger than ${Math.round(IMAGE_MAX / 1000)} KB; use a smaller picture`);
+        else out.image = a.image;
+      }
+      if (out.kind) def.avatar = out as AssistantAvatar;
+    }
+  }
+
+  if (has('tools')) {
+    const t = raw.tools;
+    if (t === null) def.tools = null;
+    else if (!Array.isArray(t) || t.some((n) => typeof n !== 'string' || !n.trim() || n.length > 128)) problems.push('tools must be a list of tool or server names, or null for all of them');
+    else if (t.length > TOOLS_MAX) problems.push(`tools lists more than ${TOOLS_MAX} names`);
+    else def.tools = [...new Set(t.map((n) => n.trim()))];
+  }
+
+  if (has('approval')) {
+    if (!(APPROVAL_PRESETS as readonly unknown[]).includes(raw.approval)) problems.push(`approval must be one of ${APPROVAL_PRESETS.join(', ')}`);
+    else def.approval = raw.approval as AssistantDef['approval'];
+  }
+  if (has('memory')) {
+    if (!(MEMORY_MODES as readonly unknown[]).includes(raw.memory)) problems.push(`memory must be one of ${MEMORY_MODES.join(', ')}`);
+    else def.memory = raw.memory as AssistantDef['memory'];
+  }
+  for (const k of ['replyPass', 'noEmDashes', 'screenshots'] as const) {
+    if (!has(k)) continue;
+    if (raw[k] !== null && typeof raw[k] !== 'boolean') problems.push(`${k} must be true, false, or null for the workspace default`);
+    else def[k] = raw[k] as boolean | null;
+  }
+
+  if (has('checkIn')) {
+    const c = raw.checkIn;
+    if (c === null) def.checkIn = null;
+    else if (!isObject(c)) problems.push('checkIn must be { "time": "HH:MM", "prompt"?: text }, or null for none');
+    else {
+      for (const key of Object.keys(c)) if (key !== 'time' && key !== 'prompt') problems.push(`checkIn.${key} is not a check-in setting`);
+      if (typeof c.time !== 'string' || !CHECK_IN_TIME.test(c.time)) problems.push('checkIn.time must be a time as HH:MM (24-hour)');
+      else if (c.prompt !== undefined && (typeof c.prompt !== 'string' || c.prompt.length > CHECK_IN_PROMPT_MAX)) problems.push(`checkIn.prompt must be text of at most ${CHECK_IN_PROMPT_MAX} characters`);
+      else def.checkIn = { time: c.time, ...(typeof c.prompt === 'string' && c.prompt.trim() ? { prompt: c.prompt } : {}) };
+    }
+  }
+  return { def, problems };
+}
+
+/** What `tinywebui assistants export` writes and `create` reads: the definition, marked as one. */
+export function toFile(def: AssistantDef): Record<string, unknown> {
+  return { format: ASSISTANT_FILE, version: 1, ...def };
+}
+
+/** A file's definition, or what is wrong with it. A bare definition (no format line) is accepted too. */
+export function fromFile(raw: unknown): { def: Partial<AssistantDef>; problems: string[] } {
+  if (isObject(raw) && raw.format !== undefined && raw.format !== ASSISTANT_FILE) {
+    return { def: {}, problems: [`not an assistant file (format is "${String(raw.format)}", expected "${ASSISTANT_FILE}")`] };
+  }
+  if (isObject(raw) && raw.version !== undefined && raw.version !== 1) {
+    return { def: {}, problems: [`assistant file version ${String(raw.version)} is newer than this TinyWebUI understands`] };
+  }
+  return checkDefinition(raw);
+}
+
+/**
+ * A definition's problems that depend on who sends it: a model must be an
+ * enabled one this person may pick (a shared assistant's is the workspace's
+ * choice, made with settings), and only someone who may change the workspace
+ * takes approval away altogether.
+ */
+export function accessProblems(def: Partial<AssistantDef>, { cfg, role, canShare, shared }:
+  { cfg: PolicyConfig & Parameters<typeof findEntry>[0]; role: UserRole | null | undefined; canShare: boolean; shared: boolean }): string[] {
+  const out: string[] = [];
+  if (def.model) {
+    const entry = findEntry(cfg, def.model);
+    const allowed = modelsFor(cfg, role);
+    if (!entry) out.push(`model "${def.model}" is not an enabled model in the catalog`);
+    else if (!shared && allowed !== '*' && !allowed.includes(entry.id)) out.push(`model "${def.model}" is not one your role may use`);
+  }
+  if (def.approval === 'never' && !canShare) out.push('approval "never" needs permission to change the workspace');
+  return out;
+}

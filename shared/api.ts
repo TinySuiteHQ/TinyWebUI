@@ -9,6 +9,7 @@
  * still read as loose JSON, api.ts's default, and move here as their area is
  * next touched.
  */
+import type { AssistantAvatar, AssistantDef } from './assistant.ts';
 import type { CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingSend, ToolApproval } from './settings.ts';
 
 /* ---------- tools: GET /api/tools, and every route that answers with it ---------- */
@@ -111,15 +112,51 @@ export interface ConnectorView {
  * server.ts): an admin gets all of it, anyone else the same without the keys,
  * endpoints and trust settings, so every field is optional.
  */
-/** GET/POST /api/assistant: whether Tiny is on, and the person's chat with Tiny if they have one. */
-export interface AssistantReply {
-  enabled: boolean;
+/* ---------- assistants: /api/assistants ---------- */
+
+/** One assistant as the sidebar lists it, with this person's thread's state. */
+export interface AssistantListing {
+  id: string;
+  name: string;
+  description?: string;
+  avatar: AssistantAvatar;
+  /** Everyone sees it (made by someone who may change the workspace). */
+  shared: boolean;
+  /** The app's own (Tiny): editable, never deleted. */
+  builtin: boolean;
+  editable: boolean;
+  deletable: boolean;
+  /** The model it always answers with, or null for the composer's pick. */
+  model: string | null;
+  /** This person's thread with it, once they have opened it. */
   chatId: string | null;
-  /** The model Tiny always answers with (assistantModel), if the workspace set one. */
-  model?: string;
-  title?: string;
-  unread?: boolean;
-  running?: boolean;
+  unread: boolean;
+  running: boolean;
+  /** The newest message in the thread, quoted to one line. */
+  last: { text: string; at: number | null; from: 'you' | 'assistant' } | null;
+  /** When the thread last changed, for the list's order. */
+  activeAt: number | null;
+}
+
+/** GET /api/assistants. */
+export interface AssistantsReply {
+  /** Assistants are on for this workspace (assistantEnabled); off, the list is empty and the sidebar entry is gone. */
+  enabled: boolean;
+  /** This person may make shared assistants and edit them. */
+  canShare: boolean;
+  assistants: AssistantListing[];
+}
+
+/** GET, POST and PATCH /api/assistants/:id: the listing and the whole definition. */
+export interface AssistantDetailReply extends AssistantListing {
+  def: AssistantDef;
+}
+
+/** GET /api/assistants/tools: what an assistant may be given, out of what this person may use. */
+export interface AssistantToolsReply {
+  /** perPerson: the server keeps data per person (memory), so an assistant with its own memory is kept apart there. */
+  servers: { name: string; perPerson: boolean; tools: { name: string; description?: string }[] }[];
+  builtins: { name: string; description?: string }[];
 }
 
 export interface ConfigReply {

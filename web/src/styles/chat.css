@@ -244,11 +244,94 @@ main.empty-chat #hello { display: block; }
   flex-direction: column; justify-content: center; gap: .1rem; line-height: 1.2;
 }
 .messenger-face { width: 3rem; height: 3rem; margin-bottom: -.15rem; }
-.nav-tiny { width: 1.25rem; height: 1.25rem; flex: none; }
 .messenger-head h2 { margin: 0; font-weight: 600; }
 .messenger-status { color: var(--muted); font-size: var(--fs-meta); }
 .messenger-hello { align-self: flex-start; max-width: 85%; padding: .625rem 1rem; border-radius: var(--r-bubble); background: var(--bg-soft); color: var(--muted); }
 .messenger-hello p { margin: 0; }
+.messenger-head { position: relative; }
+.messenger-info { position: absolute; right: .75rem; top: 50%; transform: translateY(-50%); }
+
+/* ---- assistants (PersonaAvatar, AssistantList, AssistantDialog): each has
+   a colour from a fixed set of tokens. The bunny takes it as its fill; an
+   emoji or a picture sits in a round tile of it. ---- */
+:root {
+  --persona-slate: #8c94a3; --persona-blue: #6c93e6; --persona-teal: #3fa79c; --persona-green: #5aa66e;
+  --persona-amber: #d9a431; --persona-orange: #e3824a; --persona-rose: #dc6f8a; --persona-violet: #9179d6;
+}
+.persona-c-slate { --persona: var(--persona-slate); }
+.persona-c-blue { --persona: var(--persona-blue); }
+.persona-c-teal { --persona: var(--persona-teal); }
+.persona-c-green { --persona: var(--persona-green); }
+.persona-c-amber { --persona: var(--persona-amber); }
+.persona-c-orange { --persona: var(--persona-orange); }
+.persona-c-rose { --persona: var(--persona-rose); }
+.persona-c-violet { --persona: var(--persona-violet); }
+.tiny[class*="persona-c-"] { --tiny: var(--persona); }
+.persona {
+  display: grid; place-items: center; flex: none; aspect-ratio: 1; border-radius: 50%; overflow: hidden;
+  background: color-mix(in srgb, var(--persona) 28%, var(--raise)); container-type: size;
+}
+.persona img { width: 100%; height: 100%; object-fit: cover; }
+.persona-emoji { font-size: 58cqh; line-height: 1; }
+.persona-thinking { animation: persona-sway 2.6s ease-in-out infinite; }
+.persona-browsing, .persona-working { animation: persona-bob .9s ease-in-out infinite; }
+.persona-writing { animation: persona-bob .5s ease-in-out infinite; }
+.persona-happy { animation: persona-hop .8s cubic-bezier(.3, 0, .3, 1); }
+.persona-still { animation: none; }
+@keyframes persona-bob { 50% { transform: translateY(-8%); } }
+@keyframes persona-sway { 25% { transform: rotate(-6deg); } 75% { transform: rotate(6deg); } }
+@keyframes persona-hop { 40% { transform: translateY(-22%) scale(1.04); } 70% { transform: translateY(0) scale(1.06, .94); } }
+@media (prefers-reduced-motion: reduce) { .persona { animation: none; } }
+
+.persona-row {
+  display: flex; align-items: center; gap: .625rem; margin: 1px 0; padding: .4375rem .5rem; min-height: 3.25rem;
+  border-radius: var(--r-sm); cursor: pointer; color: var(--fg);
+}
+.persona-row:hover { background: var(--accent-soft); }
+.persona-row.active { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.persona-row-face { width: 2.375rem; height: 2.375rem; flex: none; }
+.persona-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .0625rem; }
+.persona-row-top { display: flex; align-items: baseline; gap: .375rem; min-width: 0; }
+.persona-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-ui); font-weight: 550; }
+.persona-row-tag { flex: none; padding: 0 .3rem; border-radius: var(--r-pill); background: var(--bg-soft); color: var(--faint); font-size: .6875rem; }
+.persona-row-when { flex: none; margin-left: auto; color: var(--faint); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.persona-row-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-meta); }
+.persona-row-preview.typing { color: var(--accent); font-style: italic; }
+.persona-row.unread .persona-row-name, .persona-row.unread .persona-row-preview { color: var(--fg); font-weight: 600; }
+.persona-row-unread { width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: var(--accent); }
+
+dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); }
+.assistant-fields { margin: 0; padding: 0 .125rem 0 0; border: 0; min-width: 0; max-height: calc(100dvh - 15rem); overflow: auto; display: flex; flex-direction: column; gap: 1.25rem; }
+.assistant-section { display: flex; flex-direction: column; gap: .875rem; }
+.assistant-section + .assistant-section { padding-top: 1.125rem; border-top: 1px solid var(--line); }
+.assistant-section h3 { margin: 0; font-size: var(--fs-ui); font-weight: 600; }
+.assistant-identity { display: flex; gap: 1rem; align-items: flex-start; }
+.assistant-preview { width: 4.5rem; height: 4.5rem; flex: none; }
+.assistant-identity-fields { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .75rem; }
+.assistant-avatar-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.choice-chip { display: inline-flex; }
+.choice-chip input { position: absolute; opacity: 0; pointer-events: none; }
+.choice-chip span { padding: .3125rem .75rem; border: 1px solid var(--line); border-radius: var(--r-pill); cursor: pointer; font-size: var(--fs-meta); }
+.choice-chip input:checked + span { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); }
+.choice-chip input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.assistant-emoji { width: 4rem; text-align: center; font-size: 1.125rem; }
+.assistant-colors { display: flex; flex-wrap: wrap; gap: .5rem; }
+.assistant-color { display: inline-flex; cursor: pointer; }
+.assistant-color input { position: absolute; opacity: 0; pointer-events: none; }
+.assistant-color span { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--persona); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%); }
+.assistant-color input:checked + span { box-shadow: 0 0 0 2px var(--raise), 0 0 0 4px var(--fg); }
+.assistant-color input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 4px; }
+.assistant-tools-mode { display: flex; flex-direction: column; gap: .5rem; }
+.assistant-tools { display: flex; flex-direction: column; gap: .25rem; padding: .5rem; border: 1px solid var(--line); border-radius: var(--r-sm); max-height: 18rem; overflow: auto; }
+.assistant-server summary { display: flex; align-items: center; gap: .5rem; padding: .25rem; cursor: pointer; }
+.assistant-server-name { font-weight: 550; font-size: var(--fs-ui); }
+.assistant-server-count { margin-left: auto; color: var(--faint); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.assistant-tool { display: flex; align-items: flex-start; gap: .5rem; padding: .25rem .25rem .25rem 1.75rem; font-size: var(--fs-meta); }
+.assistant-builtins .assistant-tool { padding-left: .25rem; }
+.assistant-builtins { border-top: 1px solid var(--line); margin-top: .25rem; padding-top: .25rem; }
+.assistant-tool span { display: flex; flex-direction: column; min-width: 0; }
+.assistant-tool small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-tri { display: grid; grid-template-columns: max-content 1fr; gap: .5rem .75rem; align-items: center; font-size: var(--fs-ui); }
 
 /* ---- Tiny (TinyAvatar): the TinySuite bunny in slate, eyes only. Motion
    follows the brand's mascot: the eyes slide and blink, the body hops, bobs

@@ -1,57 +1,105 @@
 /**
- * The person's assistant chat: looked up, and made by the server the first
- * time it is opened,
- * opened from the top of the sidebar. Its unread mark is kept here, since the
- * chat is not in the sidebar's list: the daily check-in posts into it.
+ * The person's assistants: the list the sidebar shows in its Assistants view,
+ * like a messenger's conversations (each with its thread's last message,
+ * unread mark and whether it is writing), which one the open chat is a thread
+ * with, and making, changing and deleting them. A thread is made by the server
+ * the first time it is opened. The list is refreshed whenever the chat list
+ * is, since a check-in may have posted into a thread meanwhile.
  */
 import { defineStore } from 'pinia';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { api } from '../core/api.ts';
-import type { AssistantReply } from '../../../shared/api.ts';
+import type { AssistantsReply, AssistantListing, AssistantDetailReply, AssistantToolsReply } from '../../../shared/api.ts';
+import { ASSISTANT_NAME, type AssistantDef } from '../../../shared/assistant.ts';
 import { useChat } from './chat.ts';
 
+const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
 export const useAssistant = defineStore('assistant', () => {
-  /** Tiny is on for this workspace (assistantEnabled); off, the sidebar entry is gone. */
+  /** Assistants are on for this workspace (assistantEnabled); off, the sidebar entry is gone. */
   const enabled = ref(true);
-  const chatId = ref<string | null>(null);
-  /** The model the workspace fixed for Tiny, or null: then the composer's pick answers. */
-  const model = ref<string | null>(null);
-  const unread = ref(false);
+  /** This person may make shared assistants (and edit them). */
+  const canShare = ref(false);
+  const list = ref<AssistantListing[]>([]);
   /** Whether each reply shows the work behind it (tools, pages, the long answer). A choice per browser. */
   const showWork = ref(localStorage.getItem('tinywebui.assistant.showWork') === '1');
   watch(showWork, (on) => { localStorage.setItem('tinywebui.assistant.showWork', on ? '1' : '0'); });
 
+  const chat = useChat();
+  /** The assistant the open chat is a thread with, or null. */
+  const current = computed(() => (chat.messenger ? list.value.find((a) => a.id === chat.assistantId) ?? null : null));
+  /** What the open thread's assistant is called: its words go wherever the chat names it. */
+  const name = computed(() => current.value?.name ?? ASSISTANT_NAME);
+  /** The model the open thread always answers with, or null: then the composer's pick answers. */
+  const model = computed(() => current.value?.model ?? null);
+  const unreadCount = computed(() => list.value.filter((a) => a.unread).length);
+
+  /**
+   * In a messenger's order: threads by their newest activity, then the ones
+   * not opened yet, the built-in first. Writing now counts as newest.
+   */
+  const ordered = computed(() => [...list.value].sort((a, b) => {
+    const at = (x: AssistantListing) => (x.running ? Number.MAX_SAFE_INTEGER : x.activeAt ?? -1);
+    return at(b) - at(a) || Number(b.builtin) - Number(a.builtin);
+  }));
+
   async function refresh() {
     try {
-      const out = await api.get<AssistantReply>('/api/assistant');
+      const out = await api.get<AssistantsReply>('/api/assistants');
       enabled.value = out.enabled;
-      model.value = out.model ?? null;
-      chatId.value = out.chatId;
-      if (!out.chatId) return;
-      const chat = useChat();
-      if (out.unread && chat.chatId === out.chatId) {
-        // A check-in landed while the chat is open: it is read, and shown.
-        unread.value = false;
-        await api.post(`/api/chats/${encodeURIComponent(out.chatId)}/read`).catch(() => {});
-        if (!chat.busy) await chat.openChat(out.chatId, { url: false, resume: true });
-      } else unread.value = Boolean(out.unread);
-    } catch { /* offline or no access: the entry stays as it was */ }
+      canShare.value = out.canShare;
+      list.value = out.assistants;
+      const open = out.assistants.find((a) => a.chatId && a.chatId === chat.chatId);
+      if (open?.unread) {
+        // A check-in landed while its thread is open: it is read, and shown.
+        open.unread = false;
+        await api.post(`/api/chats/${encodeURIComponent(open.chatId!)}/read`).catch(() => {});
+        if (!chat.busy) await chat.openChat(open.chatId!, { url: false, resume: true });
+      }
+    } catch { /* offline or no access: the list stays as it was */ }
   }
 
-  async function open() {
-    if (!chatId.value) {
-      // The first open makes it, with its daily check-in in this browser's timezone.
+  function put(row: AssistantListing) {
+    const at = list.value.findIndex((a) => a.id === row.id);
+    if (at >= 0) list.value.splice(at, 1, row); else list.value.push(row);
+  }
+
+  /** Opens the person's thread with an assistant, making it (and its check-in, in this browser's timezone) the first time. */
+  async function open(id: string) {
+    let row = list.value.find((a) => a.id === id);
+    if (!row?.chatId) {
       try {
-        const out = await api.post<AssistantReply>('/api/assistant', { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone });
-        chatId.value = out.chatId;
-      } catch (err) { useChat().addError(`Could not open the assistant (${err.message})`); return; }
+        row = await api.post<AssistantListing>(`/api/assistants/${encodeURIComponent(id)}/thread`, { timezone: tz() });
+        put(row);
+      } catch (err) { chat.addError(`Could not open the assistant (${err.message})`); return; }
     }
-    const id = chatId.value;
-    if (!id) return;
-    if (unread.value) await api.post(`/api/chats/${encodeURIComponent(id)}/read`).catch(() => {});
-    unread.value = false;
-    await useChat().openChat(id);
+    const chatId = row.chatId!;
+    if (row.unread) await api.post(`/api/chats/${encodeURIComponent(chatId)}/read`).catch(() => {});
+    row.unread = false;
+    await chat.openChat(chatId);
   }
 
-  return { enabled, model, chatId, unread, showWork, refresh, open };
+  const detail = (id: string) => api.get<AssistantDetailReply>(`/api/assistants/${encodeURIComponent(id)}`);
+  const tools = () => api.get<AssistantToolsReply>('/api/assistants/tools');
+
+  async function create(def: AssistantDef, shared: boolean): Promise<AssistantDetailReply> {
+    const made = await api.post<AssistantDetailReply>('/api/assistants', { def, shared });
+    put(made);
+    return made;
+  }
+
+  /** Sends only what changed; null puts a field back to its default. */
+  async function update(id: string, patch: Record<string, unknown>): Promise<AssistantDetailReply> {
+    const saved = await api.patch<AssistantDetailReply>(`/api/assistants/${encodeURIComponent(id)}`, { def: patch, timezone: tz() });
+    put(saved);
+    return saved;
+  }
+
+  /** Its thread stays, as an ordinary chat: the chat list picks it up. */
+  async function remove(id: string) {
+    await api.del(`/api/assistants/${encodeURIComponent(id)}`);
+    list.value = list.value.filter((a) => a.id !== id);
+  }
+
+  return { enabled, canShare, list, ordered, current, name, model, unreadCount, showWork, refresh, open, detail, tools, create, update, remove };
 });

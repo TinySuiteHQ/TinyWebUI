@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ASSISTANT_KIND, assistantPrompt, REACT } from '../assistant/assistant.ts';
-import { ASSISTANT_NAME } from '../../shared/assistant.ts';
+import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
 import { effectiveConfig, findEntry, thinkingFor, usesTools } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
@@ -113,13 +112,25 @@ export function createRuns(app: RunsApp) {
   const announceQueue = (chatId: string) => runs.get(chatId)?.emit({ type: EVENT.QUEUE, items: store.chats.listQueued(chatId) });
 
   /**
+   * The assistant a chat is a thread with, resolved against the live config;
+   * null for an ordinary chat. A thread whose assistant is gone (deleted
+   * since) is an ordinary chat again; one from before assistant_id is Tiny's.
+   */
+  function assistantOf(chatId: string): ResolvedAssistant | null {
+    const row = store.chats.byId(chatId);
+    if (row?.kind !== ASSISTANT_KIND) return null;
+    const found = store.assistants.byId(row.assistant_id ?? TINY_ID);
+    return found ? resolveAssistant(found, app.cfg) : null;
+  }
+
+  /**
    * `lead` is a queued follow-up that starts this run: stored after baseCount
    * and sent as an event, so a live view and a reload each show it once.
    */
   function start({ chat, tools, onFinish, historyFromSeq = null, unattended = false, model = null, lead = null, instructions = null, thinking = null, role = null, titleFrom = null }: RunOptions): Run {
-    // Tiny answers with the model its settings name (assistantModel), whoever asks and whatever they picked.
-    const tiny = store.chats.byId(chat.id)?.kind === ASSISTANT_KIND;
-    if (tiny && app.cfg.assistantModel) model = app.cfg.assistantModel;
+    // An assistant answers with the model its definition (or the workspace's assistantModel) names, whatever was picked.
+    const persona = assistantOf(chat.id);
+    if (persona?.model) model = persona.model;
     const run: Run = {
       events: [],
       subs: new Set(),
@@ -234,20 +245,28 @@ export function createRuns(app: RunsApp) {
         // The folder's comes last, as the most specific of the three.
         const row = store.chats.byId(chat.id);
         const folderPrompt = row ? store.chats.folderPromptFor(row) : '';
-        const assistant = row?.kind === ASSISTANT_KIND;
-        // Turned off in settings: its chat stays, but nothing new runs in it.
-        if (assistant && app.cfg.assistantEnabled === false) throw new Error(`${ASSISTANT_NAME} is turned off in settings.`);
+        // Read again, not from when the run was asked for: an edit saved meanwhile counts.
+        const assistant = assistantOf(chat.id);
+        // Turned off in settings: its threads stay, but nothing new runs in them.
+        if (assistant && app.cfg.assistantEnabled === false) throw new Error('Assistants are turned off in settings.');
         const cfg = { ...base, systemPrompt: [
           base.systemPrompt,
-          assistant ? assistantPrompt(app.cfg) : '',
+          assistant?.prompt ?? '',
           instructions ? `The user's own instructions:\n${instructions}` : '',
           folderPrompt ? `This chat is in the user's folder "${row?.folder}". Instructions for the chats in it:\n${folderPrompt}` : ''
         ].filter(Boolean).join('\n\n') };
         // A model its admin set to no tools gets none, whatever the person's role allows.
-        // react is the assistant chat's alone.
+        // react is an assistant thread's alone; an assistant gets only the tools it names.
+        const serverOf = (name: string) => app.hub.serverOf(name);
         const offered = usesTools(findEntry(app.cfg, model ?? app.cfg.model))
-          ? tools.filter((t) => assistant || t.function.name !== REACT) : [];
-        await runChat({ cfg, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser, assistant });
+          ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT)) : [];
+        await runChat({
+          cfg, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
+          assistant: assistant && {
+            policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
+            replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null
+          }
+        });
       } catch (err) {
         emit({ type: EVENT.ERROR, error: run.ac.signal.aborted ? 'Stopped.' : err.message });
       } finally {

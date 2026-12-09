@@ -25,6 +25,7 @@ import { automationToolDef, manageAutomation } from './automations/automation.ts
 import { createFileToolDef, callCreateFile, generateImageToolDef, callGenerateImage, generateImage, GENERATE_IMAGE } from './tools/output_tool.ts';
 import { imageGenerationOn } from './files/image_generation.ts';
 import { reactToolDef, callReact } from './assistant/assistant.ts';
+import { assistantToolDef, callManageAssistant } from './assistant/assistant_tool.ts';
 import { overrideFor } from './config/approval.ts';
 import { Retrieval } from './retrieval/retrieval.ts';
 import { loadEmbedder, resolveRetrieval, defaultModelsDir, type Embedder } from './retrieval/embedding.ts';
@@ -353,6 +354,14 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       .registerLocal(reactToolDef(), (args, ctx) => callReact(args, {
         ...ctx, store, onReact: (seq, emoji) => runs.get(ctx.chatId)?.emit({ type: EVENT.REACTION, seq, by: 'assistant', emoji })
       }), { idempotent: false })
+      // Makes and changes the person's own assistants: asks before anything but "list".
+      .registerLocal(assistantToolDef(), (args, ctx) => callManageAssistant(args, {
+        ...ctx, store, cfg: () => app.cfg, roleOf: (id) => (id ? store.users.get(id)?.role ?? null : null)
+      }), {
+        readOnly: (args) => args?.action === 'list',
+        gated: (args) => args?.action !== 'list',
+        executionMode: 'sequential'
+      })
       .registerLocal(automationToolDef(), (args, ctx) => {
         const out = manageAutomation(args, { ...ctx, store, triggerAutomation: scheduler.trigger });
         scheduler.arm();

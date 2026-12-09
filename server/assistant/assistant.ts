@@ -1,49 +1,65 @@
 /**
- * The assistant: one chat per person (chats.kind = 'assistant') that reads
- * like messaging someone. It works like any chat -- the same tools, the same
- * agent loop -- with four differences, all here:
+ * Assistants: personas a person talks to, each in one messenger thread of
+ * their own (chats.kind = 'assistant', chats.assistant_id). A thread works like
+ * any chat (the same tools, the same agent loop), with these differences, all
+ * decided here from the assistant's definition (shared/assistant.ts):
  *
- *  - Its persona is added to the system prompt (assistantPrompt: the
- *    config's assistantPrompt, or DEFAULT_ASSISTANT_PROMPT).
+ *  - Its persona is added to the system prompt (personaPrompt): Tiny's
+ *    built-in one, or the messenger frame and the assistant's own prompt.
+ *  - It may use only the tools its definition names, out of what the person
+ *    may (toolAllowed); the harness's own tools always stay.
+ *  - Its approval preset decides before the workspace's rule does
+ *    (approvalPolicy); 'browse' is Tiny's: it browses freely but asks before
+ *    it types anything into a page.
+ *  - With its own memory it reaches per-person servers as an identity of its
+ *    own (the hub's principal, suffixed with the assistant's id).
  *  - After the work, one more request without tools turns the full answer
  *    into the short message the person reads (REPLY_INSTRUCTION, llm.ts).
- *    The long answer stays in the turn's activity, folded away.
- *  - It browses freely but asks before it types anything into a page
- *    (assistantApproval); in a check-in nobody is there to ask, so it
- *    suggests the step instead.
- *  - A daily check-in, an ordinary automation in this chat, brings the person
+ *  - A daily check-in, an ordinary automation in the thread, brings the person
  *    something only when there is something worth bringing; otherwise it
  *    answers NOTHING_TODAY and stays out of sight.
  */
-import { ASSISTANT_KIND, ASSISTANT_NAME, DEFAULT_ASSISTANT_PROMPT, REACTIONS, NOTHING_TODAY, isReaction } from '../../shared/assistant.ts';
+import {
+  ASSISTANT_KIND, ASSISTANT_NAME, DEFAULT_ASSISTANT_PROMPT, REACTIONS, NOTHING_TODAY, CORE_TOOLS, TINY_ID, isReaction, messengerFrame,
+  type ApprovalPreset, type MemoryMode
+} from '../../shared/assistant.ts';
 import { validateSchedule } from '../automations/automation.ts';
 import type { Store } from '../store/index.ts';
+import type { Assistant } from '../store/assistants.ts';
+import type { ToolFacts } from '../config/approval.ts';
 import type { Scope } from '../store/scope.ts';
 import type { ToolArgs, ToolContext, ToolDef } from '../tools/types.ts';
 
-export { ASSISTANT_KIND };
+export { ASSISTANT_KIND, TINY_ID };
 export const REACT = 'react';
 
 /** Who Tiny is in their chat: the deployment's own persona, or the built-in one. */
 export const assistantPrompt = (cfg: { assistantPrompt?: string }) => cfg.assistantPrompt?.trim() || DEFAULT_ASSISTANT_PROMPT;
 
 /** What a check-in run carries out. Each run sees only this and its previous result. */
-export const DAILY_PROMPT = [
-  `Daily check-in for the user, from ${ASSISTANT_NAME}, their assistant.`,
-  '',
-  'Find one thing genuinely worth telling them today. First learn what they care about right now:',
-  'recall what you remember about them with your memory tools (their interests, plans, what they',
-  'track), then search_chats for what they have asked about and worked on recently. Then look on',
-  'the web for something new and specific about those interests: a release, a price drop, news, an',
-  'event, an answer to something they were stuck on. Browse to check it.',
-  '',
-  'If you found something, write it as a short message to them (one to three sentences, with the',
-  'link), the way a friend would text it. Do not repeat what the previous check-in already told',
-  'them (its result is below, if there was one).',
-  '',
-  `If nothing is clearly worth their attention, answer with exactly ${NOTHING_TODAY} and nothing else.`,
-  'Saying nothing is better than saying something dull.'
-].join('\n');
+export function dailyPrompt(name: string, focus = ''): string {
+  return [
+    `Daily check-in for the user, from ${name}, their assistant.`,
+    '',
+    focus.trim()
+      ? `What to look for: ${focus.trim()}\n\nFirst learn what they care about right now: recall what you remember about them with your memory tools, and search_chats for what they have asked you about recently. Then look for something new and specific about it. Browse to check it.`
+      : [
+        'Find one thing genuinely worth telling them today. First learn what they care about right now:',
+        'recall what you remember about them with your memory tools (their interests, plans, what they',
+        'track), then search_chats for what they have asked about and worked on recently. Then look on',
+        'the web for something new and specific about those interests: a release, a price drop, news, an',
+        'event, an answer to something they were stuck on. Browse to check it.'
+      ].join('\n'),
+    '',
+    'If you found something, write it as a short message to them (one to three sentences, with the',
+    'link), the way a friend would text it. Do not repeat what the previous check-in already told',
+    'them (its result is below, if there was one).',
+    '',
+    `If nothing is clearly worth their attention, answer with exactly ${NOTHING_TODAY} and nothing else.`,
+    'Saying nothing is better than saying something dull.'
+  ].join('\n');
+}
+export const DAILY_PROMPT = dailyPrompt(ASSISTANT_NAME);
 
 /**
  * The last request of an assistant turn, without tools: the work is done and
@@ -115,23 +131,139 @@ export function callReact(args: ToolArgs, { store, chatId, onReact }: Pick<ToolC
   return `Reacted ${args.emoji}.`;
 }
 
+/* ---------- one assistant, resolved for a run ---------- */
+
+/** The part of the config an assistant falls back to (assistant* keys: the workspace's defaults). */
+export interface AssistantDefaults {
+  assistantModel?: string; assistantPrompt?: string; assistantReplyPass?: boolean;
+  assistantNoEmDashes?: boolean; assistantScreenshots?: boolean; assistantCheckIn?: string;
+}
+
+/** What a run needs to know about the assistant whose thread it is in. */
+export interface ResolvedAssistant {
+  id: string;
+  name: string;
+  /** The model it always answers with, or null for the person's pick. */
+  model: string | null;
+  prompt: string;
+  tools: string[] | null;
+  approval: ApprovalPreset;
+  memory: MemoryMode;
+  replyPass: boolean;
+  plain: boolean;
+  screenshots: boolean;
+}
+
+const isTiny = (a: Assistant) => a.builtin === TINY_ID;
+
 /**
- * The person's assistant chat, made on first use with its daily check-in
- * (at `checkIn`, HH:MM in their timezone; '' for none) when they may have
+ * Who the assistant is, for the system prompt. Tiny is its built-in persona
+ * (or the workspace's assistantPrompt), unless its own row was given one;
+ * any other assistant is the messenger frame and its own words.
+ */
+export function personaPrompt(a: Assistant, cfg: AssistantDefaults): string {
+  const own = a.def.prompt?.trim();
+  if (isTiny(a)) return own || assistantPrompt(cfg);
+  return [messengerFrame(a.def.name), `Who you are:\n${own || `${a.def.name}, a helpful assistant.`}`].join('\n\n');
+}
+
+export function resolveAssistant(a: Assistant, cfg: AssistantDefaults): ResolvedAssistant {
+  const d = a.def;
+  const or = (own: boolean | null | undefined, workspace: boolean | undefined) => (typeof own === 'boolean' ? own : workspace !== false);
+  return {
+    id: a.id,
+    name: d.name,
+    model: d.model || cfg.assistantModel || null,
+    prompt: personaPrompt(a, cfg),
+    tools: d.tools ?? null,
+    approval: d.approval ?? (isTiny(a) ? 'browse' : 'workspace'),
+    memory: d.memory ?? 'shared',
+    replyPass: or(d.replyPass, cfg.assistantReplyPass),
+    plain: or(d.noEmDashes, cfg.assistantNoEmDashes),
+    screenshots: or(d.screenshots, cfg.assistantScreenshots)
+  };
+}
+
+/**
+ * Whether an assistant may be offered a tool. `serverOf` names the MCP server
+ * a tool comes from (null for a built-in), so a server's name allows all of
+ * its tools. The harness's own tools always pass.
+ */
+export function toolAllowed(list: string[] | null, name: string, serverOf: (name: string) => string | null): boolean {
+  if (!list) return true;
+  if ((CORE_TOOLS as readonly string[]).includes(name)) return true;
+  if (list.includes(name)) return true;
+  const server = serverOf(name);
+  return server != null && list.includes(server);
+}
+
+/**
+ * An approval preset as a rule over the workspace's: 'ask' or 'auto' decides,
+ * null defers to the workspace. A built-in tool always defers: whether it
+ * asks is the harness's (approval.ts), so manage_mcp still asks under 'never'.
+ */
+export function approvalPolicy(preset: ApprovalPreset, hub: ToolFacts): ((name: string, args: ToolArgs) => 'ask' | 'auto' | null) | null {
+  if (preset === 'workspace') return null;
+  if (preset === 'browse') return assistantApproval;
+  return (name, args) => {
+    if (hub.isLocal?.(name)) return null;
+    if (preset === 'never') return 'auto';
+    if (preset === 'ask-all') return 'ask';
+    return hub.isReadOnly?.(name, args) ? 'auto' : 'ask';
+  };
+}
+
+/**
+ * When and what an assistant's daily check-in looks for: its own, or for
+ * Tiny the workspace's time (assistantCheckIn) when its row sets none.
+ */
+export function checkInOf(a: Assistant, cfg: AssistantDefaults): { cron: string; prompt: string } | null {
+  let time: string | undefined;
+  let focus = '';
+  if (a.def.checkIn === undefined && isTiny(a)) time = cfg.assistantCheckIn ?? '09:00';
+  else if (a.def.checkIn) { time = a.def.checkIn.time; focus = a.def.checkIn.prompt ?? ''; }
+  const at = /^(\d{2}):(\d{2})$/.exec(time ?? '');
+  if (!at) return null;
+  return { cron: `${Number(at[2])} ${Number(at[1])} * * *`, prompt: dailyPrompt(a.def.name, focus) };
+}
+
+function schedule(cron: string, timezone: string | undefined) {
+  try { return validateSchedule(cron, timezone || 'UTC'); }
+  catch { return validateSchedule(cron, 'UTC'); }
+}
+
+/**
+ * A person's thread with an assistant, made on first use with the
+ * assistant's daily check-in (in their timezone) when they may have
  * automations. The check-in is an ordinary automation from then on: paused,
  * moved or deleted in Settings.
  */
-export function ensureAssistant(store: Store, userId: Scope, { timezone, automations, checkIn = '09:00' }: { timezone?: string; automations: boolean; checkIn?: string }) {
-  const { chat, created } = store.chats.assistantFor(userId);
-  const at = /^(\d{2}):(\d{2})$/.exec(checkIn);
-  if (created && automations && at) {
-    const cron = `${Number(at[2])} ${Number(at[1])} * * *`;
-    let schedule;
-    try { schedule = validateSchedule(cron, timezone || 'UTC'); }
-    catch { schedule = validateSchedule(cron, 'UTC'); }
-    store.automations.create({ name: 'Daily check-in', prompt: DAILY_PROMPT, ...schedule, chatId: chat.id, source: 'assistant' }, chat.user_id);
+export function ensureThread(store: Store, a: Assistant, userId: Scope, { timezone, automations, cfg = {} }: { timezone?: string; automations: boolean; cfg?: AssistantDefaults }) {
+  const { chat, created } = store.chats.threadFor(a.id, a.def.name, userId);
+  const daily = checkInOf(a, cfg);
+  if (created && automations && daily) {
+    store.automations.create({ name: 'Daily check-in', prompt: daily.prompt, ...schedule(daily.cron, timezone), chatId: chat.id, source: 'assistant' }, chat.user_id);
   }
   return chat;
+}
+
+/**
+ * After an assistant's check-in changed: the editor's own thread follows (its
+ * check-in moved, made or removed). Other people's threads keep theirs: each
+ * is an automation of their own, which they may have changed.
+ */
+export function syncCheckIn(store: Store, a: Assistant, userId: Scope, { timezone, automations, cfg = {} }: { timezone?: string; automations: boolean; cfg?: AssistantDefaults }): void {
+  const chat = store.chats.findThread(a.id, userId);
+  if (!chat) return;
+  const daily = checkInOf(a, cfg);
+  const current = store.automations.list(chat.user_id).find((x) => x.chatId === chat.id && x.source === 'assistant');
+  if (!daily) { if (current) store.automations.delete(current.id, chat.user_id); return; }
+  if (current) {
+    const next = schedule(daily.cron, current.timezone);
+    store.automations.update(current.id, { prompt: daily.prompt, cron: next.cron, nextRunAt: next.nextRunAt }, chat.user_id);
+  } else if (automations) {
+    store.automations.create({ name: 'Daily check-in', prompt: daily.prompt, ...schedule(daily.cron, timezone), chatId: chat.id, source: 'assistant' }, chat.user_id);
+  }
 }
 
 /*

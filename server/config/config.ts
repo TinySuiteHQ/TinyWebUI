@@ -305,26 +305,30 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // is offered to the model; a server can still be reached by name, so this
   // is a per-tool block, not a substitute for disabling the whole server.
   disabledTools: [],
-  // Tiny, the assistant: one persistent messenger-style chat per person
-  // (server/assistant/assistant.ts). Off hides it from everyone and pauses
-  // its check-ins; the chats themselves are kept.
+  // Assistants: personas each person talks to in a messenger-style thread of
+  // their own (server/assistant/, the assistants table). Off hides them all
+  // from everyone and pauses their check-ins; the threads are kept.
   assistantEnabled: true,
-  // The model Tiny answers with: a catalog id, or '' for the model the
-  // person has picked, as in any chat.
+  // The keys below are the workspace's defaults: an assistant follows each
+  // one wherever its own definition leaves that setting out.
+  // The model an assistant answers with: a catalog id, or '' for the model
+  // the person has picked, as in any chat.
   assistantModel: '',
-  // Who Tiny is, added to the system prompt in its chat. '' uses the
-  // built-in persona (DEFAULT_ASSISTANT_PROMPT in shared/assistant.ts).
+  // Tiny's persona, added to the system prompt in its threads. '' uses the
+  // built-in one (DEFAULT_ASSISTANT_PROMPT in shared/assistant.ts). Other
+  // assistants carry their own prompt.
   assistantPrompt: '',
   // After a turn that worked (tools, a long draft), one more request without
   // tools turns the report into a short text message. Off: the draft stands.
   assistantReplyPass: true,
-  // Tiny's text never carries an em dash: one between words becomes a comma.
+  // An assistant's text never carries an em dash: one between words becomes a comma.
   assistantNoEmDashes: true,
-  // Pictures of the page as Tiny browses, when the browser sends them
+  // Pictures of the page as an assistant browses, when the browser sends them
   // (TinySearch with browser_screenshots on). Shown, never sent to the model.
   assistantScreenshots: true,
-  // A new Tiny chat gets a daily check-in at this time (HH:MM, in the
-  // person's timezone), as an ordinary automation. '' makes none.
+  // A new thread with Tiny gets a daily check-in at this time (HH:MM, in the
+  // person's timezone), as an ordinary automation. '' makes none. Other
+  // assistants set their own.
   assistantCheckIn: '09:00',
   //   'local'          explicit local-only use without login
   //   'multiuser'      local accounts: first signup is admin; later signups

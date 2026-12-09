@@ -54,9 +54,9 @@ export function createScheduler(app: SchedulerApp) {
       store.automations.updateRun(runId, { status: 'failed', finishedAt: Date.now(), error: 'Target chat no longer exists.' });
       return false;
     }
-    // Tiny turned off: its check-ins pause (skipped, not failed), and resume when it is back.
+    // Assistants turned off: their check-ins pause (skipped, not failed), and resume when it is back.
     if (chat.kind === ASSISTANT_KIND && app.cfg.assistantEnabled === false) {
-      store.automations.updateRun(runId, { status: 'skipped', finishedAt: Date.now(), error: 'Tiny is turned off in settings.' });
+      store.automations.updateRun(runId, { status: 'skipped', finishedAt: Date.now(), error: 'Assistants are turned off in settings.' });
       return true;
     }
     if (runs.isRunning(chat.id)) return false;

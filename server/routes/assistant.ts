@@ -1,42 +1,162 @@
 import { json, readJson } from '../http.ts';
 import { FEATURE } from '../../shared/features.ts';
-import { ASSISTANT_NAME, isReaction } from '../../shared/assistant.ts';
-import { ensureAssistant } from '../assistant/assistant.ts';
+import { isReaction, splitReplyNote, quoteOf, CORE_TOOLS, type AssistantDef } from '../../shared/assistant.ts';
+import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
+import { ensureThread, syncCheckIn } from '../assistant/assistant.ts';
+import { checkDefinition, accessProblems, toFile } from '../assistant/definition.ts';
+import { ownerOf } from '../store/scope.ts';
+import { audit } from '../audit.ts';
+import { actor } from '../access/auth_gate.ts';
 import type { Route, RouteDeps } from './types.ts';
-import type { AssistantReply } from '../../shared/api.ts';
+import type { SignedIn } from '../access/auth_gate.ts';
+import type { Assistant } from '../store/assistants.ts';
+import type { AssistantsReply, AssistantListing, AssistantDetailReply, AssistantToolsReply } from '../../shared/api.ts';
 
 /**
- * The assistant chat (assistant/assistant.ts) and reactions. The chat itself
- * is read, streamed and written through the ordinary chat routes; these only
- * find it (making it on first use) and let the person react.
+ * Assistants (assistant/assistant.ts): listed like a messenger's
+ * conversations, made, edited and deleted, and each person's thread with one
+ * found (made on first open). A thread itself is read, streamed and written
+ * through the ordinary chat routes. Reactions are here too.
+ *
+ * Who may do what: anyone with chat makes and edits their own; a shared one
+ * (everyone sees it) takes settings to make, edit or delete, as Tiny does.
  */
-export function assistantRoutes({ store, runs, scheduler, config }: Pick<RouteDeps, 'store' | 'runs' | 'scheduler' | 'config'>): Route[] {
+export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub }: Pick<RouteDeps, 'store' | 'runs' | 'scheduler' | 'config' | 'toolsFor' | 'hub'>): Route[] {
   // Read per request: a Save in settings counts at once.
   const enabled = () => config().assistantEnabled !== false;
-  const fixedModel = () => (config().assistantModel ? { model: config().assistantModel } : {});
+  const canShare = (auth: SignedIn) => auth.features.has(FEATURE.SETTINGS);
+  const editable = (a: Assistant, auth: SignedIn) => (a.shared ? canShare(auth) : a.userId === ownerOf(auth.userId));
+  const off = { error: 'Assistants are turned off in settings' };
+
+  function listing(a: Assistant, auth: SignedIn, thread = store.chats.findThread(a.id, auth.userId)): AssistantListing {
+    const said = thread ? store.messages.lastSaid(thread.id) : null;
+    const text = said ? (said.role === 'user' ? splitReplyNote(splitAttachmentNotes(said.content).text).text : said.content) : '';
+    const model = a.def.model || config().assistantModel || null;
+    return {
+      id: a.id, name: a.def.name, ...(a.def.description ? { description: a.def.description } : {}),
+      avatar: a.def.avatar ?? { kind: 'emoji', emoji: '🤖', color: 'slate' },
+      shared: a.shared, builtin: Boolean(a.builtin), editable: editable(a, auth), deletable: editable(a, auth) && !a.builtin,
+      model, chatId: thread?.id ?? null, unread: thread?.unread_at != null, running: thread ? runs.isRunning(thread.id) : false,
+      last: said ? { text: quoteOf(text), at: said.at, from: said.role === 'user' ? 'you' : 'assistant' } : null,
+      activeAt: thread?.updated_at ?? null
+    };
+  }
+
+  function detail(a: Assistant, auth: SignedIn): AssistantDetailReply {
+    return { ...listing(a, auth), def: a.def };
+  }
+
+  const accessOf = (def: Partial<AssistantDef>, auth: SignedIn, shared: boolean) =>
+    accessProblems(def, { cfg: config(), role: auth.role, canShare: canShare(auth), shared });
+
+  const bad = (res: Parameters<Route['handle']>[0]['res'], problems: string[]) => json(res, 400, { error: problems.join('; '), problems });
+
   return [
-    // The person's assistant chat, if they have one yet. Only looks: the
-    // sidebar asks often, and a chat (with a daily check-in that costs tokens)
-    // must not appear for someone who never opened it.
-    { method: 'GET', path: /^\/api\/assistant$/, feature: FEATURE.CHAT, handle: ({ res, auth }) => {
-      if (!enabled()) return json(res, 200, { enabled: false, chatId: null } satisfies AssistantReply);
-      const chat = store.chats.findAssistant(auth.userId);
-      if (!chat) return json(res, 200, { enabled: true, chatId: null, ...fixedModel() } satisfies AssistantReply);
-      return json(res, 200, { enabled: true, ...fixedModel(), chatId: chat.id, title: chat.title, unread: chat.unread_at != null, running: runs.isRunning(chat.id) } satisfies AssistantReply);
+    // Every assistant this person sees, with their thread's state: the list in the sidebar.
+    { method: 'GET', path: /^\/api\/assistants$/, feature: FEATURE.CHAT, handle: ({ res, auth }) => {
+      const reply: AssistantsReply = { enabled: enabled(), canShare: canShare(auth), assistants: [] };
+      if (!reply.enabled) return json(res, 200, reply satisfies AssistantsReply);
+      const threads = store.chats.threads(auth.userId);
+      reply.assistants = store.assistants.visible(auth.userId).map((a) => listing(a, auth, threads.get(a.id) ?? null));
+      return json(res, 200, reply satisfies AssistantsReply);
     } },
 
-    // Opened for the first time: made, with its daily check-in scheduled in
-    // the timezone the browser reports. Opening it again changes nothing.
-    { method: 'POST', path: /^\/api\/assistant$/, feature: FEATURE.CHAT, handle: async ({ req, res, auth }) => {
-      if (!enabled()) return json(res, 403, { error: `${ASSISTANT_NAME} is turned off in settings` });
+    // What an assistant may be given: the person's tools by server, and which servers keep data per person (memory).
+    { method: 'GET', path: /^\/api\/assistants\/tools$/, feature: FEATURE.CHAT, handle: ({ res, auth }) => {
+      const h = hub();
+      const servers = new Map<string, { name: string; description?: string }[]>();
+      const builtins: { name: string; description?: string }[] = [];
+      for (const t of toolsFor(auth.features)) {
+        const row = { name: t.function.name, ...(t.function.description ? { description: t.function.description.split('\n')[0]!.slice(0, 200) } : {}) };
+        const server = h.serverOf(t.function.name);
+        if (server == null) builtins.push(row);
+        else servers.set(server, [...(servers.get(server) ?? []), row]);
+      }
+      return json(res, 200, {
+        servers: [...servers].sort(([a], [b]) => a.localeCompare(b)).map(([name, tools]) => ({ name, perPerson: h.isBound(name), tools })),
+        // The harness's own are always there, so they are not a choice.
+        builtins: builtins.filter((b) => !(CORE_TOOLS as readonly string[]).includes(b.name))
+      } satisfies AssistantToolsReply);
+    } },
+
+    { method: 'POST', path: /^\/api\/assistants$/, feature: FEATURE.CHAT, handle: async ({ req, res, auth }) => {
+      if (!enabled()) return json(res, 403, off);
+      const body = await readJson(req, 512 * 1024);
+      const shared = body.shared === true;
+      if (shared && !canShare(auth)) return json(res, 403, { error: 'only someone who may change the workspace can share an assistant' });
+      const { def, problems } = checkDefinition(body.def);
+      problems.push(...accessOf(def, auth, shared));
+      if (problems.length) return bad(res, problems);
+      const made = store.assistants.create(def as AssistantDef, { shared }, auth.userId);
+      if (shared) audit('assistant.create', { by: actor(auth), id: made.id, name: made.def.name });
+      return json(res, 201, detail(made, auth) satisfies AssistantDetailReply);
+    } },
+
+    { method: 'GET', path: /^\/api\/assistants\/([\w.-]+)$/, feature: FEATURE.CHAT, handle: ({ res, auth, params: [id] }) => {
+      const a = store.assistants.get(id, auth.userId);
+      if (!a) return json(res, 404, { error: 'no such assistant' });
+      return json(res, 200, detail(a, auth) satisfies AssistantDetailReply);
+    } },
+
+    // The definition as a file, to keep or to create again elsewhere (`tinywebui assistants create`).
+    { method: 'GET', path: /^\/api\/assistants\/([\w.-]+)\/export$/, feature: FEATURE.CHAT, handle: ({ res, auth, params: [id] }) => {
+      const a = store.assistants.get(id, auth.userId);
+      if (!a) return json(res, 404, { error: 'no such assistant' });
+      const name = a.def.name.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'assistant';
+      res.setHeader('content-disposition', `attachment; filename="${name}.assistant.json"`);
+      return json(res, 200, toFile(a.def));
+    } },
+
+    // Replaces the fields sent; null clears the optional ones.
+    { method: 'PATCH', path: /^\/api\/assistants\/([\w.-]+)$/, feature: FEATURE.CHAT, handle: async ({ req, res, auth, params: [id] }) => {
+      const a = store.assistants.get(id, auth.userId);
+      if (!a) return json(res, 404, { error: 'no such assistant' });
+      if (!editable(a, auth)) return json(res, 403, { error: a.shared ? 'only someone who may change the workspace can edit a shared assistant' : 'not yours to edit' });
+      const body = await readJson(req, 512 * 1024);
+      const { def, problems } = checkDefinition(body.def, { partial: true });
+      problems.push(...accessOf(def, auth, a.shared));
+      if (problems.length) return bad(res, problems);
+      const next = { ...a.def, ...def } as AssistantDef & Record<string, unknown>;
+      // null means "back to the default", which a stored definition says by leaving the field out.
+      for (const k of Object.keys(next)) if (next[k] === null && k !== 'tools' && k !== 'checkIn') delete next[k];
+      const saved = store.assistants.update(a.id, next)!;
+      if ('checkIn' in def) {
+        syncCheckIn(store, saved, auth.userId, {
+          timezone: typeof body.timezone === 'string' ? body.timezone : undefined,
+          automations: auth.features.has(FEATURE.AUTOMATIONS), cfg: config()
+        });
+        scheduler.arm();
+      }
+      if (a.shared) audit('assistant.update', { by: actor(auth), id: a.id, name: saved.def.name });
+      return json(res, 200, detail(saved, auth) satisfies AssistantDetailReply);
+    } },
+
+    { method: 'DELETE', path: /^\/api\/assistants\/([\w.-]+)$/, feature: FEATURE.CHAT, handle: ({ res, auth, params: [id] }) => {
+      const a = store.assistants.get(id, auth.userId);
+      if (!a) return json(res, 404, { error: 'no such assistant' });
+      if (a.builtin) return json(res, 400, { error: `${a.def.name} is built in: turn assistants off in settings instead` });
+      if (!editable(a, auth)) return json(res, 403, { error: 'not yours to delete' });
+      const thread = store.chats.findThread(a.id, auth.userId);
+      if (thread && runs.isRunning(thread.id)) return json(res, 409, { error: 'a reply is still being written: stop it first' });
+      store.assistants.delete(a.id);
+      if (a.shared) audit('assistant.delete', { by: actor(auth), id: a.id, name: a.def.name });
+      scheduler.arm();
+      return json(res, 200, { ok: true });
+    } },
+
+    // The person's thread with it, made on first open with its daily check-in
+    // in the timezone the browser reports. Opening it again changes nothing.
+    { method: 'POST', path: /^\/api\/assistants\/([\w.-]+)\/thread$/, feature: FEATURE.CHAT, handle: async ({ req, res, auth, params: [id] }) => {
+      if (!enabled()) return json(res, 403, off);
+      const a = store.assistants.get(id, auth.userId);
+      if (!a) return json(res, 404, { error: 'no such assistant' });
       const { timezone } = await readJson(req);
-      const chat = ensureAssistant(store, auth.userId, {
+      ensureThread(store, a, auth.userId, {
         timezone: typeof timezone === 'string' ? timezone : undefined,
-        automations: auth.features.has(FEATURE.AUTOMATIONS),
-        checkIn: config().assistantCheckIn
+        automations: auth.features.has(FEATURE.AUTOMATIONS), cfg: config()
       });
       scheduler.arm();
-      return json(res, 200, { enabled: true, ...fixedModel(), chatId: chat.id, title: chat.title, unread: chat.unread_at != null, running: runs.isRunning(chat.id) } satisfies AssistantReply);
+      return json(res, 200, listing(a, auth) satisfies AssistantListing);
     } },
 
     // The person's reaction to the answer a message got (null clears it).

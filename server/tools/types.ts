@@ -34,6 +34,12 @@ export interface ToolContext {
    */
   userId?: string | null;
   /**
+   * An assistant with memory of its own (shared/assistant.ts, memory 'own'):
+   * its id, so per-person servers keep what it learns apart from the person's
+   * other assistants. Absent or null: the person's own identity.
+   */
+  persona?: string | null;
+  /**
    * A picture a tool made for the person, not the model (an MCP image marked
    * audience: ["user"], such as a browser screenshot): shown on the page,
    * never put in the result text. Absent where nobody is watching.

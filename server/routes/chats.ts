@@ -122,6 +122,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         id: found.id,
         title: found.title,
         kind: found.kind || null,
+        assistantId: found.assistant_id || null,
         folder: found.folder || null,
         epoch: found.epoch,
         // A turn in flight has already written some of itself to the store.

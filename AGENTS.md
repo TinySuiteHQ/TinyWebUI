@@ -37,6 +37,10 @@ server/
   config/        config loading/saving and the Config type (config.ts), model catalog,
                  tool-approval rules
   automations/   scheduled runs: automation.ts (tool + cron), scheduler.ts
+  assistant/     assistants, the personas people talk to in a messenger thread each:
+                 assistant.ts (resolving one for a run: prompt, tools, approval preset,
+                 own-memory identity, check-in; react), definition.ts (checks a definition
+                 from outside, the assistant file), assistant_tool.ts (manage_assistant)
   files/         turning uploads into text or wire-safe images
   transfer/      export and import: backup.ts (the backup file, its checks, import that
                  never overwrites), markdown.ts (a chat as a readable transcript)
@@ -70,6 +74,8 @@ web/             the page: Vue 3 + TS, built by Vite (vite.config.ts) into dist/
                  composer/ (input, ComposerBar: the + and model menus, shared with a question edited
                  in place; queue, attachments in two lanes, tasks),
                  viewer/ (FileViewer: images and files over the app, never a new tab)
+                 assistant/ (the Assistants list the sidebar swaps in, a thread's
+                 MessengerHead, AssistantDialog to make or change one, PersonaAvatar)
   src/panels/    one folder per panel (<name>/<Name>Panel.vue plus its parts);
                  usePanel.ts; settings/ holds the settings draft (draft.ts) and its store
                  (draft_store.ts), shared by models/, Model defaults and Chat behaviour;

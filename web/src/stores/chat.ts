@@ -48,8 +48,10 @@ export const useChat = defineStore('chat', () => {
   const model = ref<Model>(createModel());
   /** What the open chat is: null for an ordinary chat, 'assistant' for the person's assistant. */
   const kind = ref<string | null>(null);
-  /** The open chat is the person's chat with Tiny: a messenger. */
+  /** The open chat is a thread with an assistant: a messenger. */
   const messenger = computed(() => kind.value === ASSISTANT_KIND);
+  /** Which assistant that thread is with. */
+  const assistantId = ref<string | null>(null);
   /** The earlier message the one being written answers (the assistant chat). */
   const replyTo = ref<ReplyRef | null>(null);
   /** A turn is streaming into this view right now. */
@@ -234,6 +236,7 @@ export const useChat = defineStore('chat', () => {
     leaveView();
     model.value = createModel();
     kind.value = null;
+    assistantId.value = null;
     replyTo.value = null;
     draftFolder.value = folder;
     editing.value = null;
@@ -287,6 +290,7 @@ export const useChat = defineStore('chat', () => {
     m.tasks = found.tasks || [];
     model.value = m;
     kind.value = found.kind ?? null;
+    assistantId.value = found.assistantId ?? null;
     if (!resume) replyTo.value = null;
     editing.value = null;
     // No images endpoint: every image rides on the user message that attached it.
@@ -633,7 +637,7 @@ export const useChat = defineStore('chat', () => {
   }
 
   return {
-    kind, messenger, replyTo, react,
+    kind, messenger, assistantId, replyTo, react,
     model, busy, loading, draft, draftFolder, focusTick, chatId, empty, heldHere,
     addError, newChat, openChat, send, stop, queueInput, holdInput, dropHeld, sendHeld, removeQueued,
     approve, answer, rewind, init, start,

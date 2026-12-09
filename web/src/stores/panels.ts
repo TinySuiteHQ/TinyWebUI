@@ -37,7 +37,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   { panel: PANEL.ACCOUNT, label: 'Account', icon: 'account', group: 'you',
     visible: (s) => Boolean(s.me.customize?.includes('instructions') || s.me.hasPassword) },
   { panel: PANEL.APPEARANCE, label: 'Appearance', icon: 'appearance', group: 'you', visible: (s) => s.settingsVisible },
-  { panel: PANEL.TINY, label: 'Tiny assistant', icon: 'tiny', group: 'you', visible: (s) => s.can(FEATURE.CHAT) },
+  { panel: PANEL.TINY, label: 'Assistants', icon: 'tiny', group: 'you', visible: (s) => s.can(FEATURE.CHAT) },
   { panel: PANEL.AUTOMATIONS, label: 'Automations', icon: 'automations', group: 'you', visible: (s) => s.can(FEATURE.AUTOMATIONS) },
   { panel: PANEL.STATISTICS, label: 'Usage', icon: 'statistics', group: 'you', visible: (s) => s.can(FEATURE.STATISTICS) },
   { panel: PANEL.DATA, label: 'Data', icon: 'data', group: 'you', visible: (s) => s.can(FEATURE.CHAT) },

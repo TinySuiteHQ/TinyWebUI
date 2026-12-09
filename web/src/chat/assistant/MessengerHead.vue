@@ -1,22 +1,27 @@
 <script setup lang="ts">
 /**
- * The top of the chat with Tiny: Tiny in the middle, acting out what they are
- * doing (thinking, looking around the web, typing, a hop when a reply lands),
- * their name under them and the same thing in words. Nothing else lives
- * here: it is one persistent conversation, not a document with a title.
- * Whether the work behind each reply shows is a setting (Settings → Appearance).
+ * The top of a thread with an assistant: its face in the middle, acting out
+ * what it is doing (thinking, looking around the web, typing, a hop when a
+ * reply lands), its name under it and the same thing in words, and a button
+ * that opens what it is (its prompt, tools, memory...) to read or change.
+ * Nothing else lives here: it is one persistent conversation, not a document
+ * with a title. Whether the work behind each reply shows is a setting.
  */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useChat } from '../../stores/chat.ts';
-import { ASSISTANT_NAME } from '../../../../shared/assistant.ts';
+import { useAssistant } from '../../stores/assistant.ts';
 import { moodOf, MOOD_STATUS } from '../../model/tiny_mood.ts';
-import TinyAvatar from './TinyAvatar.vue';
+import PersonaAvatar from './PersonaAvatar.vue';
+import AssistantDialog from './AssistantDialog.vue';
+import Icon from '../../ui/Icon.vue';
 
 const chat = useChat();
+const assistants = useAssistant();
 const happy = ref(false);
+const editing = ref(false);
 let calm: ReturnType<typeof setTimeout> | null = null;
 
-// A reply that has just landed gets a hop, then Tiny settles.
+// A reply that has just landed gets a hop, then it settles.
 watch(() => chat.busy, (busy, was) => {
   if (busy || !was) return;
   happy.value = true;
@@ -26,12 +31,19 @@ watch(() => chat.busy, (busy, was) => {
 onBeforeUnmount(() => { if (calm) clearTimeout(calm); });
 
 const mood = computed(() => (happy.value && !chat.busy ? 'happy' : moodOf(chat.model.cur, chat.busy)));
+const current = computed(() => assistants.current);
+const avatar = computed(() => current.value?.avatar ?? { kind: 'tiny' as const, color: 'slate' as const });
 </script>
 
 <template>
   <div class="panel-head chat-head messenger-head">
-    <TinyAvatar class="messenger-face" :mood="mood" />
-    <h2>{{ ASSISTANT_NAME }}</h2>
+    <PersonaAvatar class="messenger-face" :avatar="avatar" :mood="mood" />
+    <h2>{{ assistants.name }}</h2>
     <span class="messenger-status" aria-live="polite">{{ MOOD_STATUS[mood] }}</span>
+    <button v-if="current" type="button" class="icon-btn messenger-info" :title="current.editable ? `Edit ${current.name}` : `About ${current.name}`"
+            :aria-label="current.editable ? `Edit ${current.name}` : `About ${current.name}`" @click="editing = true">
+      <Icon :name="current.editable ? 'settings' : 'more'" size="1.125rem" />
+    </button>
+    <AssistantDialog v-if="editing && current" :id="current.id" @close="editing = false" @saved="editing = false" />
   </div>
 </template>

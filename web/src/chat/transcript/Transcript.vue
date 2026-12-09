@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ASSISTANT_NAME } from '../../../../shared/assistant.ts';
+import { useAssistant } from '../../stores/assistant.ts';
 import { computed, nextTick, ref, watch } from 'vue';
 import { useChat } from '../../stores/chat.ts';
 import { useStickToBottom } from './stick_to_bottom.ts';
@@ -13,6 +13,7 @@ import Icon from '../../ui/Icon.vue';
 import { dayKey, dayLabel } from '../../core/when.ts';
 
 const chat = useChat();
+const assistants = useAssistant();
 const log = ref<HTMLElement>();
 const wrap = ref<HTMLElement>();
 const { pinned, pin } = useStickToBottom(log, wrap);
@@ -68,7 +69,8 @@ defineExpose({ log });
     <div id="log" ref="log" :class="{ loading: chat.loading, messenger }" :aria-busy="chat.loading ? 'true' : undefined">
       <div id="wrap" ref="wrap" class="wrap">
         <div v-if="messenger && !chat.model.items.length" class="messenger-hello">
-          <p>Hi, I'm {{ ASSISTANT_NAME }}! Tell me about yourself and what you're into: I'll remember, keep an eye out, and message you when I find something good.</p>
+          <p v-if="!assistants.current || assistants.current.builtin">Hi, I'm {{ assistants.name }}! Tell me about yourself and what you're into: I'll remember, keep an eye out, and message you when I find something good.</p>
+          <p v-else>Hi, I'm {{ assistants.name }}!{{ assistants.current.description ? ` ${assistants.current.description}.` : '' }} What can I do for you?</p>
         </div>
         <template v-for="item in chat.model.items" :key="item.id">
           <div v-if="dividers.has(item.id)" class="day-divider" role="separator"><span>{{ dividers.get(item.id) }}</span></div>

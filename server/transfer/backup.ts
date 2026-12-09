@@ -17,6 +17,8 @@
 import { randomUUID } from 'node:crypto';
 import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
 import { validateSchedule } from '../automations/automation.ts';
+import { checkDefinition } from '../assistant/definition.ts';
+import { TINY_ID, type AssistantDef } from '../../shared/assistant.ts';
 import type { Store } from '../store/index.ts';
 import type { ChatRow, RestoredChat, TaskStatus } from '../store/chats.ts';
 import type { RestoredMessage } from '../store/messages.ts';
@@ -43,6 +45,8 @@ export interface Backup {
   folders?: { name: string; prompt: string }[];
   automations?: BackupAutomation[];
   preferences?: { instructions: string | null; theme: string | null };
+  /** The person's own assistants (a full backup); a thread names its assistant by `assistantId`. */
+  assistants?: { id: string; def: AssistantDef }[];
 }
 
 interface BackupChat {
@@ -59,6 +63,8 @@ interface BackupChat {
   checkpoint: unknown;
   /** When it was pinned; absent from files written before pinning existed. */
   pinnedAt?: number | null;
+  /** A thread with an assistant: that assistant's id (one of the file's own, or 'tiny'). */
+  assistantId?: string;
   tasks: { title: string; status: TaskStatus; createdAt: number; updatedAt: number; createdSeq: number }[];
   messages: BackupMessage[];
 }
@@ -117,6 +123,7 @@ export function chatRecord(store: Store, chat: ChatRow): BackupChat {
   return {
     id: chat.id, title: chat.title, createdAt: chat.created_at, updatedAt: chat.updated_at,
     folder: chat.folder || null, tags: (parsed(chat.tags_json) as string[] | null) || [],
+    ...(chat.assistant_id ? { assistantId: chat.assistant_id } : {}),
     parentId: chat.parent_id, forkSeq: chat.fork_seq, epoch: chat.epoch,
     windowSeq: chat.window_seq, checkpoint: parsed(chat.checkpoint_json), pinnedAt: chat.pinned_at ?? null,
     tasks: store.chats.taskRecords(chat.id).map((t) => ({ title: t.title, status: t.status, createdAt: t.created_at, updatedAt: t.updated_at, createdSeq: t.created_seq })),
@@ -144,6 +151,11 @@ export function buildBackup(store: Store, chats: ChatRow[], { userId, app, parts
       .map((a) => ({ chatId: a.chatId, name: a.name, prompt: a.prompt, cron: a.cron, timezone: a.timezone, enabled: a.enabled }));
   }
   if (parts?.preferences) backup.preferences = parts.preferences;
+  // A full backup takes the person's own assistants; a shared one is the workspace's, and is there wherever this lands.
+  if (parts) {
+    const own = store.assistants.ownedBy(userId);
+    if (own.length) backup.assistants = own.map((a) => ({ id: a.id, def: a.def }));
+  }
   return backup;
 }
 
@@ -235,7 +247,7 @@ function readMessage(v: unknown, where: string): RestoredMessage {
   };
 }
 
-type ReadChat = Omit<RestoredChat, 'id' | 'parentId'> & { originalId: string; originalParent: string | null };
+type ReadChat = Omit<RestoredChat, 'id' | 'parentId' | 'assistantId'> & { originalId: string; originalParent: string | null; assistantId: string | null };
 
 function readChat(v: unknown, i: number): ReadChat {
   const where = `chat ${i + 1}`;
@@ -264,7 +276,8 @@ function readChat(v: unknown, i: number): ReadChat {
     originalParent: typeof v.parentId === 'string' && CHAT_ID.test(v.parentId) ? v.parentId : null,
     forkSeq: int(v.forkSeq, 0) ? v.forkSeq : null, epoch: int(v.epoch, 0) ? v.epoch : 0,
     windowSeq: checkpointJson ? windowSeq : -1, checkpointJson,
-    pinnedAt: v.pinnedAt == null ? null : time(v.pinnedAt, createdAt), tasks, messages
+    pinnedAt: v.pinnedAt == null ? null : time(v.pinnedAt, createdAt), tasks, messages,
+    assistantId: typeof v.assistantId === 'string' && CHAT_ID.test(v.assistantId) ? v.assistantId : null
   };
 }
 
@@ -293,7 +306,16 @@ export function readBackup(doc: unknown) {
     instructions: text(p.instructions, 'your instructions', 4000)?.trim() || null,
     theme: typeof p.theme === 'string' ? p.theme : null
   };
-  return { chats, folders, automations, preferences };
+  // An assistant that does not check out is left out with a note, not the whole file.
+  const assistants: { id: string; def: AssistantDef }[] = [];
+  const assistantNotes: string[] = [];
+  for (const [i, a] of (Array.isArray(doc.assistants) ? doc.assistants : []).slice(0, 500).entries()) {
+    if (!isObj(a) || typeof a.id !== 'string' || !CHAT_ID.test(a.id)) { assistantNotes.push(`Assistant ${i + 1} was left out: it has no valid id.`); continue; }
+    const { def, problems } = checkDefinition(a.def);
+    if (problems.length) assistantNotes.push(`Assistant ${i + 1} was left out: ${problems.join('; ')}.`);
+    else assistants.push({ id: a.id, def: def as AssistantDef });
+  }
+  return { chats, folders, automations, preferences, assistants, assistantNotes };
 }
 
 /* ---------- import ---------- */
@@ -304,6 +326,8 @@ export interface ImportOptions {
   folders: boolean;
   automations: boolean;
   instructions: boolean;
+  /** What this person may not set on an assistant of their own (a model their role lacks...); such an assistant is left out. */
+  assistantProblems?: (def: AssistantDef) => string[];
   /** Null when themes are kept in the browser (sign-in off): the page applies it. */
   themeAllowed: ((id: string) => boolean) | null;
 }
@@ -314,6 +338,7 @@ export interface ImportResult {
   skipped: number;
   folders: number;
   automations: number;
+  assistants: number;
   instructions: 'set' | 'kept' | null;
   /** For the page to apply when themes live in the browser. */
   theme: string | null;
@@ -325,7 +350,7 @@ export interface ImportResult {
 export function importBackup(store: Store, doc: unknown, opts: ImportOptions): ImportResult {
   const data = readBackup(doc);
   const { userId } = opts;
-  const result: ImportResult = { chats: 0, skipped: 0, folders: 0, automations: 0, instructions: null, theme: null, notes: [], chatIds: [] };
+  const result: ImportResult = { chats: 0, skipped: 0, folders: 0, automations: 0, assistants: 0, instructions: null, theme: null, notes: [], chatIds: [] };
 
   // Old id -> the id it has here: a new chat's own, or a skipped one's (which is already here under it).
   const idMap = new Map<string, string>();
@@ -351,6 +376,25 @@ export function importBackup(store: Store, doc: unknown, opts: ImportOptions): I
     result.notes.push('Folders were left out: your role does not include folders.');
   }
 
+  // The file's assistants come in as new ones of the person's (never over one that is here).
+  // A thread goes back to its assistant when the person has no thread with it yet; otherwise it is an ordinary chat.
+  result.notes.push(...data.assistantNotes);
+  const assistantMap = new Map<string, string>();
+  if (store.assistants.byId(TINY_ID)) assistantMap.set(TINY_ID, TINY_ID);
+  for (const a of data.assistants) {
+    const problems = opts.assistantProblems?.(a.def) ?? [];
+    if (problems.length) { result.notes.push(`Assistant "${a.def.name}" was left out: ${problems.join('; ')}.`); continue; }
+    assistantMap.set(a.id, store.assistants.create(a.def, { shared: false }, userId).id);
+    result.assistants++;
+  }
+  const threaded = new Set<string>();
+  const threadOf = (old: string | null) => {
+    const id = old ? assistantMap.get(old) : undefined;
+    if (!id || threaded.has(id) || store.chats.findThread(id, userId)) return null;
+    threaded.add(id);
+    return id;
+  };
+
   for (const c of toWrite) {
     let folder = opts.folders ? c.folder : null;
     if (folder && !knownFolders.has(folder)) {
@@ -360,9 +404,9 @@ export function importBackup(store: Store, doc: unknown, opts: ImportOptions): I
     const parent = c.originalParent;
     // A fork stays under its original when that came along or is already here; otherwise it stands alone.
     const parentId = parent ? idMap.get(parent) ?? (store.chats.get(parent, userId) ? parent : null) : null;
-    const { originalId, originalParent, ...rest } = c;
+    const { originalId, originalParent, assistantId, ...rest } = c;
     const id = idMap.get(originalId)!;
-    store.chats.restore({ ...rest, id, folder, parentId, forkSeq: parentId ? c.forkSeq : null }, userId);
+    store.chats.restore({ ...rest, id, folder, parentId, forkSeq: parentId ? c.forkSeq : null, assistantId: threadOf(assistantId) }, userId);
     result.chats++;
     result.chatIds.push(id);
   }

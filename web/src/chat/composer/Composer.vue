@@ -5,7 +5,7 @@
  * Alt+Enter holds it for later). Staged files sit inside the box, above the
  * text, so what goes with the message is read with it.
  */
-import { ASSISTANT_NAME } from '../../../../shared/assistant.ts';
+import { useAssistant } from '../../stores/assistant.ts';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useChat } from '../../stores/chat.ts';
 import { useUi } from '../../stores/ui.ts';
@@ -14,6 +14,7 @@ import QueueBar from './QueueBar.vue';
 import ReplyBar from '../assistant/ReplyBar.vue';
 import AttachmentTray from './AttachmentTray.vue';
 import ComposerBar from './ComposerBar.vue';
+const assistants = useAssistant();
 
 const chat = useChat();
 const ui = useUi();
@@ -51,7 +52,7 @@ onMounted(() => { if (!ui.narrow) input.value?.focus(); });
     <QueueBar />
     <AttachmentTray />
     <textarea id="input" ref="input" v-model="chat.draft" class="composer-input" rows="1" aria-label="Message"
-              :placeholder="chat.busy ? 'Add a message to this turn…' : chat.messenger ? `Message ${ASSISTANT_NAME}…` : 'Ask anything…'" @keydown="onKey" @paste="bar?.onPaste($event)" />
+              :placeholder="chat.busy ? 'Add a message to this turn…' : chat.messenger ? `Message ${assistants.name}…` : 'Ask anything…'" @keydown="onKey" @paste="bar?.onPaste($event)" />
     <ComposerBar ref="bar" :centred="chat.empty">
       <button id="send" class="primary composer-send" type="submit" :class="{ stop }" :aria-label="sendLabel"
               :title="chat.busy && !stop ? 'Enter: next step · Alt+Enter: hold for later' : ''">

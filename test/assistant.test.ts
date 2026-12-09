@@ -15,7 +15,7 @@ import { browserView, webUrl } from '../web/src/model/browser_view.ts';
 import { moodOf } from '../web/src/model/tiny_mood.ts';
 import { dayKey, dayLabel } from '../web/src/core/when.ts';
 import { noEmDash, emDashFilter } from '../server/assistant/assistant.ts';
-import { ensureAssistant, assistantApproval, callReact, needsReply, DAILY_PROMPT, REPLY_INSTRUCTION } from '../server/assistant/assistant.ts';
+import { ensureThread, assistantApproval, callReact, needsReply, DAILY_PROMPT, REPLY_INSTRUCTION } from '../server/assistant/assistant.ts';
 import { replyNote, splitReplyNote, quoteOf, isNothingToday, NOTHING_TODAY } from '../shared/assistant.ts';
 import { EVENT } from '../shared/events.ts';
 import { createModel, applyEvent, replay, finishTurn, type StoredMessage } from '../web/src/model/turn_model.ts';
@@ -23,33 +23,34 @@ import { startMcpHttpServer } from './mcp-http-fixture.js';
 
 test('one assistant chat per person, made once, kept out of the chat list', () => {
   const store = new Store(':memory:');
-  const a = store.chats.assistantFor(null);
-  const b = store.chats.assistantFor(null);
+  const a = store.chats.threadFor('tiny', 'Tiny', null);
+  const b = store.chats.threadFor('tiny', 'Tiny', null);
   assert.equal(a.created, true);
   assert.equal(b.created, false);
   assert.equal(a.chat.id, b.chat.id);
   assert.equal(a.chat.kind, 'assistant');
   store.chats.create({ title: 'Ordinary' }, null);
   assert.deepEqual(store.chats.list(50, null).map((c) => c.title), ['Ordinary']);
-  assert.equal(store.chats.findAssistant(null)!.id, a.chat.id);
+  assert.equal(store.chats.findThread('tiny', null)!.id, a.chat.id);
 });
 
 test('the first assistant gets a daily check-in at 09:00 in the person\'s timezone, if they may have automations', () => {
   const store = new Store(':memory:');
-  const chat = ensureAssistant(store, null, { timezone: 'Europe/Vienna', automations: true });
+  const tiny = store.assistants.byId('tiny')!;
+  const chat = ensureThread(store, tiny, null, { timezone: 'Europe/Vienna', automations: true });
   const [daily] = store.automations.list(null);
   assert.equal(daily.chatId, chat.id);
   assert.equal(daily.cron, '0 9 * * *');
   assert.equal(daily.timezone, 'Europe/Vienna');
   assert.equal(daily.prompt, DAILY_PROMPT);
-  ensureAssistant(store, null, { timezone: 'Europe/Vienna', automations: true });
+  ensureThread(store, tiny, null, { timezone: 'Europe/Vienna', automations: true });
   assert.equal(store.automations.list(null).length, 1, 'opening it again adds nothing');
 
   const other = new Store(':memory:');
-  ensureAssistant(other, null, { timezone: 'Not/AZone', automations: true });
+  ensureThread(other, tiny, null, { timezone: 'Not/AZone', automations: true });
   assert.equal(other.automations.list(null)[0].timezone, 'UTC', 'a timezone that is not one falls back to UTC');
   const none = new Store(':memory:');
-  ensureAssistant(none, null, { automations: false });
+  ensureThread(none, tiny, null, { automations: false });
   assert.equal(none.automations.list(null).length, 0);
 });
 
@@ -65,7 +66,7 @@ test('the assistant browses on its own and asks before it types', () => {
 
 test('react puts a reaction on the person\'s latest message', () => {
   const store = new Store(':memory:');
-  const { chat } = store.chats.assistantFor(null);
+  const { chat } = store.chats.threadFor('tiny', 'Tiny', null);
   store.messages.add(chat.id, { role: 'user', content: 'first' });
   store.messages.add(chat.id, { role: 'assistant', content: 'ok' });
   const seq = store.messages.nextSeq(chat.id);
@@ -224,8 +225,9 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
   }
 
   try {
-    assert.deepEqual((await json('GET', '/api/assistant')).data, { enabled: true, chatId: null }, 'looking does not make one');
-    const made = await json('POST', '/api/assistant', { timezone: 'Europe/Vienna' });
+    const tinyOf = async () => (await json('GET', '/api/assistants')).data.assistants.find((a: any) => a.id === 'tiny');
+    assert.equal((await tinyOf()).chatId, null, 'looking does not make one');
+    const made = await json('POST', '/api/assistants/tiny/thread', { timezone: 'Europe/Vienna' });
     const chatId = made.data.chatId;
     assert.ok(chatId);
 
@@ -295,7 +297,7 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
       assert.ok(Date.now() < deadline && r?.status !== 'failed', JSON.stringify(r));
       await new Promise((res) => setTimeout(res, 50));
     }
-    assert.equal((await json('GET', '/api/assistant')).data.unread, false);
+    assert.equal((await tinyOf()).unread, false);
 
     // 6. Settings, driven as a script would: its own persona and model, no rewrite, dashes left alone.
     assert.equal((await json('POST', '/api/config', {
@@ -313,15 +315,15 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
 
     // 7. Turned off: hidden, not made, and nothing runs in it; on again, it is all still there.
     assert.equal((await json('POST', '/api/config', { assistantEnabled: false })).status, 200);
-    assert.deepEqual((await json('GET', '/api/assistant')).data, { enabled: false, chatId: null });
+    assert.deepEqual((await json('GET', '/api/assistants')).data, { enabled: false, canShare: true, assistants: [] });
     assert.equal((await json('POST', '/api/config', { assistantEnabled: true })).status, 200);
-    assert.equal((await json('GET', '/api/assistant')).data.model, 'tiny-model', 'the page learns the fixed model, to hide the picker');
+    assert.equal((await tinyOf()).model, 'tiny-model', 'the page learns the fixed model, to hide the picker');
     assert.equal((await json('POST', '/api/config', { assistantEnabled: false })).status, 200);
-    assert.equal((await json('POST', '/api/assistant', {})).status, 403);
+    assert.equal((await json('POST', '/api/assistants/tiny/thread', {})).status, 403);
     const refused = await turn(chatId, 'hello?');
     assert.ok(refused.some((e) => e.type === 'error' && /turned off/.test(e.error)), JSON.stringify(refused));
     assert.equal((await json('POST', '/api/config', { assistantEnabled: true })).status, 200);
-    assert.equal((await json('GET', '/api/assistant')).data.chatId, chatId);
+    assert.equal((await tinyOf()).chatId, chatId);
   } finally {
     await srv.shutdown(); fake.srv.close(); await browser.close();
     rmSync(dir, { recursive: true, force: true });

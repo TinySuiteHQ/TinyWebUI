@@ -14,6 +14,8 @@ export const useUi = defineStore('ui', () => {
   let saved = false;
   try { saved = Boolean(localStorage.getItem(COLLAPSE_KEY)); } catch { /* per-viewer nicety only */ }
   const collapsed = ref(saved);
+  /** What the sidebar lists: the chats, or the assistants (a messenger's conversations). */
+  const sideView = ref<'chats' | 'assistants'>('chats');
 
   function init() {
     // A resize can move an open drawer onto the desktop layout (or back):
@@ -29,5 +31,5 @@ export const useUi = defineStore('ui', () => {
   const toggleMenu = () => (narrow.value ? (drawerOpen.value = !drawerOpen.value) : setCollapsed(!collapsed.value));
   const closeDrawer = () => { drawerOpen.value = false; };
 
-  return { narrow, drawerOpen, collapsed, init, toggleMenu, closeDrawer };
+  return { narrow, drawerOpen, collapsed, sideView, init, toggleMenu, closeDrawer };
 });
