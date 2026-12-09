@@ -53,11 +53,11 @@ export function destroyUserSessions(store: Store, userId: string): void {
 }
 
 /** Builds the Set-Cookie header value for a freshly created session token. */
-export function sessionCookie(token: string, secret: string, { secure = false } = {}): string {
+export function sessionCookie(token: string, secret: string, { secure = false, ttlDays = 30 } = {}): string {
   const signature = sign(token, secret);
   const parts = [
     `${COOKIE_NAME}=${token}.${signature}`,
-    'Path=/', 'HttpOnly', 'SameSite=Lax',
+    'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${ttlDays * 86400}`,
   ];
   if (secure) parts.push('Secure');
   return parts.join('; ');
