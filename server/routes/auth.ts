@@ -99,7 +99,7 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       store.users.sync(user.id, { last_login_at: now });
       const token = createSession(store, user.id, cfg.sessionTtlDays);
       audit('auth.login', { userId: user.id });
-      res.setHeader('set-cookie', sessionCookie(token, cfg.sessionSecret, { secure: isSecureRequest(req, cfg.trustedProxyCidrs) }));
+      res.setHeader('set-cookie', sessionCookie(token, cfg.sessionSecret, { secure: isSecureRequest(req, cfg.trustedProxyCidrs), ttlDays: cfg.sessionTtlDays }));
       return json(res, 200, { ok: true });
     } },
 
@@ -120,7 +120,7 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       const token = createSession(store, user.id, cfg.sessionTtlDays);
       audit('user.provisioned', { userId: user.id, role: 'admin', status: 'approved', source: 'first-account' });
       audit('auth.login', { userId: user.id });
-      res.setHeader('set-cookie', sessionCookie(token, cfg.sessionSecret, { secure: isSecureRequest(req, cfg.trustedProxyCidrs) }));
+      res.setHeader('set-cookie', sessionCookie(token, cfg.sessionSecret, { secure: isSecureRequest(req, cfg.trustedProxyCidrs), ttlDays: cfg.sessionTtlDays }));
       return json(res, 201, { ok: true });
     } },
 
@@ -174,7 +174,7 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       const token = createSession(store, result.user.id, cfg.sessionTtlDays);
       audit('user.provisioned', { userId: result.user.id, role: 'user', status: 'approved', source: 'invitation' });
       audit('auth.login', { userId: result.user.id });
-      res.setHeader('set-cookie', sessionCookie(token, cfg.sessionSecret, { secure: isSecureRequest(req, cfg.trustedProxyCidrs) }));
+      res.setHeader('set-cookie', sessionCookie(token, cfg.sessionSecret, { secure: isSecureRequest(req, cfg.trustedProxyCidrs), ttlDays: cfg.sessionTtlDays }));
       return json(res, 201, { ok: true });
     } },
 

@@ -29,7 +29,8 @@ async function call(path, { method = 'GET', body, cookie } = {}) {
     method, headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body)
   });
-  return { status: res.status, data: await res.json().catch(() => null), cookie: res.headers.get('set-cookie')?.split(';')[0] };
+  const setCookie = res.headers.get('set-cookie');
+  return { status: res.status, data: await res.json().catch(() => null), cookie: setCookie?.split(';')[0], setCookie };
 }
 
 let adminCookie;
@@ -49,6 +50,7 @@ test('the first local account is the approved admin', async () => {
     email: 'OWNER@example.com', password: 'owner password'
   } });
   assert.equal(setup.status, 201);
+  assert.match(setup.setCookie, /Max-Age=2592000/);
   adminCookie = setup.cookie;
 
   const me = (await call('/api/auth/me', { cookie: adminCookie })).data;
