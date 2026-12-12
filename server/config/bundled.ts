@@ -13,11 +13,12 @@ import type { McpServerSpec } from './config.ts';
 // The version floors are the first releases with everything TinyWebUI uses:
 // the proxy token (and, for TinyContext, own views open without the
 // operator's management token, which TinyWebUI sends on its server-wide
-// connection only); for TinySearch 0.7.3, the page screenshots an
-// assistant's chat shows while it browses. Raise them when either ships a
+// connection only); for TinySearch 0.7.4, the page screenshots an
+// assistant's chat shows while it browses and the site icons beside the
+// links to the pages a reply used. Raise them when either ships a
 // security fix or a feature TinyWebUI comes to rely on: withCurrentFloor
 // carries a raised floor to installs whose mcp.json is older.
-export const TINYSEARCH = 'tinysuite-search[server]>=0.7.3';
+export const TINYSEARCH = 'tinysuite-search[server]>=0.7.4';
 
 /**
  * What a bundled TinySearch sends for the page, never the model: a picture

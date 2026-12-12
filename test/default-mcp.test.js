@@ -19,7 +19,7 @@ test('no mcp.json, with sign-in: TinySearch and TinyContext served per person by
   assert.deepEqual(Object.keys(servers).sort(), ['tinycontext', 'tinysearch']);
   const { tinysearch, tinycontext } = servers;
   assert.equal(tinysearch.command, 'uvx');
-  assert.ok(tinysearch.args.includes('tinysuite-search[server]>=0.7.3'), 'the first release with page screenshots');
+  assert.ok(tinysearch.args.includes('tinysuite-search[server]>=0.7.4'), 'the first release with site icons');
   assert.equal(tinycontext.command, 'uvx');
   assert.ok(tinycontext.args.includes('tinysuite-context[server]>=0.5.4'));
   assert.deepEqual(valid(servers), []);
@@ -109,7 +109,7 @@ const uvx = (from) => ({ command: 'uvx', args: ['--python', '3.12', '--from', fr
 test('an older bundled floor is raised at launch, and screenshots and site icons are on', () => {
   const old = { command: 'uvx', args: ['--python', '3.12', '--from', 'tinysuite-search[server]>=0.6.8', 'tinysearch'], env: { TINYSEARCH_MANAGEMENT: 'on' } };
   const now = withCurrentFloor(old);
-  assert.equal(fromOf(now), 'tinysuite-search[server]>=0.7.3');
+  assert.equal(fromOf(now), 'tinysuite-search[server]>=0.7.4');
   assert.equal(now.env.TINYSEARCH_BROWSER_SCREENSHOTS, 'on');
   assert.equal(now.env.TINYSEARCH_SITE_ICONS, 'on');
   assert.equal(now.env.TINYSEARCH_MANAGEMENT, 'on');
@@ -125,13 +125,13 @@ test('a chosen pin, a newer floor and a set screenshots value are kept', () => {
   for (const from of ['tinysuite-search[server]==0.6.8', 'tinysuite-search[server]>=0.6,<0.7', 'tinysuite-search[server]>=0.9.0', 'tinysuite-search[server]~=0.7']) {
     assert.equal(fromOf(withCurrentFloor(uvx(from))), from, from);
   }
-  const off = { ...uvx('tinysuite-search[server]>=0.7.3'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'off' } };
+  const off = { ...uvx('tinysuite-search[server]>=0.7.4'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'off' } };
   assert.equal(withCurrentFloor(off).env.TINYSEARCH_BROWSER_SCREENSHOTS, 'off');
   assert.equal(withCurrentFloor(off).env.TINYSEARCH_SITE_ICONS, 'on', 'each is its own choice');
   // Not bundled: returned untouched, the same object.
   const other = { command: 'npx', args: ['-y', 'tinysuite-search'] };
   assert.equal(withCurrentFloor(other), other);
   // Already current with both set: nothing to change, the same object.
-  const current = { ...uvx('tinysuite-search[server]>=0.7.3'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'on', TINYSEARCH_SITE_ICONS: 'off' } };
+  const current = { ...uvx('tinysuite-search[server]>=0.7.4'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'on', TINYSEARCH_SITE_ICONS: 'off' } };
   assert.equal(withCurrentFloor(current), current);
 });

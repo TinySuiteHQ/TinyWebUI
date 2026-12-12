@@ -2,7 +2,7 @@
   "mcpServers": {
     "tinysearch": {
       "command": "uvx",
-      "args": ["--python", "3.12", "--from", "tinysuite-search[server]>=0.7.3", "tinysearch"]
+      "args": ["--python", "3.12", "--from", "tinysuite-search[server]>=0.7.4", "tinysearch"]
     },
     "tinycontext": {
       "command": "uvx",

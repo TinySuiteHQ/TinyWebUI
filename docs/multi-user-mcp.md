@@ -223,7 +223,7 @@ export TINYSEARCH_TRUSTED_PROXY_TOKEN=$(openssl rand -hex 32)
 TINYSEARCH_MANAGEMENT=on TINYSEARCH_ACTIVITY=history \
 TINYSEARCH_TRUSTED_USER_HEADER=X-TinySearch-User-Id TINYSEARCH_TRUSTED_PROXY_CIDRS=127.0.0.1/32 \
 MCP_TRANSPORT=streamable-http MCP_PORT=8102 \
-uvx --from 'tinysuite-search[server]>=0.7.3' tinysearch
+uvx --from 'tinysuite-search[server]>=0.7.4' tinysearch
 
 # 3. TinyWebUI (authMode multiuser: the first sign-up is the admin, who invites the rest)
 npx tinywebui
