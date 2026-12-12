@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createConfigSource } from '../server/config/config.ts';
-import { isBundled } from '../server/config/bundled.ts';
+import { isBundled, withCurrentFloor } from '../server/config/bundled.ts';
 import { serversIdentityProblems } from '../server/access/mcp_identity.ts';
 import { serveProblems } from '../server/mcp_serve.ts';
 
@@ -19,7 +19,7 @@ test('no mcp.json, with sign-in: TinySearch and TinyContext served per person by
   assert.deepEqual(Object.keys(servers).sort(), ['tinycontext', 'tinysearch']);
   const { tinysearch, tinycontext } = servers;
   assert.equal(tinysearch.command, 'uvx');
-  assert.ok(tinysearch.args.includes('tinysuite-search[server]>=0.6.8'), 'the first release with the proxy token');
+  assert.ok(tinysearch.args.includes('tinysuite-search[server]>=0.7.3'), 'the first release with page screenshots');
   assert.equal(tinycontext.command, 'uvx');
   assert.ok(tinycontext.args.includes('tinysuite-context[server]>=0.5.4'));
   assert.deepEqual(valid(servers), []);
@@ -100,4 +100,36 @@ test('the MCP page lists TinySuite servers as bundled, by package, not by name',
   assert.equal(isBundled({ command: 'npx', args: ['-y', 'tinysuite-search'] }), false);
   assert.equal(isBundled({ url: 'https://example.com/mcp' }), false);
   assert.equal(isBundled({ command: 'uvx', args: ['tinysuite-search'] }), false, 'no --from: the package is not named');
+});
+
+// An mcp.json from an older TinyWebUI still launches what this one needs.
+const fromOf = (spec) => spec.args[spec.args.indexOf('--from') + 1];
+const uvx = (from) => ({ command: 'uvx', args: ['--python', '3.12', '--from', from, 'tinysearch'] });
+
+test('an older bundled floor is raised at launch, and screenshots are on', () => {
+  const old = { command: 'uvx', args: ['--python', '3.12', '--from', 'tinysuite-search[server]>=0.6.8', 'tinysearch'], env: { TINYSEARCH_MANAGEMENT: 'on' } };
+  const now = withCurrentFloor(old);
+  assert.equal(fromOf(now), 'tinysuite-search[server]>=0.7.3');
+  assert.equal(now.env.TINYSEARCH_BROWSER_SCREENSHOTS, 'on');
+  assert.equal(now.env.TINYSEARCH_MANAGEMENT, 'on');
+  // The spec read from the file is left as it was.
+  assert.equal(fromOf(old), 'tinysuite-search[server]>=0.6.8');
+  assert.equal(old.env.TINYSEARCH_BROWSER_SCREENSHOTS, undefined);
+  // Release numbers compare as numbers, and TinyContext's own floor applies to it.
+  assert.equal(fromOf(withCurrentFloor(uvx('tinysuite-context[server]>=0.5.10'))), 'tinysuite-context[server]>=0.5.10');
+  assert.equal(fromOf(withCurrentFloor(uvx('tinysuite-context[server]>=0.5.3'))), 'tinysuite-context[server]>=0.5.4');
+});
+
+test('a chosen pin, a newer floor and a set screenshots value are kept', () => {
+  for (const from of ['tinysuite-search[server]==0.6.8', 'tinysuite-search[server]>=0.6,<0.7', 'tinysuite-search[server]>=0.9.0', 'tinysuite-search[server]~=0.7']) {
+    assert.equal(fromOf(withCurrentFloor(uvx(from))), from, from);
+  }
+  const off = { ...uvx('tinysuite-search[server]>=0.7.3'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'off' } };
+  assert.equal(withCurrentFloor(off).env.TINYSEARCH_BROWSER_SCREENSHOTS, 'off');
+  // Not bundled: returned untouched, the same object.
+  const other = { command: 'npx', args: ['-y', 'tinysuite-search'] };
+  assert.equal(withCurrentFloor(other), other);
+  // Already current with screenshots set: nothing to change, the same object.
+  const current = { ...uvx('tinysuite-search[server]>=0.7.3'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'on' } };
+  assert.equal(withCurrentFloor(current), current);
 });

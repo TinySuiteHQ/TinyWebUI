@@ -10,7 +10,7 @@ import { logger } from './log.ts';
 import { expandRefs } from './config/refs.ts';
 // Types only from config.ts: loading it here would fix its file paths before a caller sets them.
 import type { McpServerSpec, McpServers } from './config/config.ts';
-import { isBundled } from './config/bundled.ts';
+import { isBundled, withCurrentFloor } from './config/bundled.ts';
 import type { ToolDef } from './harness/types.ts';
 import type { ToolArgs, ToolContext, ToolHandler } from './tools/types.ts';
 import type { McpServerStatus } from '../shared/api.ts';
@@ -257,7 +257,8 @@ export class McpHub {
    */
   constructor(servers: McpServers = {}, { principal = () => null, dataDir = null, secret }:
     { principal?: Principal; dataDir?: string | null; secret?: (server: string, name: string) => string } = {}) {
-    this.servers = servers;
+    // Launched with the current version floors: see withCurrentFloor.
+    this.servers = Object.fromEntries(Object.entries(servers).map(([name, spec]) => [name, withCurrentFloor(spec)]));
     this.principal = principal;
     this.dataDir = dataDir;
     this.secret = secret ?? ((server, name) => { throw new Error(`${server} needs a stored secret (${name}), and this hub has nowhere to keep one`); });

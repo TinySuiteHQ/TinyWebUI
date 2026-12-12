@@ -10,11 +10,14 @@
  */
 import type { McpServerSpec } from './config.ts';
 
-// The version floors are the first releases with the proxy token (and, for
-// TinyContext, own views open without the operator's management token,
-// which TinyWebUI sends on its server-wide connection only); raise them when
-// either ships a security fix.
-export const TINYSEARCH = 'tinysuite-search[server]>=0.6.8';
+// The version floors are the first releases with everything TinyWebUI uses:
+// the proxy token (and, for TinyContext, own views open without the
+// operator's management token, which TinyWebUI sends on its server-wide
+// connection only); for TinySearch 0.7.3, the page screenshots an
+// assistant's chat shows while it browses. Raise them when either ships a
+// security fix or a feature TinyWebUI comes to rely on: withCurrentFloor
+// carries a raised floor to installs whose mcp.json is older.
+export const TINYSEARCH = 'tinysuite-search[server]>=0.7.3';
 export const TINYCONTEXT = 'tinysuite-context[server]>=0.5.4';
 
 // A requirement's bare package name: "tinysuite-search[server]>=0.6.8" -> "tinysuite-search".
@@ -31,4 +34,46 @@ export function isBundled(spec: McpServerSpec): boolean {
   if (spec.command !== 'uvx' || !Array.isArray(spec.args)) return false;
   const from = spec.args[spec.args.indexOf('--from') + 1];
   return spec.args.includes('--from') && typeof from === 'string' && BUNDLED.has(packageName(from));
+}
+
+// "name[extras]>=1.2.3" and nothing else: any other specifier is a pin someone chose.
+const FLOOR = /^([A-Za-z0-9._-]+)(\[[^\]]*\])?\s*>=\s*(\d+(?:\.\d+)*)$/;
+const FLOORS = new Map([TINYSEARCH, TINYCONTEXT].map((req) => {
+  const [, name, , version] = FLOOR.exec(req)!; // ours, always in this form
+  return [name.toLowerCase(), version];
+}));
+
+/** a < b, comparing dotted release numbers part by part (1.10 is after 1.9). */
+function older(a: string, b: string): boolean {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+  }
+  return false;
+}
+
+/**
+ * A bundled server as it is launched now. An mcp.json keeps the version
+ * floor of the TinyWebUI that wrote it, and uvx keeps reusing whatever it
+ * once installed that still meets it, so a raised floor would otherwise
+ * never reach an existing install. So a plain ">=" floor below ours is
+ * raised to ours (any other specifier is a choice and stays), and a bundled
+ * TinySearch shows page screenshots unless its env says otherwise, as a new
+ * install's does. The file itself is never changed. Anything not bundled
+ * comes back as it was.
+ */
+export function withCurrentFloor(spec: McpServerSpec): McpServerSpec {
+  if (!isBundled(spec)) return spec;
+  const args = spec.args!; // isBundled checked them
+  const at = args.indexOf('--from') + 1;
+  const match = FLOOR.exec(args[at].trim());
+  const ours = match && FLOORS.get(match[1].toLowerCase());
+  const raised = match && ours && older(match[3], ours)
+    ? args.map((arg, i) => (i === at ? `${match[1]}${match[2] ?? ''}>=${ours}` : arg))
+    : args;
+  const search = packageName(args[at]) === packageName(TINYSEARCH);
+  const env = search && spec.env?.TINYSEARCH_BROWSER_SCREENSHOTS === undefined
+    ? { ...spec.env, TINYSEARCH_BROWSER_SCREENSHOTS: 'on' }
+    : spec.env;
+  return raised === args && env === spec.env ? spec : { ...spec, args: raised, ...(env ? { env } : {}) };
 }
