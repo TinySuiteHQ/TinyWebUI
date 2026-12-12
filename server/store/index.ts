@@ -14,6 +14,7 @@ import { UserStore } from './users.ts';
 import { ThemeStore } from './themes.ts';
 import { OutputStore } from './outputs.ts';
 import { AssistantStore } from './assistants.ts';
+import { SiteIconStore } from './site_icons.ts';
 
 export { SCHEMA_VERSION } from './schema.ts';
 export { ALL_USERS } from './scope.ts';
@@ -73,6 +74,7 @@ export class Store {
   themes: ThemeStore;
   outputs: OutputStore;
   assistants: AssistantStore;
+  siteIcons: SiteIconStore;
 
   /**
    * `migrate: false` refuses to touch an existing database that is behind
@@ -111,6 +113,7 @@ export class Store {
     this.themes = new ThemeStore(db);
     this.outputs = new OutputStore(db);
     this.assistants = new AssistantStore(db);
+    this.siteIcons = new SiteIconStore(db);
   }
 
   schemaVersion(): number {

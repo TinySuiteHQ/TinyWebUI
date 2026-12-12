@@ -17,6 +17,8 @@ import type { McpServerStatus } from '../shared/api.ts';
 import { DISCOVERY_PRINCIPAL, identityProblems, type IdentityClaim } from './access/mcp_identity.ts';
 import { MANIFEST_MIME } from './management.ts';
 import { launchServed, serveProblems, type Served, type ServeSpec } from './mcp_serve.ts';
+import { siteIconsIn } from './files/site_icons.ts';
+import type { SiteIcon } from './store/site_icons.ts';
 
 /** true, false, or decided per call from the arguments. */
 type Flag = boolean | ((args: ToolArgs) => unknown);
@@ -220,6 +222,7 @@ const isShowableImage = (c: any) => SHOWABLE.has(c.mimeType) && typeof c.data ==
 
 export class McpHub {
   servers: McpServers;
+  onSiteIcons: ((icons: Record<string, SiteIcon>) => void) | null;
   closing: boolean;
   clients: Map<string, Client>;
   tools: ToolDef[];
@@ -255,8 +258,11 @@ export class McpHub {
    * can keep its data beside TinyWebUI's. `secret(server, name)` returns a
    * served server's stored secret, generating it on first use (mcp_serve.ts).
    */
-  constructor(servers: McpServers = {}, { principal = () => null, dataDir = null, secret }:
-    { principal?: Principal; dataDir?: string | null; secret?: (server: string, name: string) => string } = {}) {
+  constructor(servers: McpServers = {}, { principal = () => null, dataDir = null, secret, onSiteIcons = null }:
+    { principal?: Principal; dataDir?: string | null; secret?: (server: string, name: string) => string;
+      onSiteIcons?: ((icons: Record<string, SiteIcon>) => void) | null } = {}) {
+    // Where the site icons a result carries go (server/files/site_icons.ts).
+    this.onSiteIcons = onSiteIcons;
     // Launched with the current version floors: see withCurrentFloor.
     this.servers = Object.fromEntries(Object.entries(servers).map(([name, spec]) => [name, withCurrentFloor(spec)]));
     this.principal = principal;
@@ -923,6 +929,10 @@ export class McpHub {
   async callOnce(client: Client, route: { server: string; tool: string }, flatName: string, args: ToolArgs | undefined,
     onImage: ToolContext['onImage'] = null): Promise<string> {
     const res = await client.callTool({ name: route.tool, arguments: args || {} });
+    if (this.onSiteIcons) {
+      const icons = siteIconsIn(res._meta);
+      if (Object.keys(icons).length) this.onSiteIcons(icons);
+    }
     const text = ((res.content || []) as any[])
       .flatMap((c) => {
         const forUserOnly = c.type === 'image' && userOnly(c.annotations?.audience);

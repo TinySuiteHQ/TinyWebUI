@@ -43,6 +43,7 @@ import { libraryRoutes } from './routes/library.ts';
 import { automationRoutes } from './routes/automations.ts';
 import { documentRoutes } from './routes/documents.ts';
 import { imageRoutes } from './routes/images.ts';
+import { faviconRoutes } from './routes/favicons.ts';
 import { outputRoutes } from './routes/outputs.ts';
 import { assistantRoutes } from './routes/assistant.ts';
 import { chatRoutes } from './routes/chats.ts';
@@ -119,7 +120,7 @@ function routeTable(app: App): Route[] {
   };
   return [
     ...authRoutes(deps), ...settingsRoutes(deps), ...mcpRoutes(deps), ...libraryRoutes(deps),
-    ...automationRoutes(deps), ...documentRoutes(deps), ...imageRoutes(deps), ...outputRoutes(deps), ...assistantRoutes(deps), ...chatRoutes(deps), ...adminRoutes(deps),
+    ...automationRoutes(deps), ...documentRoutes(deps), ...imageRoutes(deps), ...faviconRoutes(deps), ...outputRoutes(deps), ...assistantRoutes(deps), ...chatRoutes(deps), ...adminRoutes(deps),
     ...integrationsRoutes(deps), ...themeRoutes(deps), ...transferRoutes(deps)
   ];
 }
@@ -334,7 +335,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     return userId ? claimValue(store.users.get(userId), claim) : null;
   };
   const connectHub = async (servers: McpServers) =>
-    (await new McpHub(servers, { principal, dataDir: source.dataDir(), secret: source.mcpSecret }).connect())
+    (await new McpHub(servers, { principal, dataDir: source.dataDir(), secret: source.mcpSecret, onSiteIcons: (icons) => store.siteIcons.put(icons) }).connect())
       .registerLocal(expandToolDef(), (args, ctx) => callExpand(args, { ...ctx, store }), { readOnly: true })
       .registerLocal(documentToolDef(), (args, ctx) => callReadDocument(args, { ...ctx, store, retrieval }), { readOnly: true })
       .registerLocal(chatSearchToolDef(), (args, ctx) => callSearchChats(args, { ...ctx, store, retrieval }), { readOnly: true })

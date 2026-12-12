@@ -18,6 +18,18 @@ import type { McpServerSpec } from './config.ts';
 // security fix or a feature TinyWebUI comes to rely on: withCurrentFloor
 // carries a raised floor to installs whose mcp.json is older.
 export const TINYSEARCH = 'tinysuite-search[server]>=0.7.3';
+
+/**
+ * What a bundled TinySearch sends for the page, never the model: a picture
+ * of the page after each browser step (Tiny's chat shows it while it
+ * browses), and the icons of the sites its results link to (shown beside
+ * those links). On for a new install, and for an existing one whose env
+ * does not say otherwise (withCurrentFloor).
+ */
+export const SHOWN: Readonly<Record<string, string>> = Object.freeze({
+  TINYSEARCH_BROWSER_SCREENSHOTS: 'on',
+  TINYSEARCH_SITE_ICONS: 'on'
+});
 export const TINYCONTEXT = 'tinysuite-context[server]>=0.5.4';
 
 // A requirement's bare package name: "tinysuite-search[server]>=0.6.8" -> "tinysuite-search".
@@ -58,8 +70,8 @@ function older(a: string, b: string): boolean {
  * once installed that still meets it, so a raised floor would otherwise
  * never reach an existing install. So a plain ">=" floor below ours is
  * raised to ours (any other specifier is a choice and stays), and a bundled
- * TinySearch shows page screenshots unless its env says otherwise, as a new
- * install's does. The file itself is never changed. Anything not bundled
+ * TinySearch sends what the page shows (SHOWN) unless its env says otherwise,
+ * as a new install's does. The file itself is never changed. Anything not bundled
  * comes back as it was.
  */
 export function withCurrentFloor(spec: McpServerSpec): McpServerSpec {
@@ -72,8 +84,10 @@ export function withCurrentFloor(spec: McpServerSpec): McpServerSpec {
     ? args.map((arg, i) => (i === at ? `${match[1]}${match[2] ?? ''}>=${ours}` : arg))
     : args;
   const search = packageName(args[at]) === packageName(TINYSEARCH);
-  const env = search && spec.env?.TINYSEARCH_BROWSER_SCREENSHOTS === undefined
-    ? { ...spec.env, TINYSEARCH_BROWSER_SCREENSHOTS: 'on' }
-    : spec.env;
+  // What the page shows of TinySearch's work, unless the config says otherwise:
+  // the browser's screenshots, and the icons of the sites it links to.
+  const shown = search ? Object.fromEntries(Object.entries(SHOWN)
+    .filter(([name]) => spec.env?.[name] === undefined)) : {};
+  const env = Object.keys(shown).length ? { ...spec.env, ...shown } : spec.env;
   return raised === args && env === spec.env ? spec : { ...spec, args: raised, ...(env ? { env } : {}) };
 }

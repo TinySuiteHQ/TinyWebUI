@@ -68,8 +68,18 @@ async function seed(dbPath) {
     store.chats.create({ id: CHAT_ID, title: 'A long chat whose title is long enough to need truncating in the header at narrow widths' });
     for (let n = 1; n <= 6; n++) {
       store.messages.add(CHAT_ID, { role: 'user', content: `Question ${n}: what changed in part ${n}, and how does it compare with the earlier parts?` });
+      if (n === 6) {
+        // The last reply searched and read first, so it has sources to list (TurnCitations).
+        const c = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+        store.messages.add(CHAT_ID, { role: 'assistant', content: '', tool_calls: [c('w1', 'tinysearch__search', { items: [{ query: 'part six' }] }), c('w2', 'tinysearch__scrape_urls', { items: [{ url: 'https://example.com/a' }] })] });
+        const hit = (i, title, url) => `<result index="${i}">\n<title>\n${title}\n</title>\n<url>\n${url}\n</url>\n<search_preview>\np\n</search_preview>\n</result>`;
+        store.messages.add(CHAT_ID, { role: 'tool', tool_call_id: 'w1', content: `<search_results>\n<item index="1" status="ok">\n<query>\npart six\n</query>\n<results>\n${hit(1, 'Part six, explained at a length that needs truncating on a phone', 'https://news.example.org/six')}\n${hit(2, 'Another view', 'https://blog.example.net/p6')}\n</results>\n</item>\n</search_results>` });
+        store.messages.add(CHAT_ID, { role: 'tool', tool_call_id: 'w2', content: '<url_grounded_answers>\n<pages>\n<page index="1" status="ok">\n<question>\nq\n</question>\n<title>\nExample page\n</title>\n<url>\nhttps://www.example.com/a\n</url>\n</page>\n</pages>\n</url_grounded_answers>' });
+      }
       store.messages.add(CHAT_ID, { role: 'assistant', content: ANSWER(n) });
     }
+    // One site with an icon, the others without: both looks are drawn.
+    store.siteIcons.put({ 'example.com': { mime: 'image/png', data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMUlEQVR4nGNgoDaQy7vzHx+mSDNeQ4jVjNUQUjVjGDJqwLAwgOKERJWkTKwheDWTAwB/FJ1ECpWE3gAAAABJRU5ErkJggg==', 'base64') } });
     for (const name of ['quarterly-report-with-a-long-file-name.txt', 'notes.md', 'data.csv']) {
       store.documents.add(CHAT_ID, { filename: name, mime: 'text/plain', content: `The contents of ${name}.\n`.repeat(20) });
     }
@@ -85,6 +95,16 @@ async function seed(dbPath) {
     }, {}, null);
     const thread = store.chats.threadFor(chef.id, chef.def.name, null).chat;
     store.messages.add(thread.id, { role: 'user', content: 'What can I make with eggs, spinach and a very old piece of parmesan that has been in there for weeks?' });
+    // It searched, read and browsed first, so the card has pages to fold away (BrowserCard).
+    const call = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
+    store.messages.add(thread.id, { role: 'assistant', content: '', tool_calls: [
+      call('s1', 'tinysearch__search', { items: [{ query: 'eggs spinach parmesan recipe with a query long enough to wrap at a phone width' }] }),
+      call('s2', 'tinysearch__scrape_urls', { items: [{ url: 'https://www.example.com/recipes/a-very-long-path/that-goes-on-and-on/frittata-with-spinach-and-parmesan' }] }),
+      call('s3', 'tinysearch__browser_navigate', { url: 'https://cooking.example.org/' })
+    ] });
+    store.messages.add(thread.id, { role: 'tool', tool_call_id: 's1', content: '<results>...</results>' });
+    store.messages.add(thread.id, { role: 'tool', tool_call_id: 's2', content: '<url_grounded_answers>...</url_grounded_answers>' });
+    store.messages.add(thread.id, { role: 'tool', tool_call_id: 's3', content: '- Page URL: https://cooking.example.org/\n- Page Title: Cooking with what you have, a title long enough to be cut' });
     store.messages.add(thread.id, { role: 'assistant', content: ANSWER(1) });
     store.assistants.create({ name: 'Scout', avatar: { kind: 'tiny', color: 'teal' } }, {}, null);
   } finally { store.close(); }
@@ -269,6 +289,30 @@ const STATES = [
       await openSidebarItem(page, shape, '#open-assistants');
       await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
       await page.waitForSelector('.messenger-head h2');
+      await settle(page);
+      return true;
+    }
+  },
+  {
+    name: 'chat citations', path: `/?chat=${CHAT_ID}`,
+    run: async (page) => {
+      await page.waitForSelector('.turn-citations > summary');
+      await page.locator('.turn-citations > summary').last().scrollIntoViewIfNeeded();
+      await page.locator('.turn-citations > summary').last().click();
+      await page.waitForSelector('.turn-citations[open] a');
+      await page.locator('.turn-citations[open]').scrollIntoViewIfNeeded();
+      await settle(page);
+      return true;
+    }
+  },
+  {
+    name: 'assistant thread pages',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
+      await page.waitForSelector('.browser-pages > summary');
+      await page.click('.browser-pages > summary');
+      await page.waitForSelector('.browser-pages[open] .browser-links a');
       await settle(page);
       return true;
     }

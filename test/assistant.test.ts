@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { Store } from '../server/store/index.ts';
 import { toView } from '../server/store/wire.ts';
 import { browserView, webUrl } from '../web/src/model/browser_view.ts';
+import { sourcesOf, siteOf } from '../web/src/model/sources.ts';
 import { moodOf } from '../web/src/model/tiny_mood.ts';
 import { dayKey, dayLabel } from '../web/src/core/when.ts';
 import { noEmDash, emDashFilter } from '../server/assistant/assistant.ts';
@@ -362,6 +363,87 @@ test('the browser card tells what the browser did, from the steps alone', () => 
   const read = browserView(r.items.find((i) => i.kind === 'turn') as any);
   assert.deepEqual(read.steps.map((s) => s.text), ['Reading example.com, a.org']);
   assert.deepEqual(read.pages.map((p) => p.url), ['https://example.com/', 'https://a.org/x']);
+  assert.deepEqual(read.searches, []);
+
+  // What it searched for is listed with the sources, each query once; a failed search is not.
+  const q = createModel();
+  for (const ev of [
+    { type: EVENT.USER, content: 'find', seq: 0 },
+    { type: EVENT.TOOL_CALL, id: 'q1', name: 'tinysearch__search', args: { items: [{ query: 'telex hírek' }, { query: ' ' }] } },
+    { type: EVENT.TOOL_RESULT, id: 'q1', result: '<results>...' },
+    { type: EVENT.TOOL_CALL, id: 'q2', name: 'tinysearch__search', args: { items: [{ query: 'telex hírek' }, { query: 'pásztor erzsi' }] } },
+    { type: EVENT.TOOL_RESULT, id: 'q2', result: '<results>...' },
+    { type: EVENT.TOOL_CALL, id: 'q3', name: 'tinysearch__search', args: { items: [{ query: 'failed one' }] } },
+    { type: EVENT.TOOL_RESULT, id: 'q3', result: 'Error: backend down', error: true }
+  ]) applyEvent(q, ev as any, 1);
+  const searched = browserView(q.items.find((i) => i.kind === 'turn') as any);
+  assert.deepEqual(searched.searches, ['telex hírek', 'pásztor erzsi']);
+  assert.deepEqual(searched.steps, [], 'a search is not a browser step');
+});
+
+test('the sources under a reply: the pages read, then what the searches found, each once', () => {
+  const m = createModel();
+  const scraped = `<url_grounded_answers today="x"><pages>
+<page index="1" status="ok">
+<question>
+q
+</question>
+<title>
+Tom &amp; Jerry
+</title>
+<url>
+https://www.example.com/final
+</url>
+</page>
+<page index="2" status="error">
+<url>
+https://broken.org/
+</url>
+</page>
+</pages></url_grounded_answers>`;
+  const found = `<search_results>
+<item index="1" status="ok">
+<query>
+q
+</query>
+<results>
+<result index="1">
+<title>
+Again
+</title>
+<url>
+https://www.example.com/final
+</url>
+<search_preview>
+p
+</search_preview>
+</result>
+<result index="2">
+<title>
+Other
+</title>
+<url>
+https://news.example.org/a?b=1&amp;c=2
+</url>
+<search_preview>
+p
+</search_preview>
+</result>
+</results>
+</item>
+</search_results>`;
+  for (const ev of [
+    { type: EVENT.USER, content: 'find', seq: 0 },
+    { type: EVENT.TOOL_CALL, id: 's', name: 'tinysearch__search', args: { items: [{ query: 'q' }] } },
+    { type: EVENT.TOOL_RESULT, id: 's', result: found },
+    { type: EVENT.TOOL_CALL, id: 'r', name: 'tinysearch__scrape_urls', args: { items: [{ url: 'https://example.com/start' }, { url: 'https://broken.org/' }] } },
+    { type: EVENT.TOOL_RESULT, id: 'r', result: scraped }
+  ]) applyEvent(m, ev as any, 1);
+  const turn = m.items.find((i) => i.kind === 'turn') as any;
+  const { read, found: hits } = sourcesOf(turn);
+  assert.deepEqual(read, [{ url: 'https://www.example.com/final', title: 'Tom & Jerry', host: 'example.com' }], 'where the page ended up, with its title');
+  assert.deepEqual(hits, [{ url: 'https://news.example.org/a?b=1&c=2', title: 'Other', host: 'news.example.org' }], 'a hit already read is not repeated');
+  assert.equal(siteOf('https://WWW.Example.com:8080/x'), 'example.com', 'the host icons are kept under');
 });
 
 test('Tiny acts out what the turn is doing', () => {

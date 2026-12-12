@@ -15,6 +15,7 @@ import Markdown from '../Markdown.vue';
 import UsageLine from './UsageLine.vue';
 import OutputCards from './OutputCards.vue';
 import BrowserCard from './BrowserCard.vue';
+import TurnCitations from './TurnCitations.vue';
 import ReactionPicker from '../assistant/ReactionPicker.vue';
 import { useAssistant } from '../../stores/assistant.ts';
 import { quoteOf } from '../../../../shared/assistant.ts';
@@ -116,6 +117,7 @@ function onKey(e: KeyboardEvent) {
     <time v-if="messenger && turn.done && turn.answer && turn.answeredAt && !editing" class="msg-time"
           :datetime="new Date(turn.answeredAt).toISOString()" :title="full(turn.answeredAt)">{{ clock(turn.answeredAt) }}</time>
     <OutputCards v-if="turn.outputs.length && !editing" :outputs="turn.outputs" />
+    <TurnCitations v-if="!messenger && !editing" :turn="turn" />
     <form v-if="editing" class="composer composer-inline answer-edit" @submit.prevent="save">
       <textarea ref="area" v-model="text" class="composer-input" rows="3" aria-label="Edit answer" spellcheck="true"
                 @keydown="onKey" @input="fit" />

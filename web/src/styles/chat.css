@@ -424,8 +424,8 @@ dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); }
 @keyframes typing { 0%, 60%, 100% { opacity: .3; transform: none; } 30% { opacity: 1; transform: translateY(-.15rem); } }
 @media (prefers-reduced-motion: reduce) { .msg.assistant.typing span { animation: none; } }
 
-/* The browser at work (BrowserCard): the page it is on, what it is doing,
-   then the pages it looked at. */
+/* The browser at work (BrowserCard): the page it is on and what it is doing,
+   then the pages it looked at, folded until opened. */
 .browser-card {
   align-self: flex-start; max-width: min(85%, 28rem); min-width: 0; display: flex; flex-direction: column; gap: .35rem;
   padding: .5rem .75rem; border: 1px solid var(--line); border-radius: var(--r-bubble); font-size: var(--fs-small); color: var(--muted);
@@ -444,10 +444,16 @@ dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); }
 .browser-steps li { overflow-wrap: anywhere; }
 .browser-steps li.now { color: var(--fg); }
 .browser-steps li.failed { text-decoration: line-through; }
-.browser-pages { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; min-width: 0; }
-.browser-pages .ic { flex: none; align-self: center; }
-.browser-pages a { color: var(--fg); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.browser-label { color: var(--muted); }
+.browser-pages > summary {
+  cursor: pointer; list-style: none; display: flex; align-items: center; gap: .45rem; min-width: 0;
+}
+.browser-pages > summary::-webkit-details-marker { display: none; }
+.browser-pages > summary .ic { flex: none; }
+.browser-pages > summary:hover, .browser-pages[open] > summary { color: var(--fg); }
+.browser-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; min-width: 0; margin-top: .35rem; }
+.browser-links a { color: var(--fg); max-width: 100%; display: inline-flex; align-items: center; gap: .35rem; min-width: 0; }
+.browser-links a > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.browser-search { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .browser-dot { animation: none; } }
 
 /* A reaction sits on the bubble's lower corner, as in a messenger. */
@@ -499,3 +505,33 @@ dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); }
 .react-row { display: flex; gap: .15rem; padding: .25rem; }
 .react-option { min-height: 0; min-width: 0; padding: .25rem .35rem; border: 0; border-radius: var(--r-sm); background: none; font-size: 1.15rem; line-height: 1; }
 .react-option:hover, .react-option.on { background: var(--accent-soft); }
+
+/* A site's icon beside a link (SiteIcon), its first letter when it has none,
+   and a few of them overlapping on a folded line. */
+.site-icon { flex: none; width: 1rem; height: 1rem; border-radius: .25rem; object-fit: contain; }
+.site-initial {
+  display: inline-grid; place-items: center; background: var(--line); color: var(--muted);
+  font-size: .6rem; font-weight: 600; line-height: 1;
+}
+.site-stack { display: inline-flex; align-items: center; }
+.site-stack .site-icon { box-shadow: 0 0 0 2px var(--bg); }
+.site-stack img.site-icon { background: var(--bg); }
+.site-stack .site-icon + .site-icon { margin-left: -.3rem; }
+
+/* Under a finished reply in a chat (TurnCitations): the sites it used, folded. */
+.turn-citations { align-self: flex-start; min-width: 0; max-width: 100%; font-size: var(--fs-meta); color: var(--muted); }
+.turn-citations > summary {
+  cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: .45rem;
+  min-height: 1.75rem; padding: .1rem .6rem .1rem .4rem; border: 1px solid var(--line); border-radius: 999px;
+}
+.turn-citations > summary::-webkit-details-marker { display: none; }
+.turn-citations > summary:hover, .turn-citations[open] > summary { color: var(--fg); }
+.turn-citations ul { margin: .35rem 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: .15rem; }
+.turn-citations a {
+  display: flex; align-items: center; gap: .5rem; min-width: 0; min-height: 1.75rem;
+  color: var(--fg); text-decoration: none; padding: 0 .4rem; border-radius: .4rem;
+}
+.turn-citations a:hover { background: var(--panel); }
+.citation-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.citation-host { flex: none; color: var(--faint); }
+.citation-group { margin: .5rem 0 0 .4rem; color: var(--faint); }

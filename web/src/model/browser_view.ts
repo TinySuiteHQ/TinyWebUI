@@ -8,17 +8,26 @@
  * URL and title, then an aria snapshot whose lines carry `[ref=eN]`, which is
  * what a click or a typing step names as its target. scrape_urls reads pages
  * without a browser; it is opening pages all the same, so it is told too.
+ * What was searched for (search) is kept beside the pages, for the list of
+ * sources under a finished turn.
  */
 import type { Turn, ToolStep } from './turn_model.ts';
+import { readPages } from './tinysearch_results.ts';
 
 export type BrowserStep = { id: string, text: string, url: string | null, title: string | null, running: boolean, failed: boolean };
 export type BrowserPage = { url: string, title: string };
-export type BrowserView = { steps: BrowserStep[], pages: BrowserPage[], running: boolean };
+export type BrowserView = { steps: BrowserStep[], pages: BrowserPage[], searches: string[], running: boolean };
 
 /** The tool's own name, after any server prefix (tinysearch__browser_act -> browser_act). */
 const own = (name: string) => (name.includes('__') ? name.slice(name.lastIndexOf('__') + 2) : name);
 const BROWSER_TOOLS = new Set(['browser_navigate', 'browser_act', 'scrape_urls']);
 export const isBrowserStep = (s: ToolStep) => BROWSER_TOOLS.has(own(s.name));
+
+/** The queries a search call asked: `items: [{ query }]`. */
+function queries(args: Record<string, unknown>): string[] {
+  const items = Array.isArray(args.items) ? args.items : [];
+  return items.map((i) => String((i as { query?: unknown } | null)?.query ?? '').trim()).filter(Boolean);
+}
 
 /** The pages a scrape_urls call asked for: `items: [{ url }]`. */
 function scraped(args: Record<string, unknown>): string[] {
@@ -38,13 +47,8 @@ const field = (result: string | null, name: string) => {
   return m?.[1]?.trim() || null;
 };
 
-/** An http(s) URL, or null: a page link is only ever drawn for those. */
-export function webUrl(raw: unknown): string | null {
-  try {
-    const u = new URL(String(raw ?? ''));
-    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
-  } catch { return null; }
-}
+export { webUrl } from './web_url.ts';
+import { webUrl } from './web_url.ts';
 
 export function hostOf(url: string | null): string {
   if (!url) return '';
@@ -80,8 +84,12 @@ function sayStep(s: ToolStep, args: Record<string, unknown>, lastSnapshot: strin
 export function browserView(turn: Turn): BrowserView {
   const steps: BrowserStep[] = [];
   const pages: BrowserPage[] = [];
+  const searches: string[] = [];
   let snapshot: string | null = null;
   for (const e of turn.activity) {
+    if (e.kind === 'tool' && own(e.name) === 'search' && e.result && !e.error) {
+      for (const q of queries(argsOf(e))) if (!searches.includes(q)) searches.push(q);
+    }
     if (e.kind !== 'tool' || !isBrowserStep(e)) continue;
     const args = argsOf(e);
     const url = webUrl(field(e.result, 'URL')) ?? (own(e.name) === 'browser_navigate' ? webUrl(args.url) : own(e.name) === 'scrape_urls' ? (scraped(args)[0] ?? null) : null);
@@ -90,8 +98,13 @@ export function browserView(turn: Turn): BrowserView {
     steps.push({ id: e.id, text: sayStep(e, args, snapshot), url, title, running, failed: e.error || e.state === 'denied' });
     if (e.result && !e.error && own(e.name) !== 'scrape_urls') snapshot = e.result;
     // Each page once, in the order it was first reached, with its latest title.
-    // A scrape names its pages in its arguments; its result is evidence, not a page view.
-    const reached = own(e.name) === 'scrape_urls' ? scraped(args).map((u) => ({ u, t: null })) : url ? [{ u: url, t: title }] : [];
+    // A scrape's result names the pages it read, with their titles and where
+    // they ended up; one without them (not TinySearch's shape) falls back to
+    // the pages it asked for.
+    const read = own(e.name) === 'scrape_urls' ? readPages(e.result).map((p) => ({ u: p.url, t: p.title || null })) : [];
+    const reached = own(e.name) === 'scrape_urls'
+      ? (read.length ? read : scraped(args).map((u) => ({ u, t: null as string | null })))
+      : url ? [{ u: url, t: title }] : [];
     if (e.result && !e.error) {
       for (const { u, t } of reached) {
         const seen = pages.find((p) => p.url === u);
@@ -100,5 +113,5 @@ export function browserView(turn: Turn): BrowserView {
       }
     }
   }
-  return { steps, pages, running: !turn.done && steps.some((s) => s.running) };
+  return { steps, pages, searches, running: !turn.done && steps.some((s) => s.running) };
 }

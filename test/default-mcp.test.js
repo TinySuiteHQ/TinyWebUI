@@ -106,11 +106,12 @@ test('the MCP page lists TinySuite servers as bundled, by package, not by name',
 const fromOf = (spec) => spec.args[spec.args.indexOf('--from') + 1];
 const uvx = (from) => ({ command: 'uvx', args: ['--python', '3.12', '--from', from, 'tinysearch'] });
 
-test('an older bundled floor is raised at launch, and screenshots are on', () => {
+test('an older bundled floor is raised at launch, and screenshots and site icons are on', () => {
   const old = { command: 'uvx', args: ['--python', '3.12', '--from', 'tinysuite-search[server]>=0.6.8', 'tinysearch'], env: { TINYSEARCH_MANAGEMENT: 'on' } };
   const now = withCurrentFloor(old);
   assert.equal(fromOf(now), 'tinysuite-search[server]>=0.7.3');
   assert.equal(now.env.TINYSEARCH_BROWSER_SCREENSHOTS, 'on');
+  assert.equal(now.env.TINYSEARCH_SITE_ICONS, 'on');
   assert.equal(now.env.TINYSEARCH_MANAGEMENT, 'on');
   // The spec read from the file is left as it was.
   assert.equal(fromOf(old), 'tinysuite-search[server]>=0.6.8');
@@ -126,10 +127,11 @@ test('a chosen pin, a newer floor and a set screenshots value are kept', () => {
   }
   const off = { ...uvx('tinysuite-search[server]>=0.7.3'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'off' } };
   assert.equal(withCurrentFloor(off).env.TINYSEARCH_BROWSER_SCREENSHOTS, 'off');
+  assert.equal(withCurrentFloor(off).env.TINYSEARCH_SITE_ICONS, 'on', 'each is its own choice');
   // Not bundled: returned untouched, the same object.
   const other = { command: 'npx', args: ['-y', 'tinysuite-search'] };
   assert.equal(withCurrentFloor(other), other);
-  // Already current with screenshots set: nothing to change, the same object.
-  const current = { ...uvx('tinysuite-search[server]>=0.7.3'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'on' } };
+  // Already current with both set: nothing to change, the same object.
+  const current = { ...uvx('tinysuite-search[server]>=0.7.3'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'on', TINYSEARCH_SITE_ICONS: 'off' } };
   assert.equal(withCurrentFloor(current), current);
 });

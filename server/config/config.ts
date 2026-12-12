@@ -9,7 +9,7 @@ import { CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS, type CacheTtl, type ToolApprov
 import { applySecrets, extractSecrets, mergeSecrets, refProblems, takeSecrets, type Secrets } from './secrets.ts';
 import { serversIdentityProblems, type IdentitySpec } from '../access/mcp_identity.ts';
 import { serveProblems, type ServeSpec } from '../mcp_serve.ts';
-import { TINYCONTEXT, TINYSEARCH } from './bundled.ts';
+import { TINYCONTEXT, TINYSEARCH, SHOWN } from './bundled.ts';
 
 export type AuthMode = 'local' | 'multiuser' | 'trusted-header';
 export type { ToolApproval };
@@ -433,9 +433,8 @@ export function defaultMcpServers(authMode: AuthMode): McpServers {
     TINYSEARCH_CONFIG_PATH: data('tinysearch', 'tinysearch_config.json'),
     TINYSEARCH_MODELS_DIR: data('tinysearch', 'models'),
     TINYSEARCH_ACTIVITY_DB: data('tinysearch', 'activity.db'),
-    // A picture of the page after each browser step, marked for the person: Tiny's chat
-    // shows it while it browses (assistantScreenshots); it never reaches the model.
-    TINYSEARCH_BROWSER_SCREENSHOTS: 'on'
+    // Screenshots and site icons, for the page and never the model (bundled.ts).
+    ...SHOWN
   };
   const contextEnv = {
     TINYCONTEXT_MANAGEMENT: 'on',

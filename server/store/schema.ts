@@ -534,6 +534,14 @@ export function migrate(db: DatabaseSync, { fresh }: { fresh: boolean }): void {
     value   TEXT,
     PRIMARY KEY (user_id, key)
   )`);
+  // Site icons a search server sent (store/site_icons.ts): a cache of public
+  // pictures, so it is made here, on every open, rather than by a migration.
+  db.exec(`CREATE TABLE IF NOT EXISTS site_icons (
+    host       TEXT PRIMARY KEY,
+    mime       TEXT NOT NULL,
+    data       BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`);
   // `messages` may already exist from before these columns did --
   // CREATE TABLE IF NOT EXISTS above is a no-op against a live table, so
   // they're added here instead, self-repairing like the FTS backfill below.
