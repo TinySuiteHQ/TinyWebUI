@@ -130,6 +130,7 @@ export function createRuns(app: RunsApp) {
   function start({ chat, tools, onFinish, historyFromSeq = null, unattended = false, model = null, lead = null, instructions = null, thinking = null, role = null, titleFrom = null }: RunOptions): Run {
     // An assistant answers with the model its definition (or the workspace's assistantModel) names, whatever was picked.
     const persona = assistantOf(chat.id);
+    const picked = model;
     if (persona?.model) model = persona.model;
     const run: Run = {
       events: [],
@@ -198,6 +199,11 @@ export function createRuns(app: RunsApp) {
     }
 
     emit({ type: EVENT.CHAT, id: chat.id, title: chat.title });
+    // The chat keeps the model its turn ran on, so a later pick elsewhere or a
+    // new default does not move it (modelFor reads it back). An assistant's
+    // own model is its definition's, not the thread's: kept, it would outlive
+    // a change to the assistant.
+    if (picked && !persona?.model) store.chats.setModel(chat.id, picked);
     if (lead != null) {
       store.messages.add(chat.id, { role: 'user', content: lead });
       emit({ type: EVENT.USER, content: lead });
@@ -237,7 +243,8 @@ export function createRuns(app: RunsApp) {
         // rest of this turn (post() in provider.ts). Nothing is remembered.
         const think = thinkingFor(app.cfg, model, thinking);
         // The role's settings for this model are looked up by its catalog id, which is how the role editor names it.
-        const modelId = findEntry(app.cfg, model ?? app.cfg.model)?.id ?? model ?? app.cfg.model;
+        const entry = findEntry(app.cfg, model ?? app.cfg.model);
+        const modelId = entry?.id ?? model ?? app.cfg.model;
         const base = { ...effectiveConfig(app.cfg, model, roleSettingsFor(app.cfg, role, modelId)), thinkingLevel: think?.level ?? null, thinkingSend: think?.send };
         if (titleFrom?.trim() && base.autoTitle !== false) titling = nameChat(base, titleFrom);
         // Read now, not from the row the run started with: a chat moved into a
@@ -258,10 +265,10 @@ export function createRuns(app: RunsApp) {
         // A model its admin set to no tools gets none, whatever the person's role allows.
         // react is an assistant thread's alone; an assistant gets only the tools it names.
         const serverOf = (name: string) => app.hub.serverOf(name);
-        const offered = usesTools(findEntry(app.cfg, model ?? app.cfg.model))
+        const offered = usesTools(entry)
           ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT)) : [];
         await runChat({
-          cfg, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
+          cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
           assistant: assistant && {
             policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
             replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null
@@ -288,7 +295,9 @@ export function createRuns(app: RunsApp) {
         const next = ok && !unattended ? store.chats.takeQueued(chat.id, { first: true })[0] : null;
         if (next) {
           emit({ type: EVENT.NEXT_RUN });
-          start({ chat, tools, model, lead: next.content, instructions, thinking, role });
+          // The chat's model as it is now: one picked while this turn ran
+          // (already checked by its route) is the one the follow-up was sent under.
+          start({ chat, tools, model: store.chats.byId(chat.id)?.model ?? model, lead: next.content, instructions, thinking, role });
         }
         try { onFinish?.({
           ok,

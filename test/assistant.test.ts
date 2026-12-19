@@ -313,6 +313,7 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
     assert.match(fake.requests[0].messages[0].content, /You are Tiny, a pirate\./);
     assert.doesNotMatch(fake.requests[0].messages[0].content, /warm, direct and brief/, 'the built-in persona gives way');
     assert.equal(fake.requests[0].model, 'tiny-model');
+    assert.equal((await json('GET', `/api/auth/me?chat=${chatId}`)).data.model, 'm', 'the assistant\'s model is not kept as the thread\'s own');
     assert.equal(fake.requests.length, 2, 'no reply pass');
     assert.equal((await json('GET', `/api/chats/${chatId}`)).data.messages.at(-1).content, '## Report\n\n- one — two');
     assert.equal((await json('POST', '/api/config', { assistantCheckIn: '25:00' })).status, 400, 'a check-in time is HH:MM');
