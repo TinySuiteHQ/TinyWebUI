@@ -317,6 +317,9 @@ export class McpHub {
    */
   registerLocal(def: ToolDef, handler: ToolHandler, { readOnly = false, idempotent = readOnly === true, executionMode = null, gated = false }:
     { readOnly?: Flag; idempotent?: boolean; executionMode?: ExecutionMode | null; gated?: Flag } = {}): this {
+    // Servers connect first, and their tools are named around RESERVED; a built-in
+    // missing from it could share a name with one of theirs. Fails at startup, not in a chat.
+    if (!RESERVED.has(def.function.name)) throw new Error(`built-in tool "${def.function.name}" is missing from RESERVED in server/mcp.ts`);
     this.locals.set(def.function.name, handler);
     if (gated) this.gated.set(def.function.name, gated);
     if (executionMode) this.modes.set(def.function.name, executionMode);

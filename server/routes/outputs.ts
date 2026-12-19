@@ -2,6 +2,7 @@ import { json } from '../http.ts';
 import { FEATURE } from '../../shared/features.ts';
 import { RASTER_TYPES } from '../files/image_type.ts';
 import type { Route, RouteDeps } from './types.ts';
+import type { OutputsReply } from '../../shared/api.ts';
 
 
 // An SVG the model wrote is shown as an image. Served with a policy that runs
@@ -18,7 +19,7 @@ export function outputRoutes({ store }: Pick<RouteDeps, 'store'>): Route[] {
   return [
     // Everything the person's chats made, for the Files page.
     { method: 'GET', path: /^\/api\/outputs$/, feature: FEATURE.CHAT, handle: ({ res, auth }) =>
-      json(res, 200, { outputs: store.outputs.library(auth.userId) }) },
+      json(res, 200, { outputs: store.outputs.library(auth.userId) } satisfies OutputsReply) },
 
     { method: 'GET', path: /^\/api\/outputs\/([\w.-]+)\/raw$/, feature: FEATURE.CHAT, handle: ({ req, res, auth, params: [id] }) => {
       const meta = store.outputs.get(id, auth.userId);

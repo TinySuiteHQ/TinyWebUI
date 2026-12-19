@@ -1,6 +1,7 @@
 import { ASSISTANT_KIND, isNothingToday } from '../../shared/assistant.ts';
 import { nextSchedule, runMessage } from './automation.ts';
 import { ORIGIN } from '../../shared/origins.ts';
+import { FEATURE } from '../../shared/features.ts';
 import type { Store } from '../store/index.ts';
 import type { Automation } from '../store/automations.ts';
 import type { ChatRow } from '../store/chats.ts';
@@ -45,7 +46,7 @@ export function createScheduler(app: SchedulerApp) {
   function launch(automation: Automation, runId: string, trigger = 'schedule') {
     // Nobody is at the keyboard to be turned away, so a disabled or pending
     // owner is checked here: their schedules stop the moment their access does.
-    if (automation.userId && (store.users.get(automation.userId)?.status !== 'approved' || !app.ownerFeatures(automation.userId).has('automations'))) {
+    if (automation.userId && (store.users.get(automation.userId)?.status !== 'approved' || !app.ownerFeatures(automation.userId).has(FEATURE.AUTOMATIONS))) {
       store.automations.updateRun(runId, { status: 'skipped', finishedAt: Date.now(), error: 'Owner account is not active.' });
       return true;
     }

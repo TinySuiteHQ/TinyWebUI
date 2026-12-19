@@ -8,20 +8,9 @@ import { scope, type Scope } from './scope.ts';
  * they were made in (chats.user_id), so every read joins it.
  */
 
-/** 'file' for text the model wrote, 'image' for a generated picture. */
-export type OutputKind = 'file' | 'image';
-
-/** An output as listed: everything but its bytes. */
-export interface OutputSummary {
-  id: string;
-  chatId: string;
-  chatTitle: string;
-  kind: OutputKind;
-  filename: string;
-  mime: string;
-  size: number;
-  created_at: number;
-}
+// The listed shapes are the page's too (shared/api.ts).
+import type { OutputKind, OutputSummary } from '../../shared/api.ts';
+export type { OutputKind, OutputSummary };
 
 /** An output with its bytes, as a backup carries it. */
 export interface OutputRecord { id: string; kind: OutputKind; filename: string; mime: string; created_at: number; data: Buffer }

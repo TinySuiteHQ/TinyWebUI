@@ -9,17 +9,12 @@ import { computed, ref } from 'vue';
 import { api } from '../core/api.ts';
 import { FEATURE, type Feature } from '../../../shared/features.ts';
 import { hasAccounts, ownSessions } from '../../../shared/settings.ts';
+import type { MeReply } from '../../../shared/api.ts';
 
-export type Me = {
-  features: string[], models: string[] | '*',
-  user?: { id: string, email?: string, name?: string, status: string } | null,
-  authMode?: string, needsSetup?: boolean, canRequest?: boolean, passwordMin?: number,
-  logoutUrl?: string | null, oidcProvider?: string, customize?: string[], hasPassword?: boolean, instructions?: string | null,
-  isAdmin?: boolean, model?: string, modelLabel?: string, modelImages?: boolean, modelTools?: boolean,
-  thinking?: { choices: string[], default: string } | null
-};
+/** The server's reply (shared/api.ts); until it comes, only what the page needs to draw nothing. */
+export type Me = Partial<MeReply> & Pick<MeReply, 'features' | 'models'>;
 
-const thinkingKey = (model: string | undefined) => `tinywebui.thinking.${model}`;
+const thinkingKey = (model: string | null | undefined) => `tinywebui.thinking.${model}`;
 
 export const useSession = defineStore('session', () => {
   const me = ref<Me>({ features: [], models: '*' });
@@ -49,7 +44,8 @@ export const useSession = defineStore('session', () => {
     if (!t) return null;
     let saved = null;
     try { saved = localStorage.getItem(thinkingKey(me.value.model)); } catch { /* storage blocked */ }
-    return saved && t.choices.includes(saved) ? saved : t.default;
+    // What localStorage holds is any text; only a level the model still offers counts.
+    return saved && (t.choices as readonly string[]).includes(saved) ? saved : t.default;
   });
 
   function setThinkingPick(level: string) {
@@ -64,7 +60,7 @@ export const useSession = defineStore('session', () => {
   async function loadAccess(): Promise<Me> {
     const asked = chatScope;
     try {
-      const got = await api.get<Me>(`/api/auth/me${asked ? `?chat=${encodeURIComponent(asked)}` : ''}`);
+      const got = await api.get<MeReply>(`/api/auth/me${asked ? `?chat=${encodeURIComponent(asked)}` : ''}`);
       // A reply for a chat already left behind would show its model under this one.
       if (asked === chatScope) me.value = got;
     } catch { /* offline: show nothing extra */ }

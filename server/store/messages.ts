@@ -68,15 +68,8 @@ export interface RestoredMessage {
 }
 
 /** One image the user attached, without its bytes: what the Files page lists. */
-export interface ImageSummary {
-  messageId: number;
-  index: number;
-  chatId: string;
-  chatTitle: string;
-  filename: string | null;
-  mime: string;
-  created_at: number | null;
-}
+import type { ImageSummary } from '../../shared/api.ts';
+export type { ImageSummary };
 
 export interface ArtifactRow {
   id: string;

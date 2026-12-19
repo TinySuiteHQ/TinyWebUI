@@ -55,9 +55,9 @@ watch(item, async (it) => {
   try {
     let content: string;
     if (it.kind === 'output') {
-      const res = await fetch(outputUrl(it.id), { credentials: 'same-origin' });
-      if (!res.ok) throw new Error(res.status === 404 ? 'it is no longer there' : `HTTP ${res.status}`);
-      content = await res.text();
+      content = await api.text(outputUrl(it.id)).catch((err) => {
+        throw err.status === 404 ? new Error('it is no longer there') : err;
+      });
     } else {
       content = String((await api.get(`/api/documents/${encodeURIComponent(it.id)}`)).content ?? '');
     }

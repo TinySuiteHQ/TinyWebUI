@@ -2,6 +2,7 @@ import { json, readJson, UPLOAD_LIMIT } from '../http.ts';
 import { isWireMime, normalizeUpload } from '../files/images.ts';
 import { FEATURE } from '../../shared/features.ts';
 import type { Route, RouteDeps } from './types.ts';
+import type { ImagesReply } from '../../shared/api.ts';
 
 /**
  * Images, kept apart from documents: an image has no text to extract or
@@ -24,7 +25,7 @@ export function imageRoutes({ store }: Pick<RouteDeps, 'store'>): Route[] {
 
     // Every image the user attached, for the Files page; the bytes come one at a time below.
     { method: 'GET', path: /^\/api\/images$/, feature: FEATURE.IMAGES, handle: ({ res, auth }) =>
-      json(res, 200, { images: store.messages.imageLibrary(auth.userId) }) },
+      json(res, 200, { images: store.messages.imageLibrary(auth.userId) } satisfies ImagesReply) },
 
     { method: 'GET', path: /^\/api\/images\/(\d+)\/(\d+)$/, feature: FEATURE.IMAGES, handle: ({ res, auth, params: [messageId, index] }) => {
       const img = store.messages.image(Number(messageId), Number(index), auth.userId);

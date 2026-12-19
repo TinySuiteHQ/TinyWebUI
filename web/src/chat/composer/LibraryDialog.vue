@@ -10,6 +10,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { api } from '../../core/api.ts';
 import { FEATURE } from '../../../../shared/features.ts';
+import type { ImageSummary, ImagesReply } from '../../../../shared/api.ts';
 import { useAttachments, type Lane } from '../../stores/attachments.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useSession } from '../../stores/session.ts';
@@ -17,7 +18,6 @@ import type { Doc } from '../../model/turn_model.ts';
 import Modal from '../../ui/Modal.vue';
 
 type DocRow = Doc & { created_at: number };
-type ImageRow = { messageId: number, index: number, chatTitle: string, filename: string | null, mime: string, created_at: number | null };
 type Row = { key: string, name: string, type: string, created_at: number | null, blocked: string, attach: () => Promise<string | null> | string | null };
 
 const props = withDefaults(defineProps<{ lane?: Lane }>(), { lane: 'compose' });
@@ -44,7 +44,7 @@ function docRow(d: DocRow): Row {
     attach: () => { attachments.stageExisting(d, props.lane); return null; }
   };
 }
-function imageRow(i: ImageRow): Row {
+function imageRow(i: ImageSummary): Row {
   // Images sent before names were kept go by the chat they were sent in.
   const name = i.filename || i.chatTitle;
   return {
@@ -76,7 +76,7 @@ async function attach() {
 onMounted(async () => {
   const [d, i] = await Promise.allSettled([
     session.can(FEATURE.ATTACHMENTS) ? api.get('/api/documents') : Promise.resolve({ documents: [] }),
-    session.can(FEATURE.IMAGES) ? api.get('/api/images') : Promise.resolve({ images: [] })
+    session.can(FEATURE.IMAGES) ? api.get<ImagesReply>('/api/images') : Promise.resolve<ImagesReply>({ images: [] })
   ]);
   if (d.status === 'rejected' && i.status === 'rejected') {
     emit('close');
@@ -85,7 +85,7 @@ onMounted(async () => {
   }
   const list = [
     ...(d.status === 'fulfilled' ? (d.value.documents as DocRow[]).map(docRow) : []),
-    ...(i.status === 'fulfilled' ? (i.value.images as ImageRow[]).map(imageRow) : [])
+    ...(i.status === 'fulfilled' ? i.value.images.map(imageRow) : [])
   ];
   rows.value = list.sort((a, b) => (b.created_at ?? 0) - (a.created_at ?? 0));
 });

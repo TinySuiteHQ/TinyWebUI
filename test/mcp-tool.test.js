@@ -316,3 +316,7 @@ test('the key is not in the page-facing config or the tools panel either', async
   const panel = JSON.stringify(await (await fetch(`${base}/api/tools`)).json());
   assert.ok(!panel.includes(SECRET));
 });
+
+test('a built-in tool must be reserved, so no server tool can share its name', () => {
+  assert.throws(() => new McpHub({}).registerLocal({ type: 'function', function: { name: 'not_reserved' } }, () => ''), /RESERVED/);
+});

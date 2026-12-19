@@ -68,7 +68,7 @@ const editing = ref(false);
 const text = ref('');
 const area = ref<HTMLTextAreaElement>();
 
-/** Grow with the text (wrapped lines included, which counting \n misses); CSS caps it at 60vh, then it scrolls. */
+/** Grow with the text (wrapped lines included, which counting \n misses); CSS caps it at 60dvh, then it scrolls. */
 function fit() {
   const el = area.value;
   if (!el) return;

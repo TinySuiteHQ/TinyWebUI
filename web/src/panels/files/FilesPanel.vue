@@ -12,6 +12,7 @@ import { computed, ref } from 'vue';
 import { api } from '../../core/api.ts';
 import { fileKind, IMAGE_KIND, type FileKind } from '../../core/file_kind.ts';
 import { FEATURE } from '../../../../shared/features.ts';
+import type { ImageSummary, ImagesReply, OutputSummary, OutputsReply } from '../../../../shared/api.ts';
 import { useSession } from '../../stores/session.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useAttachments } from '../../stores/attachments.ts';
@@ -22,8 +23,6 @@ import Icon from '../../ui/Icon.vue';
 import { usePanel } from '../usePanel.ts';
 
 type DocRow = Doc & { mime: string | null, created_at: number, chatId: string, chatTitle: string };
-type ImageRow = { messageId: number, index: number, chatId: string, chatTitle: string, filename: string | null, mime: string, created_at: number | null };
-type OutputRow = { id: string, chatId: string, chatTitle: string, kind: string, filename: string, mime: string, size: number, created_at: number };
 type Row = {
   key: string, name: string, kind: FileKind, chatId: string, chatTitle: string, created_at: number | null,
   open: () => void, use: () => void, useBlocked: string
@@ -37,8 +36,8 @@ const panels = usePanels();
 const canDocs = computed(() => session.can(FEATURE.ATTACHMENTS));
 const canImages = computed(() => session.can(FEATURE.IMAGES));
 const docs = ref<DocRow[] | null>(null);
-const images = ref<ImageRow[] | null>(null);
-const outputs = ref<OutputRow[] | null>(null);
+const images = ref<ImageSummary[] | null>(null);
+const outputs = ref<OutputSummary[] | null>(null);
 const error = ref('');
 const filter = ref('');
 
@@ -46,8 +45,8 @@ async function load() {
   error.value = '';
   const [d, i, o] = await Promise.allSettled([
     canDocs.value ? api.get('/api/documents') : Promise.resolve({ documents: [] }),
-    canImages.value ? api.get('/api/images') : Promise.resolve({ images: [] }),
-    api.get('/api/outputs')
+    canImages.value ? api.get<ImagesReply>('/api/images') : Promise.resolve<ImagesReply>({ images: [] }),
+    api.get<OutputsReply>('/api/outputs')
   ]);
   docs.value = d.status === 'fulfilled' ? d.value.documents : [];
   images.value = i.status === 'fulfilled' ? i.value.images : [];
@@ -57,9 +56,9 @@ async function load() {
 }
 const { isOpen } = usePanel(PANEL.FILES, { onOpen: load });
 
-const imageUrl = (i: ImageRow) => `/api/images/${i.messageId}/${i.index}`;
+const imageUrl = (i: ImageSummary) => `/api/images/${i.messageId}/${i.index}`;
 // Images sent before names were kept go by the chat they were sent in.
-const imageName = (i: ImageRow) => i.filename || i.chatTitle;
+const imageName = (i: ImageSummary) => i.filename || i.chatTitle;
 
 const rows = computed<Row[] | null>(() => {
   if (docs.value === null || images.value === null || outputs.value === null) return null;
@@ -95,8 +94,8 @@ const when = (ms: number | null) => (ms ? new Date(ms).toLocaleDateString(undefi
 // In the app's viewer, not a new tab.
 const viewer = useViewer();
 function openDoc(d: DocRow) { viewer.show([{ kind: 'document', name: d.filename, id: d.id }]); }
-function openImage(i: ImageRow) { viewer.show([{ kind: 'image', name: imageName(i), src: imageUrl(i) }]); }
-function openOutput(o: OutputRow) { viewer.show([{ kind: 'output', name: o.filename, id: o.id, mime: o.mime }]); }
+function openImage(i: ImageSummary) { viewer.show([{ kind: 'image', name: imageName(i), src: imageUrl(i) }]); }
+function openOutput(o: OutputSummary) { viewer.show([{ kind: 'output', name: o.filename, id: o.id, mime: o.mime }]); }
 function goToChat(chatId: string) { if (panels.closeAll()) chat.openChat(chatId); }
 // The page's ×: back to where a chat starts, as New chat in the sidebar does.
 function toNewChat() { if (panels.closeAll()) chat.newChat(); }
@@ -109,7 +108,7 @@ function useDoc(d: DocRow) {
 }
 // A file the model made goes back in like one the person picked: staged as a
 // document or an image, by its type.
-async function useOutput(o: OutputRow) {
+async function useOutput(o: OutputSummary) {
   try {
     const blob = await api.blob(outputUrl(o.id, true));
     const problem = attachments.stage(new File([blob], o.filename, { type: o.mime }));
@@ -119,7 +118,7 @@ async function useOutput(o: OutputRow) {
     error.value = `Could not use that file: ${err.message}`;
   }
 }
-async function useImage(i: ImageRow) {
+async function useImage(i: ImageSummary) {
   try {
     const blob = await api.blob(imageUrl(i));
     const ext = i.mime.split('/')[1] || 'png';

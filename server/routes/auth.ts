@@ -15,6 +15,7 @@ import { normalizeEmail, validEmail } from '../access/email.ts';
 import { FEATURE } from '../../shared/features.ts';
 import { ownSessions } from '../../shared/settings.ts';
 import type { Route, RouteDeps } from './types.ts';
+import type { MeReply } from '../../shared/api.ts';
 
 // Failed logins per client address: 5 misses locks that address out for 15 minutes.
 const LOGIN_MAX = 5;
@@ -96,7 +97,7 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
         hasPassword: signedIn && cfg.authMode === 'multiuser' && Boolean(auth.user?.password_hash),
         // The one password rule, so every form can say it before the server has to.
         passwordMin: MIN_PASSWORD_LENGTH
-      });
+      } satisfies MeReply);
     } },
 
     { method: 'POST', path: /^\/api\/auth\/login$/, feature: null, handle: async ({ req, res }) => {
