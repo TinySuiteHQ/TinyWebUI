@@ -71,8 +71,8 @@ web/             the page: Vue 3 + TS, built by Vite (vite.config.ts) into dist/
                  instructions (FolderDialog), account menu),
                  transcript/ (turns, activity, approvals, questions, outline, HistoryDialog: what an
                  edit, delete or fork will do, counted, before it is done),
-                 composer/ (input, ComposerBar: the + and model menus, shared with a question edited
-                 in place; queue, attachments in two lanes, tasks),
+                 composer/ (input, ComposerBar: the attach, tools and model menus, shared with a question
+                 edited in place; queue, attachments in two lanes, tasks),
                  viewer/ (FileViewer: images and files over the app, never a new tab)
                  assistant/ (the Assistants list the sidebar swaps in, a thread's
                  MessengerHead, AssistantDialog to make or change one, PersonaAvatar)

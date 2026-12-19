@@ -66,6 +66,12 @@ export const usePanels = defineStore('panels', () => {
   const open = ref<PanelName | null>(null);
   /** The section the dialog last showed, so reopening settings lands back there. */
   const lastSection = ref<PanelName | null>(null);
+  /**
+   * On a phone the dialog is one screen at a time: the list of sections, or
+   * the one picked from it (with a way back). True while the list shows.
+   * Read only where the room is phone-narrow; a wider dialog shows both.
+   */
+  const settingsList = ref(false);
   const sections = computed(() => {
     const session = useSession();
     return SETTINGS_SECTIONS.filter((s) => s.visible(session));
@@ -107,7 +113,9 @@ export const usePanels = defineStore('panels', () => {
     return true;
   }
 
-  async function openPanel(name: PanelName) {
+  /** `list`: open settings on its list of sections (a phone), with `name` behind it. */
+  async function openPanel(name: PanelName, { list = false } = {}) {
+    if (IN_SETTINGS.has(name)) settingsList.value = list;
     if (open.value === name) return;
     if (open.value && !closePanel(open.value, { to: name })) return;
     seen.add(name);
@@ -122,18 +130,30 @@ export const usePanels = defineStore('panels', () => {
   const closeAll = () => (open.value ? closePanel(open.value) : true);
   const toggle = (name: PanelName) => (open.value === name ? closePanel(name) : openPanel(name));
 
-  /** Opens the settings dialog where it was left, or on its first section. */
+  /**
+   * Opens the settings dialog where it was left, or on its first section. On
+   * a phone it opens on the list instead: a section picked for you, with
+   * the others out of sight, is how Models went unfound.
+   */
   function openSettings() {
     const list = sections.value;
     const pick = list.find((s) => s.panel === lastSection.value) || list[0];
-    if (pick) return openPanel(pick.panel);
+    if (pick) return openPanel(pick.panel, { list: useUi().narrow });
+    return undefined;
+  }
+
+  /** Back to the phone's list of sections. False when there is no list to go back to. */
+  function backToList() {
+    if (!IN_SETTINGS.has(open.value as PanelName) || !useUi().narrow || settingsList.value) return false;
+    settingsList.value = true;
+    return true;
   }
 
   function escape() {
     if (!open.value) return false;
-    if (!hooks.get(open.value)?.onEscape?.()) closePanel(open.value);
+    if (!hooks.get(open.value)?.onEscape?.() && !backToList()) closePanel(open.value);
     return true;
   }
 
-  return { open, seen, sections, sectionGroups, register, openPanel, openSettings, closePanel, closeAll, toggle, escape };
+  return { open, seen, settingsList, sections, sectionGroups, register, openPanel, openSettings, backToList, closePanel, closeAll, toggle, escape };
 });

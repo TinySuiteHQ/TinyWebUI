@@ -883,7 +883,7 @@ button.usage-bar-row:active:not(:disabled) { transform: none; }
 /* A loose list (blank lines between items) wraps each item in a paragraph: keep it list-tight. */
 .md li > p { margin: 0 0 .35em; }
 .md li > p:last-child { margin-bottom: 0; }
-.md a { color: var(--accent); }
+.md a { color: var(--accent); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
 .md code { background: var(--panel); border-radius: var(--r-xs); padding: .1em .3em; font: .9em var(--mono); }
 .md pre {
   background: var(--panel); border: 1px solid var(--line); border-radius: var(--r-sm);
@@ -1286,7 +1286,7 @@ button.primary { color: var(--bg); }
 .brand .logo { width: 2rem; height: 2rem; }
 .brand-name {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font-weight: 650; font-size: var(--fs-ui); letter-spacing: -.01em;
+  font-weight: 650; font-size: 1.0625rem; letter-spacing: -.03em;
 }
 /* A sidebar dragged narrow keeps the mark and its buttons; "Tin…" says nothing. */
 @container (max-width: 14rem) { .brand-name { display: none; } }
@@ -1328,7 +1328,7 @@ button.nav-item:active:not(:disabled) { transform: none; }
    separates the groups, so the heading itself need not shout. */
 .side-label {
   display: flex; align-items: center; justify-content: space-between; gap: .5rem;
-  padding: 1.375rem .25rem .375rem .5rem; color: var(--muted); font-size: var(--fs-small); font-weight: 400;
+  padding: 1.25rem .25rem .375rem .5rem; color: var(--muted); font-size: var(--fs-meta); font-weight: 550;
 }
 .side-label .icon-btn { width: 1.75rem; height: 1.75rem; margin: -.375rem 0; }
 .side-label .ic { width: 1.125rem; height: 1.125rem; }
@@ -1406,6 +1406,23 @@ footer { padding: .25rem 1rem 1rem; }
   background: var(--raise); border: 1px solid var(--line); color: var(--fg);
 }
 .composer-attach:hover { background: var(--accent-soft); }
+/* Tools: a labelled pill beside the paperclip, counting what is on. */
+.composer .composer-bar > .composer-tools {
+  display: inline-flex; align-items: center; gap: .375rem; padding: 0 .75rem 0 .625rem; min-width: 0;
+  border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--raise); color: var(--fg);
+  font: 500 var(--fs-meta)/1 var(--sans);
+}
+.composer-tools:hover { background: var(--accent-soft); }
+.composer-tools .ic { width: 1.0625rem; height: 1.0625rem; color: var(--muted); }
+.composer-tools-count {
+  min-width: 1.125rem; padding: .125rem .3125rem; border-radius: var(--r-pill);
+  background: var(--accent-soft); color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; text-align: center;
+}
+/* A thumb needs more than a mouse: the bar's buttons grow to a full tap target. */
+@media (pointer: coarse) {
+  .composer .composer-bar > button { height: 2.75rem; }
+  .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-send { width: 2.75rem; }
+}
 .composer-model.model-chip {
   max-width: 22rem; padding: .25rem .625rem; border: 1px solid var(--line); border-radius: var(--r-pill);
   background: var(--raise); color: var(--fg); font: 500 var(--fs-meta)/1.4 var(--sans);
@@ -1414,6 +1431,8 @@ footer { padding: .25rem 1rem 1rem; }
 .model-chip:empty { display: none; }
 .composer-send { width: 2.125rem; min-width: 0; padding: 0; border-radius: var(--r-pill); }
 .composer-send.stop, .composer-send.stop:hover { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+/* Nothing to send: a grey disc, not a faded black one. */
+.composer-send:disabled { opacity: 1; background: var(--line); border-color: var(--line); color: var(--faint); }
 footer::before { display: none; }
 
 /* Empty chat: greeting and composer sit together in the middle of the page. */
@@ -1423,8 +1442,9 @@ footer::before { display: none; }
   display: inline-flex; align-items: center; gap: .375rem; padding: .25rem .625rem;
   border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--raise); color: var(--fg); font-weight: 550;
 }
-#hello h2 { margin: 0 0 .375rem; font-size: 1.875rem; font-weight: 650; letter-spacing: -.02em; line-height: 1.2; }
+#hello h2 { margin: 0 0 .5rem; font-size: clamp(1.5625rem, 3vw, 1.9375rem); font-weight: 650; letter-spacing: -.03em; line-height: 1.2; }
 #hello p { margin: 0; color: var(--muted); }
+#hello .hello-folder { margin-top: .25rem; }
 main.empty-chat { justify-content: center; padding-bottom: 8dvh; }
 main.empty-chat #log,
 main.empty-chat .right-rail,
@@ -1878,8 +1898,32 @@ button.files-chat-link:active:not(:disabled) { transform: none; }
   .files-use-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
-/* ---- Account: pinned under the chat list, the way into settings ---- */
-.side-foot { position: relative; flex: none; padding-top: .375rem; margin-top: .25rem; border-top: 1px solid var(--line); }
+/* ---- The sidebar's fixed parts: New chat and the list switch on top, the
+   pages about your own things and the account at the foot ---- */
+.side-new {
+  display: flex; align-items: center; gap: .5rem; width: 100%; min-height: 2.375rem; padding: .375rem .625rem;
+  border: 0; border-radius: .625rem; background: color-mix(in srgb, var(--fg) 7%, var(--panel));
+  color: var(--fg); font-size: var(--fs-small); font-weight: 550; text-align: left;
+}
+.side-new:hover { background: color-mix(in srgb, var(--fg) 11%, var(--panel)); }
+.side-new .ic { width: 1.125rem; height: 1.125rem; color: var(--muted); }
+.side-tabs {
+  display: flex; gap: 2px; margin: .875rem 0 .125rem; padding: 3px; border-radius: .6875rem;
+  background: color-mix(in srgb, var(--fg) 6%, var(--panel));
+}
+.side-tab {
+  flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: .375rem;
+  min-height: 2rem; padding: .25rem .5rem; border: 0; border-radius: .5rem; background: none;
+  color: var(--muted); font-size: var(--fs-meta); font-weight: 550; white-space: nowrap;
+}
+.side-tab:hover { color: var(--fg); }
+.side-tab.on { background: var(--raise); color: var(--fg); box-shadow: 0 1px 4px rgb(0 0 0 / 8%); }
+.side-tab .adm-badge { flex: none; }
+button.side-tab:active:not(:disabled), button.side-new:active:not(:disabled) { transform: none; }
+.side-foot {
+  position: relative; flex: none; display: flex; flex-direction: column; gap: 1px;
+  padding-top: .375rem; margin-top: .25rem; border-top: 1px solid var(--line);
+}
 .account-btn { gap: .5rem; }
 .account-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-avatar {
@@ -1924,15 +1968,22 @@ dialog#settingsDialog::backdrop { background: rgba(0, 0, 0, .62); }
 .settings-body { container-type: inline-size; }
 /* No sidebar toggle over these headers here, so they need no room for one. */
 #settingsDialog .panel-head { padding-left: 1rem; padding-right: 3rem; }
+.settings-rail-go, .settings-back { display: none; }
+/* A phone: one screen at a time. The list of sections, grouped under their
+   headings, each row a way in; or the section picked, full screen, with a
+   way back in the corner the close mirrors. */
 @media (max-width: 720px) {
   dialog#settingsDialog { width: 100vw; height: 100dvh; border: 0; border-radius: 0; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-  .settings-frame { flex-direction: column; }
-  .settings-rail { flex: none; flex-direction: column; gap: .25rem; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
-  .settings-rail-items { flex-direction: row; overflow-x: auto; scrollbar-width: none; margin: 0 -.5rem; padding: 0 .5rem; }
-  .settings-rail-items .nav-item { width: auto; flex: none; white-space: nowrap; }
-  /* One scrolling row: a divider between the groups instead of their titles. */
-  .settings-rail-group { flex: none; align-self: stretch; width: 1px; margin: .375rem .25rem; padding: 0; overflow: hidden; color: transparent; background: var(--line); }
-  .settings-rail-group:first-child { display: none; }
+  .settings-frame.listing .settings-body, .settings-frame.picked .settings-rail { display: none; }
+  .settings-frame.listing .settings-rail { flex: 1; border-right: 0; background: var(--bg); padding: .5rem .75rem 1rem; }
+  .settings-frame.listing .settings-rail-head { min-height: 3rem; padding-right: 3rem; }
+  .settings-frame.listing .settings-rail-head h2 { font-size: 1.25rem; font-weight: 650; letter-spacing: -.02em; }
+  .settings-frame.listing .settings-rail-items .nav-item { min-height: 2.75rem; font-size: var(--fs-body); }
+  .settings-frame.listing .settings-rail-items .nav-item.active { background: none; font-weight: inherit; }
+  .settings-frame.listing .settings-rail-go { display: block; margin-left: auto; color: var(--faint); }
+  .settings-frame.listing .adm-badge + .settings-rail-go { margin-left: .25rem; }
+  .settings-frame.picked .settings-back { display: inline-flex; position: absolute; top: .5rem; left: .5rem; z-index: 2; }
+  dialog#settingsDialog .settings-frame.picked .panel-head { padding-left: 3rem; }
 }
 
 /* ---- Camera: a webcam shot for the composer ---- */

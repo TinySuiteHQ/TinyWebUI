@@ -7,7 +7,8 @@
  * gestures (arrows, chevrons, plus, check) are lines, and those are as heavy
  * as the marks' strokes. Each icon is lists of SVG shapes built by Vue, never
  * HTML strings. The TinySearch and TinyContext marks are their own files in
- * public/icons.
+ * public/icons. One mark is someone else's: MCP is drawn as the Model Context
+ * Protocol's own logo, so it reads as the thing people know.
  */
 import { computed, useId } from 'vue';
 
@@ -20,6 +21,10 @@ const circle = (cx: number, cy: number, r: number): Shape => ({ tag: 'circle', a
 const rect = (x: number, y: number, width: number, height: number, rx: number): Shape => ({ tag: 'rect', attrs: { x, y, width, height, rx } });
 /** A cut that is a filled hole rather than a stroke, inside `cut`. */
 const hole = (s: Shape): Shape => ({ ...s, attrs: { ...s.attrs, fill: '#000', stroke: 'none' } });
+// The Model Context Protocol logo (modelcontextprotocol.io/favicon.svg): its three
+// strokes as published, in their 180-unit box, scaled to sit in this one's 24.
+const MCP_BOX = { transform: 'translate(-.58 -.66) scale(.1406)', 'stroke-width': 11.0667, 'stroke-linejoin': 'miter' };
+const mcp = (d: string): Shape => ({ tag: 'path', attrs: { d, ...MCP_BOX } });
 /** A filled shape inside `line`. */
 const fill = (s: Shape): Shape => ({ ...s, attrs: { ...s.attrs, fill: 'currentColor', stroke: 'none' } });
 
@@ -38,7 +43,11 @@ const ICONS: Record<string, Glyph> = {
   chat: { solid: [BUBBLE], cut: [hole(circle(8.25, 10.75, 1.4)), hole(circle(12, 10.75, 1.4)), hole(circle(15.75, 10.75, 1.4))] },
   search: { solid: [circle(10.5, 10.5, 7.5)], cut: [hole(circle(10.5, 10.5, 4.25))], line: [{ tag: 'path', attrs: { d: 'm16.25 16.25 4.25 4.25', 'stroke-width': 3.25 } }] },
   files: { solid: [rect(3.5, 7, 12.5, 14.5, 3.5)], cut: [p('M7 12h5.5M7 15.75h3.5')], line: [p('M8.5 3.25h7.25a3.5 3.5 0 0 1 3.5 3.5V15')] },
-  mcp: { solid: [p('M5.5 8h13v3.5a6.5 6.5 0 0 1-13 0Z')], line: [p('M9 3v3.5M15 3v3.5M12 18v3')] },
+  mcp: { line: [
+    mcp('M23.5996 85.2532L86.2021 22.6507C94.8457 14.0071 108.86 14.0071 117.503 22.6507C126.147 31.2942 126.147 45.3083 117.503 53.9519L70.2254 101.23'),
+    mcp('M70.8789 100.578L117.504 53.952C126.148 45.3083 140.163 45.3083 148.806 53.952L149.132 54.278C157.776 62.9216 157.776 76.9357 149.132 85.5792L92.5139 142.198C89.6327 145.079 89.6327 149.75 92.5139 152.631L104.14 164.257'),
+    mcp('M101.853 38.3013L55.553 84.6011C46.9094 93.2447 46.9094 107.258 55.553 115.902C64.1966 124.546 78.2106 124.546 86.8543 115.902L133.154 69.6025')
+  ] },
   automations: { solid: [circle(12, 13, 7.75)], cut: [p('M12 9.5V13l2.5 1.75')], line: [p('M3.5 6.5l3-3M20.5 6.5l-3-3')] },
   folderPlus: { solid: [FOLDER], cut: [p('M12 10.25v5.5M9.25 13h5.5')] },
   folder: { solid: [FOLDER] },
@@ -71,6 +80,7 @@ const ICONS: Record<string, Glyph> = {
   send: { line: [p('M12 19.5v-14'), p('m6 11 6-6 6 6')] },
   stop: { solid: [rect(6.5, 6.5, 11, 11, 3)] },
   plus: { line: [p('M12 4.5v15M4.5 12h15')] },
+  sliders: { line: [p('M3.5 7h3m5 0h9M3.5 17h9m5 0h3M11.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M17.5 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0')] },
   paperclip: { line: [p('M20 11.5 12.4 19a5 5 0 0 1-7.1-7.1l8-8a3.4 3.4 0 0 1 4.8 4.8l-8 8a1.7 1.7 0 0 1-2.4-2.4L15 7')] },
   camera: { solid: [p('M2.5 9a3.5 3.5 0 0 1 3.5-3.5h1.5l1.3-1.7a2 2 0 0 1 1.6-.8h3.2a2 2 0 0 1 1.6.8l1.3 1.7H18A3.5 3.5 0 0 1 21.5 9v7.5A3.5 3.5 0 0 1 18 20H6a3.5 3.5 0 0 1-3.5-3.5Z')], cut: [hole(circle(12, 12.5, 4)), ], line: [fill(circle(12, 12.5, 1.75))] },
   history: { line: [p('M4.5 12A7.5 7.5 0 1 0 6.7 6.7L4.5 9'), p('M4.5 4.5V9H9'), HANDS] },

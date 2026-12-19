@@ -201,7 +201,9 @@ So there are two kinds of size rule, and each has its own tool:
 
 - **The device and the shell around the content** are `@media`, at two
   widths. Below 720px the sidebar becomes a drawer, and settings and the file
-  viewer go full screen. Below 640px, or on any touch screen, buttons grow to
+  viewer go full screen. Settings then shows one screen at a time: its list of
+  sections, grouped, then the section picked with a way back. A strip of tabs
+  scrolling sideways hid most of them (Models was the sixth, out of sight). Below 640px, or on any touch screen, buttons grow to
   44px and the composer's menus become a sheet along the bottom.
 - **Everything about how much room the content has** is `@container`. Each
   place content is laid out in is a size container: the chat column (`main`),
@@ -233,6 +235,16 @@ top of each other, or a rail over the transcript. It needs Chrome, so it is
 not part of `npm test`; run it before shipping a change to the page.
 
 ### One of each
+
+- **One order in the sidebar:** New chat; a Chats | Assistants switch that
+  says which list shows (it is not a page, so it is never "selected" beside
+  one); the list; and at the foot the pages about your own things, Files and
+  MCP, over your account (settings, log out). When Assistants, Files and MCP
+  were rows in one nav, two of them could look selected at once.
+- **One control per job in the composer:** the paperclip attaches (files,
+  images, a photo, files from earlier chats), Tools switches what the model
+  may use and says how many are on, and the chip picks the model. One `+`
+  holding all of it hid the tools behind the attachments.
 
 - **One header per panel, and only a header:** the title, sub-page tabs where a
   page has them, a save status and the close ×. The title matches the panel's

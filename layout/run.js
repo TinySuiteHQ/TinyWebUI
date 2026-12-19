@@ -234,10 +234,12 @@ async function folderMenu(page, shape) {
 const STATES = [
   { name: 'empty chat', run: async () => true },
   { name: 'empty chat, model menu', run: async (page) => { await page.click('.composer-model'); return true; } },
-  { name: 'empty chat, + menu', run: async (page) => { await page.click('.composer-attach'); return true; } },
+  { name: 'empty chat, attach menu', run: async (page) => { await page.click('.composer-attach'); return true; } },
+  { name: 'empty chat, tools menu', run: async (page) => { await page.click('.composer-tools'); return true; } },
   { name: 'long chat', path: `/?chat=${CHAT_ID}`, run: async () => true },
   { name: 'long chat, model menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-model'); return true; } },
-  { name: 'long chat, + menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-attach'); return true; } },
+  { name: 'long chat, attach menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-attach'); return true; } },
+  { name: 'long chat, tools menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-tools'); return true; } },
   {
     name: 'empty chat, library dialog',
     run: async (page) => {
@@ -407,11 +409,15 @@ async function main() {
           try {
             if (state.many) {
               await openSettings(page, shape);
+              // A phone shows one screen at a time: the list first, then each section with a way back to it.
+              const back = page.locator('#settingsDialog .settings-back');
+              if (await page.locator('#settingsDialog .settings-frame.listing').count()) await check('settings: list');
               const items = page.locator('#settingsDialog .settings-rail-items .nav-item');
               for (let i = 0; i < await items.count(); i++) {
                 const name = (await items.nth(i).innerText()).trim().replace(/\s+\d+$/, '');
                 await items.nth(i).click();
                 await check(`settings: ${name}`);
+                if (await back.isVisible()) { await back.click(); await settle(page); }
               }
               continue;
             }

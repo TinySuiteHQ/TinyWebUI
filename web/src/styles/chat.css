@@ -136,6 +136,15 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
 /* ---- the answer: a readable column, no card around it ---- */
 .msg.assistant.answer .md { font-size: var(--fs-body); line-height: 1.7; }
 .msg.assistant.answer { animation: fade var(--t-med) ease; }
+/* An ordinary chat's answer carries the mascot beside it, so who is speaking
+   reads at a glance; the text keeps its own column. Not on a phone-narrow
+   column, where those 2.5rem are better spent on the answer. */
+.msg.assistant.answer.signed { position: relative; padding-left: 2.5rem; }
+.answer-avatar { position: absolute; left: 0; top: .125rem; width: 1.75rem; height: 1.75rem; }
+@container (max-width: 480px) {
+  .msg.assistant.answer.signed { padding-left: 0; }
+  .answer-avatar { display: none; }
+}
 /* A soft caret while the answer is still being written. */
 .answer.streaming .md > .md-part:last-child > :last-child::after {
   content: ""; display: inline-block; width: .45em; height: 1em; margin-left: .15em;
@@ -224,8 +233,6 @@ main.empty-chat .log-area { display: none; }
 /* ---- empty chat ---- */
 #hello { display: none; }
 main.empty-chat #hello { display: block; }
-.hello-mascot { width: 3.75rem; height: 3.75rem; margin: 0 auto .875rem; display: block; animation: bob 4s ease-in-out infinite; }
-@keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
 .login-logo { width: 2.75rem; height: 2.75rem; margin-bottom: .25rem; }
 .login-msg { color: var(--err); }
 
@@ -244,7 +251,6 @@ main.empty-chat #hello { display: block; }
 }
 @media (prefers-reduced-motion: reduce) {
   .status-line { animation: none; color: var(--muted); background: none; }
-  .hello-mascot { animation: none; }
 }
 
 /* A document still uploading with the question it was sent on: a spinner in

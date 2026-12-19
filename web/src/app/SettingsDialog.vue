@@ -4,11 +4,14 @@
  * what runs the place, beside whichever is open. The sections are the panels:
  * each one's code is fetched the first time it is opened, then it stays
  * mounted (see LAZY in lazy.ts); the dialog follows the panels store, it never
- * decides on its own.
+ * decides on its own. On a phone there is room for one of the two at a time:
+ * the rail is a full-screen list of the sections, and a section picked from
+ * it fills the screen with a way back (panels.settingsList).
  */
 import { onMounted, ref, watch } from 'vue';
 import { usePanels, inSettings, type PanelName } from '../stores/panels.ts';
 import { useAdmin } from '../stores/admin.ts';
+import { useUi } from '../stores/ui.ts';
 import { PANEL } from '../stores/panels.ts';
 import Icon from '../ui/Icon.vue';
 import { LAZY } from './lazy.ts';
@@ -18,6 +21,7 @@ const SECTIONS = [PANEL.ACCOUNT, PANEL.APPEARANCE, PANEL.TINY, PANEL.AUTOMATIONS
 
 const panels = usePanels();
 const admin = useAdmin();
+const ui = useUi();
 const el = ref<HTMLDialogElement>();
 
 function sync(open: PanelName | null) {
@@ -44,7 +48,7 @@ function onClick(e: MouseEvent) { if (e.target === el.value) panels.closeAll(); 
 
 <template>
   <dialog id="settingsDialog" ref="el" aria-labelledby="settingsDialogTitle" @cancel="onCancel" @close="onClose" @click="onClick">
-    <div class="settings-frame">
+    <div class="settings-frame" :class="{ listing: ui.narrow && panels.settingsList, picked: ui.narrow && !panels.settingsList }">
       <nav class="settings-rail" aria-label="Settings sections">
         <div class="settings-rail-head">
           <h2 id="settingsDialogTitle">Settings</h2>
@@ -58,6 +62,7 @@ function onClick(e: MouseEvent) { if (e.target === el.value) panels.closeAll(); 
               <Icon :name="s.icon" /><span>{{ s.label }}</span>
               <span v-if="s.panel === PANEL.ADMIN && admin.waiting" class="adm-badge"
                     :title="`${admin.waiting} waiting for approval`">{{ admin.waiting }}</span>
+              <Icon class="settings-rail-go" name="chevronRight" size="1rem" />
             </button>
           </template>
         </div>
@@ -67,6 +72,11 @@ function onClick(e: MouseEvent) { if (e.target === el.value) panels.closeAll(); 
           <component :is="LAZY[name]" v-if="panels.seen.has(name)" />
         </template>
       </div>
+      <!-- On a phone, the way from a section back to the list, mirroring the close in the other corner. -->
+      <button v-if="ui.narrow && !panels.settingsList" class="icon-btn settings-back" type="button" aria-label="All settings" title="All settings"
+              @click="panels.backToList()">
+        <Icon name="chevronLeft" />
+      </button>
       <!-- Where a dialog's close is looked for: its top-right corner, over the open section's header. -->
       <button class="icon-btn settings-close" type="button" aria-label="Close settings" title="Close" @click="panels.closeAll()">
         <Icon name="x" />

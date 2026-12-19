@@ -113,8 +113,9 @@ function onKey(e: KeyboardEvent) {
     <!-- Every retry is this one line, counting up; what each one hit is its tooltip. -->
     <div v-if="turn.retrying" class="notice retrying" :title="turn.retrying.text">
       Couldn't reach the model. Trying again ({{ turn.retrying.attempt }} of {{ turn.retrying.of }})…</div>
-    <div v-if="turn.answer && answerShown && !editing" class="msg assistant answer" :class="{ final: turn.done, streaming: !turn.done }"
+    <div v-if="turn.answer && answerShown && !editing" class="msg assistant answer" :class="{ final: turn.done, streaming: !turn.done, signed: !messenger }"
          :data-seq="questionSeq ?? undefined" data-part="answer">
+      <img v-if="!messenger" class="answer-avatar" src="/favicon.svg" alt="" aria-hidden="true">
       <Markdown :text="turn.answer" />
       <span v-if="messenger && myReaction" class="reaction-badge" :title="`You reacted ${myReaction}`">{{ myReaction }}</span>
     </div>
