@@ -781,6 +781,11 @@ export function configProblems(raw: Record<string, any>): string[] {
       if (!(Number.isInteger(value) && value >= 256)) problems.push('compactionMaxTokens must be a whole number >= 256');
       continue;
     }
+    if (key === 'sessionTtlDays') {
+      // The cookie's Max-Age is whole seconds of this, so a fraction of a day is fine; none or less is not.
+      if (!(typeof value === 'number' && value > 0 && value <= 3650)) problems.push('sessionTtlDays must be a number of days above 0 and at most 3650');
+      continue;
+    }
     if (key === 'askUserTimeoutSeconds') {
       if (!(Number.isInteger(value) && value >= 0)) problems.push('askUserTimeoutSeconds must be a whole number of seconds >= 0 (0: no timeout)');
       continue;

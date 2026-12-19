@@ -2,9 +2,11 @@
  * The backup file: a person's chats, folders, automations and preferences as
  * one JSON document, and the way back in.
  *
- * What it leaves out, on purpose: uploaded documents and images (a backup is
- * text, and stays small enough to keep), search indexes and vectors (rebuilt
- * from the text), and anything of the server's (settings, keys, other people).
+ * What it leaves out, on purpose: uploaded documents and images (the person
+ * has their own copies, and a backup stays small enough to keep), search
+ * indexes and vectors (rebuilt from the text), and anything of the server's
+ * (settings, keys, other people). The files and images the model made are
+ * carried, as base64: they are part of the answers, and often the only copy.
  * A message that had files keeps its words; the notes that pointed the model at
  * the files go, as in a fork without files, so it is never told of a document
  * it cannot open.
@@ -18,7 +20,11 @@ import { randomUUID } from 'node:crypto';
 import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
 import { validateSchedule } from '../automations/automation.ts';
 import { checkDefinition } from '../assistant/definition.ts';
-import { TINY_ID, type AssistantDef } from '../../shared/assistant.ts';
+import { TINY_ID, isReaction, type AssistantDef } from '../../shared/assistant.ts';
+import { renameOutputNotes } from '../../shared/output_note.ts';
+import { cleanName, fileTypeOf, MAX_FILE_CHARS } from '../tools/output_tool.ts';
+import { imageType } from '../files/site_icons.ts';
+import { newOutputId, type OutputRecord } from '../store/outputs.ts';
 import type { Store } from '../store/index.ts';
 import type { ChatRow, RestoredChat, TaskStatus } from '../store/chats.ts';
 import type { RestoredMessage } from '../store/messages.ts';
@@ -34,6 +40,10 @@ const CHAT_ID = /^[\w.-]{1,64}$/;
 const MAX_CHATS = 10000;
 const MAX_MESSAGES = 50000;
 const MAX_TEXT = 5 * 1024 * 1024;
+const MAX_OUTPUTS = 1000;
+const MAX_IMAGE = 20 * 1024 * 1024;
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 /** The file as it is written; on import every field is checked, never trusted. */
 export interface Backup {
@@ -65,6 +75,10 @@ interface BackupChat {
   pinnedAt?: number | null;
   /** A thread with an assistant: that assistant's id (one of the file's own, or 'tiny'). */
   assistantId?: string;
+  /** The model it runs on (a catalog entry id); absent from older files. */
+  model?: string | null;
+  /** The files and images the model made in it, the bytes as base64; absent from older files. */
+  outputs?: BackupOutput[];
   tasks: { title: string; status: TaskStatus; createdAt: number; updatedAt: number; createdSeq: number }[];
   messages: BackupMessage[];
 }
@@ -86,7 +100,13 @@ interface BackupMessage {
   /** Informational: the files it carried, which the backup does not. */
   attachments?: string[];
   images?: number;
+  /** The catalog entry an assistant round ran with. */
+  entryId?: string;
+  /** { assistant?: emoji, user?: emoji }, as schema.ts describes reactions_json. */
+  reactions?: Record<string, string>;
 }
+
+interface BackupOutput { id: string; kind: 'file' | 'image'; filename: string; mime: string; createdAt: number; data: string }
 
 interface BackupAutomation { chatId: string; name: string; prompt: string; cron: string; timezone: string; enabled: boolean }
 
@@ -117,13 +137,20 @@ export function chatRecord(store: Store, chat: ChatRow): BackupChat {
       reasoning: r.reasoning, reasoningDetails: parsed(r.reasoning_details_json),
       artifact: artifact ? { toolName: artifact.tool_name, args: parsed(artifact.args_json), content: artifact.content, createdAt: artifact.created_at } : null,
       stubText: r.stub_text, usage: parsed(r.usage_json), model: r.model, createdAt: r.created_at, origin: parsed(r.origin_json),
-      ...(attachments.length ? { attachments } : {}), ...(images ? { images } : {})
+      ...(attachments.length ? { attachments } : {}), ...(images ? { images } : {}),
+      ...(r.entry_id ? { entryId: r.entry_id } : {}),
+      ...(r.reactions_json ? { reactions: parsed(r.reactions_json) as Record<string, string> } : {})
     };
   });
+  const outputs = store.outputs.inChat(chat.id).map((o): BackupOutput => ({
+    id: o.id, kind: o.kind, filename: o.filename, mime: o.mime, createdAt: o.created_at, data: o.data.toString('base64')
+  }));
   return {
     id: chat.id, title: chat.title, createdAt: chat.created_at, updatedAt: chat.updated_at,
     folder: chat.folder || null, tags: (parsed(chat.tags_json) as string[] | null) || [],
     ...(chat.assistant_id ? { assistantId: chat.assistant_id } : {}),
+    ...(chat.model ? { model: chat.model } : {}),
+    ...(outputs.length ? { outputs } : {}),
     parentId: chat.parent_id, forkSeq: chat.fork_seq, epoch: chat.epoch,
     windowSeq: chat.window_seq, checkpoint: parsed(chat.checkpoint_json), pinnedAt: chat.pinned_at ?? null,
     tasks: store.chats.taskRecords(chat.id).map((t) => ({ title: t.title, status: t.status, createdAt: t.created_at, updatedAt: t.updated_at, createdSeq: t.created_seq })),
@@ -243,11 +270,51 @@ function readMessage(v: unknown, where: string): RestoredMessage {
     reasoning: text(v.reasoning, `${where}: reasoning`), reasoningDetailsJson: column(v.reasoningDetails),
     artifact, stubText: text(v.stubText, `${where}: stub`),
     usageJson: usageColumn(v.usage), model: text(v.model, `${where}: model`, 200),
-    createdAt: int(v.createdAt, 0) ? v.createdAt : null, originJson: isObj(v.origin) ? column(v.origin) : null
+    createdAt: int(v.createdAt, 0) ? v.createdAt : null, originJson: isObj(v.origin) ? column(v.origin) : null,
+    entryId: text(v.entryId, `${where}: entryId`, 200), reactionsJson: reactionsColumn(v.reactions)
   };
 }
 
-type ReadChat = Omit<RestoredChat, 'id' | 'parentId' | 'assistantId'> & { originalId: string; originalParent: string | null; assistantId: string | null };
+/** Reactions as stored: only the two places one can be, each one of the reactions. */
+function reactionsColumn(v: unknown): string | null {
+  if (!isObj(v)) return null;
+  const kept = Object.fromEntries(['assistant', 'user'].filter((k) => isReaction(v[k])).map((k) => [k, v[k]]));
+  return Object.keys(kept).length ? JSON.stringify(kept) : null;
+}
+
+/**
+ * The model's files and images as the file carries them, checked as an
+ * upload would be: a name with no folders, a text file's type from its
+ * extension, an image's from its own bytes, never the file's word.
+ */
+function readOutputs(v: unknown, where: string): OutputRecord[] {
+  if (v == null) return [];
+  if (!Array.isArray(v)) throw new BackupError(`${where}: outputs must be a list`);
+  if (v.length > MAX_OUTPUTS) throw new BackupError(`${where} has more than ${MAX_OUTPUTS} outputs`);
+  const ids = new Set<string>();
+  return v.map((o, i) => {
+    const at = `${where}, output ${i + 1}`;
+    if (!isObj(o) || typeof o.id !== 'string' || !CHAT_ID.test(o.id) || ids.has(o.id)) throw new BackupError(`${at} has no valid id`);
+    ids.add(o.id);
+    if (o.kind !== 'file' && o.kind !== 'image') throw new BackupError(`${at}: kind must be file or image`);
+    const filename = cleanName(o.filename);
+    if (!filename) throw new BackupError(`${at} has no file name`);
+    if (typeof o.data !== 'string' || !BASE64.test(o.data) || o.data.length > Math.ceil(MAX_IMAGE / 3) * 4) throw new BackupError(`${at}: data must be base64 of at most 20 MB`);
+    const data = Buffer.from(o.data, 'base64');
+    let mime: string | null;
+    if (o.kind === 'image') {
+      mime = imageType(data);
+      if (!mime || !IMAGE_TYPES.has(mime)) throw new BackupError(`${at} is not a PNG, JPEG, WebP or GIF image`);
+    } else {
+      mime = fileTypeOf(filename);
+      if (!mime) throw new BackupError(`${at}: "${filename}" is not a kind of file the model makes`);
+      if (data.length > MAX_FILE_CHARS * 4) throw new BackupError(`${at} is too long`);
+    }
+    return { id: o.id, kind: o.kind, filename, mime, created_at: time(o.createdAt, Date.now()), data };
+  });
+}
+
+type ReadChat = Omit<RestoredChat, 'id' | 'parentId' | 'assistantId' | 'outputs'> & { originalId: string; originalParent: string | null; assistantId: string | null; outputs: OutputRecord[] };
 
 function readChat(v: unknown, i: number): ReadChat {
   const where = `chat ${i + 1}`;
@@ -256,6 +323,7 @@ function readChat(v: unknown, i: number): ReadChat {
   if (!Array.isArray(v.messages)) throw new BackupError(`${where} has no messages list`);
   if (v.messages.length > MAX_MESSAGES) throw new BackupError(`${where} has too many messages`);
   const messages = v.messages.map((m, j) => readMessage(m, `${where}, message ${j + 1}`));
+  const outputs = readOutputs(v.outputs, where);
   for (let j = 1; j < messages.length; j++) {
     if (messages[j]!.seq <= messages[j - 1]!.seq) throw new BackupError(`${where}: messages are out of order`);
   }
@@ -276,7 +344,8 @@ function readChat(v: unknown, i: number): ReadChat {
     originalParent: typeof v.parentId === 'string' && CHAT_ID.test(v.parentId) ? v.parentId : null,
     forkSeq: int(v.forkSeq, 0) ? v.forkSeq : null, epoch: int(v.epoch, 0) ? v.epoch : 0,
     windowSeq: checkpointJson ? windowSeq : -1, checkpointJson,
-    pinnedAt: v.pinnedAt == null ? null : time(v.pinnedAt, createdAt), tasks, messages,
+    pinnedAt: v.pinnedAt == null ? null : time(v.pinnedAt, createdAt), tasks, messages, outputs,
+    model: text(v.model, `${where}: model`, 200),
     assistantId: typeof v.assistantId === 'string' && CHAT_ID.test(v.assistantId) ? v.assistantId : null
   };
 }
@@ -406,7 +475,15 @@ export function importBackup(store: Store, doc: unknown, opts: ImportOptions): I
     const parentId = parent ? idMap.get(parent) ?? (store.chats.get(parent, userId) ? parent : null) : null;
     const { originalId, originalParent, assistantId, ...rest } = c;
     const id = idMap.get(originalId)!;
-    store.chats.restore({ ...rest, id, folder, parentId, forkSeq: parentId ? c.forkSeq : null, assistantId: threadOf(assistantId) }, userId);
+    // Every output gets a new id (they are unique across the server, and the
+    // same file may be imported by two people); the notes follow it.
+    const renamed = new Map(c.outputs.map((o) => [o.id, newOutputId()]));
+    const outputs = c.outputs.map((o) => ({ ...o, id: renamed.get(o.id)! }));
+    const messages = c.messages.map((m) => ({
+      ...m, content: renameOutputNotes(m.content, renamed), stubText: renameOutputNotes(m.stubText, renamed),
+      artifact: m.artifact && { ...m.artifact, content: renameOutputNotes(m.artifact.content, renamed) }
+    }));
+    store.chats.restore({ ...rest, id, folder, parentId, forkSeq: parentId ? c.forkSeq : null, assistantId: threadOf(assistantId), outputs, messages }, userId);
     result.chats++;
     result.chatIds.push(id);
   }

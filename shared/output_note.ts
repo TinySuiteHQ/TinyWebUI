@@ -20,6 +20,19 @@ export function outputNote(out: OutputRef): string {
 
 const NOTE = /\[Output file: "(.*?)" \(id: ([\w.-]+), ([\w.+-]+\/[\w.+-]+), (\d+) bytes\)\]/g;
 
+/**
+ * The text with each note's id swapped for its new one (old -> new), as a
+ * copy's outputs have ids of their own (a fork, an imported backup). A note
+ * whose id is not in `ids` stays as it was.
+ */
+export function renameOutputNotes<T extends string | null>(text: T, ids: ReadonlyMap<string, string>): T {
+  if (text == null || !ids.size) return text;
+  return text.replace(NOTE, (note, _name, id: string) => {
+    const to = ids.get(id);
+    return to ? note.replace(`(id: ${id},`, `(id: ${to},`) : note;
+  }) as T;
+}
+
 /** Every output a tool result names, in order. */
 export function parseOutputNotes(text: unknown): OutputRef[] {
   return [...String(text ?? '').matchAll(NOTE)].map((m) => ({

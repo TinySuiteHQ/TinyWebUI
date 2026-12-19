@@ -57,7 +57,7 @@ export function sessionCookie(token: string, secret: string, { secure = false, t
   const signature = sign(token, secret);
   const parts = [
     `${COOKIE_NAME}=${token}.${signature}`,
-    'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${ttlDays * 86400}`,
+    'Path=/', 'HttpOnly', 'SameSite=Lax', `Max-Age=${Math.floor(ttlDays * 86400)}`,
   ];
   if (secure) parts.push('Secure');
   return parts.join('; ');

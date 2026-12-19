@@ -38,6 +38,53 @@ browser ── page (Vue, web/) ──HTTP/SSE──▶ server (Node, server/) �
    pure reducer (`web/src/model/turn_model.ts`). Stored history replays
    through the same reducer, so a reloaded chat looks exactly like the live one.
 
+Each chat keeps the model it runs on: the one its first turn used, or one
+picked while it is open. A pick elsewhere, or a new default, never moves it.
+While the model is still enabled and the person's role still allows it, the
+chat stays on it; otherwise it falls back to the person's default.
+
+### Assistants
+
+An assistant is a persona someone talks to in a messenger thread of their own:
+Tiny is built in, and people make their own (on the page, from a file, or by
+asking the model through `manage_assistant`). A thread is an ordinary chat
+underneath, run by the same loop. What an assistant changes is decided in one
+place, `server/assistant/assistant.ts`, from its definition:
+
+- **Who it is.** Its persona is added to the system prompt.
+- **What it may use.** Only the tools and MCP servers it names, out of what the
+  person may use. The harness's own tools always stay.
+- **When it asks.** Its approval preset decides before the workspace's rule.
+  Tiny's, `browse`, reads and moves around pages freely and asks before it
+  types, chooses or presses keys in one.
+- **What it remembers.** With a memory of its own, per-person MCP servers see it
+  as a separate identity of the same person, so its data stays apart.
+- **How it answers.** After the work, one more request without tools turns a
+  report-shaped answer into the short message the person reads. The full
+  answer stays stored, folded into the activity.
+- **When it speaks first.** A daily check-in is an ordinary automation in the
+  thread. When there is nothing worth saying, it answers `NOTHING_TODAY` and
+  stays out of sight.
+
+A definition from outside (the page, a file, the CLI, the model) is checked
+field by field in `assistant/definition.ts` before it is stored, and an unknown
+field is named rather than dropped. An assistant shared with everyone takes
+permission to change the workspace; deleting one keeps its threads as
+ordinary chats.
+
+### What the model makes
+
+`create_file` and `generate_image` store a file in the chat (`outputs`) and
+answer with a note naming it. The model reads the note as the result of its
+call; the page finds the same note and draws a card under the answer. Nothing
+the model wrote runs on the app's origin: a page it wrote is shown as its
+source, an SVG is served with a policy that runs nothing, and a download is an
+attachment. A generated image is kept only if its bytes are an image, whatever
+the provider says it sent.
+
+The links to the pages a reply used get their sites' icons, which only the
+bundled TinySearch may supply, since every person's page reads them.
+
 ### Who may do what
 
 The route table is also the permission table. Each route declares the feature
@@ -48,15 +95,18 @@ so it cannot fall back to seeing everyone's.
 ### Where data lives
 
 All SQL is in `server/store/`, one file per area: chats, messages, documents,
-usage, automations, users. An area that needs another's data calls that area,
+usage, automations, users, assistants, outputs and the rest. An area that needs another's data calls that area,
 never its tables. Configuration lives in files rather than the database:
 `tinywebui.config.json` for the deployment's shape, and the owner-only
 `tinywebui.secrets.json` for keys.
 
 A person's data leaves and comes back as a backup file (`server/transfer/`):
-their chats with tool output and usage, folders, automations and preferences.
-Uploaded files are not included. Import never overwrites anything. A chat
-already there is skipped, so importing the same file twice changes nothing.
+their chats with tool output, usage and the model each ran on, the files and
+images the model made in them, their own assistants, folders, automations and
+preferences. Uploaded files are not included: the person has their own copies.
+Import never overwrites anything. A chat already there is skipped, so
+importing the same file twice changes nothing; the model's files come in
+under new ids, with the notes that name them rewritten.
 
 ## What it survives
 

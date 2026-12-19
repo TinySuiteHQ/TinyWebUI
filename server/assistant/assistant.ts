@@ -21,9 +21,10 @@
  */
 import {
   ASSISTANT_KIND, ASSISTANT_NAME, DEFAULT_ASSISTANT_PROMPT, REACTIONS, NOTHING_TODAY, CORE_TOOLS, TINY_ID, isReaction, messengerFrame,
-  type ApprovalPreset, type MemoryMode
+  type ApprovalPreset, type AssistantDef, type MemoryMode
 } from '../../shared/assistant.ts';
 import { validateSchedule } from '../automations/automation.ts';
+import { mergeDefinition } from './definition.ts';
 import type { Store } from '../store/index.ts';
 import type { Assistant } from '../store/assistants.ts';
 import type { ToolFacts } from '../config/approval.ts';
@@ -266,6 +267,19 @@ export function syncCheckIn(store: Store, a: Assistant, userId: Scope, { timezon
   } else if (automations) {
     store.automations.create({ name: 'Daily check-in', prompt: daily.prompt, ...schedule(daily.cron, timezone), chatId: chat.id, source: 'assistant' }, chat.user_id);
   }
+}
+
+/**
+ * A checked PATCH applied: the definition saved, and when the check-in
+ * changed, the editor's own thread follows (syncCheckIn). The caller re-arms
+ * the scheduler when `checkInChanged`.
+ */
+export function updateAssistant(store: Store, a: Assistant, patch: Partial<AssistantDef>, userId: Scope,
+  opts: { timezone?: string; automations: boolean; cfg?: AssistantDefaults }): { saved: Assistant; checkInChanged: boolean } {
+  const saved = store.assistants.update(a.id, mergeDefinition(a.def, patch))!;
+  const checkInChanged = 'checkIn' in patch;
+  if (checkInChanged) syncCheckIn(store, saved, userId, opts);
+  return { saved, checkInChanged };
 }
 
 /*

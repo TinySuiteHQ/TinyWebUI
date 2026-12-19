@@ -115,6 +115,17 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
   return { def, problems };
 }
 
+/**
+ * A stored definition with a checked PATCH over it. null means "back to the
+ * default", which a stored definition says by leaving the field out; for
+ * tools (all of them) and checkIn (none) null is itself the value.
+ */
+export function mergeDefinition(current: AssistantDef, patch: Partial<AssistantDef>): AssistantDef {
+  const next = { ...current, ...patch } as AssistantDef & Record<string, unknown>;
+  for (const k of Object.keys(next)) if (next[k] === null && k !== 'tools' && k !== 'checkIn') delete next[k];
+  return next;
+}
+
 /** What `tinywebui assistants export` writes and `create` reads: the definition, marked as one. */
 export function toFile(def: AssistantDef): Record<string, unknown> {
   return { format: ASSISTANT_FILE, version: 1, ...def };

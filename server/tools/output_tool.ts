@@ -29,11 +29,14 @@ const FILE_TYPES: Record<string, string> = {
 };
 export const MAX_FILE_CHARS = 1_000_000;
 
+/** What a file the model wrote is, by its name's extension; null for one create_file does not make. */
+export const fileTypeOf = (filename: string): string | null => FILE_TYPES[extname(filename).toLowerCase()] ?? null;
+
 const shown = 'The user sees it as a file card under your answer, where they can open and download it;'
   + ' do not paste its contents into your answer again.';
 
 /** A safe file name: no folders, no control characters, at most 120 characters. */
-function cleanName(raw: unknown): string {
+export function cleanName(raw: unknown): string {
   const base = String(raw ?? '').split(/[\\/]/).pop()!.replace(/[\u0000-\u001f\u007f"]/g, '').trim();
   return base.slice(-120);
 }

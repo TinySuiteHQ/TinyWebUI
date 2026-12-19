@@ -7,6 +7,7 @@
  */
 import { APPROVAL_PRESETS, AVATAR_COLORS, MEMORY_MODES, type AssistantDef } from '../../shared/assistant.ts';
 import { checkDefinition, accessProblems } from './definition.ts';
+import { updateAssistant, type AssistantDefaults } from './assistant.ts';
 import type { Store } from '../store/index.ts';
 import type { PolicyConfig } from '../access/policy.ts';
 import type { UserRole } from '../store/users.ts';
@@ -64,15 +65,21 @@ export function assistantToolDef(): ToolDef {
 
 export interface AssistantToolDeps {
   store: Store;
-  cfg: () => PolicyConfig & Parameters<typeof findEntry>[0];
+  cfg: () => PolicyConfig & Parameters<typeof findEntry>[0] & AssistantDefaults;
   roleOf: (userId: string | null) => UserRole | null;
+  /** Whether a reply is being written in a chat: an assistant is not deleted under one. */
+  isRunning: (chatId: string) => boolean;
+  /** Whether this person may have automations, which a check-in is. */
+  automations: (userId: string | null) => boolean;
+  /** A check-in was made, moved or removed: the scheduler looks again. */
+  rearm: () => void;
 }
 
 const line = (a: { id: string; shared: boolean; builtin: string | null; def: AssistantDef }) =>
   `- ${a.def.name} (id ${a.id}${a.builtin ? ', built in' : a.shared ? ', shared' : ', yours'})${a.def.description ? `: ${a.def.description}` : ''}`
   + `; tools: ${a.def.tools ? a.def.tools.join(', ') || 'none' : 'all'}; memory: ${a.def.memory ?? 'shared'}`;
 
-export function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, userId = null }: AssistantToolDeps & Pick<ToolContext, 'userId'>): string {
+export function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, isRunning, automations, rearm, userId = null }: AssistantToolDeps & Pick<ToolContext, 'userId'>): string {
   const owner = userId ?? null;
   const action = String(args?.action ?? '');
   if (action === 'list') {
@@ -96,13 +103,15 @@ export function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, userId
   if (!found) return `Error: no assistant with id "${id}"; list them first.`;
   if (found.shared || found.builtin) return `Error: ${found.def.name} is shared with the workspace; only its page in the app can change it.`;
   if (action === 'delete') {
+    const thread = store.chats.findThread(found.id, owner);
+    if (thread && isRunning(thread.id)) return `Error: ${found.def.name} is writing a reply right now; try again once it is done.`;
     store.assistants.delete(found.id);
+    rearm();
     return `Deleted ${found.def.name}. Its conversation stays, as an ordinary chat.`;
   }
   const { def, problems } = check(args?.definition, true);
   if (problems.length) return `Error: ${problems.join('; ')}`;
-  const next = { ...found.def, ...def } as AssistantDef & Record<string, unknown>;
-  for (const k of Object.keys(next)) if (next[k] === null && k !== 'tools' && k !== 'checkIn') delete next[k];
-  const saved = store.assistants.update(found.id, next)!;
+  const { saved, checkInChanged } = updateAssistant(store, found, def, owner, { automations: automations(owner), cfg: cfg() });
+  if (checkInChanged) rearm();
   return `Updated ${saved.def.name}.`;
 }

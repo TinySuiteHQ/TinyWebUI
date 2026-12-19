@@ -11,6 +11,7 @@ import { join } from 'node:path';
 
 import { Store, ALL_USERS } from '../server/store/index.ts';
 import { callCreateFile, callGenerateImage, MAX_FILE_CHARS } from '../server/tools/output_tool.ts';
+import { buildBackup, importBackup } from '../server/transfer/backup.ts';
 import { generateImage } from '../server/files/image_generation.ts';
 import { outputNote, parseOutputNotes, formatSize } from '../shared/output_note.ts';
 import { configProblems, DEFAULTS } from '../server/config/config.ts';
@@ -67,6 +68,77 @@ test('an output is only readable by the owner of its chat, and goes with the cha
   assert.deepEqual(store.outputs.library('u2'), []);
   store.chats.delete(chat.id, 'u1');
   assert.equal(store.outputs.get(id, ALL_USERS), null);
+});
+
+/** A chat whose answer made a file and an image, the way a turn leaves them. */
+function chatWithOutputs(store: Store) {
+  const chat = store.chats.create({ title: 'Made things' }, null);
+  const file = store.outputs.add(chat.id, { kind: 'file', filename: 'notes.md', mime: 'text/markdown', data: Buffer.from('# Hi') });
+  const image = store.outputs.add(chat.id, { kind: 'image', filename: 'fox.png', mime: 'image/png', data: PNG });
+  store.messages.add(chat.id, { role: 'user', content: 'make things' });
+  store.messages.add(chat.id, { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'create_file', arguments: '{}' } }] } as any);
+  store.messages.add(chat.id, { role: 'tool', tool_call_id: 'c1', content: `${outputNote(file)}\nCreated notes.md.` } as any);
+  store.messages.add(chat.id, { role: 'tool', tool_call_id: 'c2', content: `${outputNote(image)}\nGenerated the image.` } as any);
+  store.messages.add(chat.id, { role: 'assistant', content: 'Done.', model: 'vendor/m', entry_id: 'radar' } as any);
+  return { chat, file, image };
+}
+
+const notedIds = (store: Store, chatId: string) =>
+  store.messages.list(chatId).flatMap((r) => (r.role === 'tool' ? parseOutputNotes(r.content).map((o) => o.id) : []));
+
+test('a backup carries the model\'s files and images, and an import gives them ids of their own', () => {
+  const from = new Store(':memory:');
+  const { chat, file, image } = chatWithOutputs(from);
+  from.chats.setModel(chat.id, 'radar');
+  const userSeq = from.messages.latestUserSeq(chat.id)!;
+  from.messages.setReaction(chat.id, userSeq, 'user', '🔥');
+  const backup = JSON.parse(JSON.stringify(buildBackup(from, [from.chats.byId(chat.id)!], { userId: null, app: 't', parts: null })));
+  assert.deepEqual(backup.chats[0].outputs.map((o: any) => `${o.filename} ${o.kind}`).sort(), ['fox.png image', 'notes.md file']);
+
+  // Into the same server too: ids are unique across it, so every output is new.
+  for (const to of [new Store(':memory:'), from]) {
+    const result = importBackup(to, { ...backup, chats: [{ ...backup.chats[0], id: 'imported' }] }, { userId: null, folders: true, automations: true, instructions: true, themeAllowed: null });
+    assert.equal(result.chats, 1);
+    const ids = notedIds(to, 'imported');
+    assert.equal(ids.length, 2);
+    assert.ok(!ids.includes(file.id) && !ids.includes(image.id), 'new ids');
+    assert.equal(to.outputs.data(ids[0]!, null)!.toString(), '# Hi', 'the notes name the copies');
+    assert.deepEqual(to.outputs.data(ids[1]!, null), PNG);
+    assert.equal(to.outputs.get(ids[1]!, null)!.mime, 'image/png');
+    const row = to.chats.byId('imported')!;
+    assert.equal(row.model, 'radar', 'the chat keeps its model');
+    const rows = to.messages.list('imported');
+    assert.equal(rows.at(-1)!.entry_id, 'radar');
+    assert.equal(rows.find((r) => r.role === 'user')!.reactions_json, '{"user":"🔥"}');
+  }
+});
+
+test('an imported output is checked like an upload: the bytes and the extension decide', () => {
+  const store = new Store(':memory:');
+  const base = { format: 'tinywebui-backup', version: 1, chats: [] as unknown[] };
+  const chat = (outputs: unknown[]) => ({ ...base, chats: [{ id: 'c1', title: 'x', messages: [], outputs }] });
+  const opts = { userId: null, folders: true, automations: true, instructions: true, themeAllowed: null };
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString('base64');
+  assert.throws(() => importBackup(store, chat([{ id: 'o1', kind: 'image', filename: 'x.png', mime: 'image/png', data: svg }]), opts), /not a PNG, JPEG, WebP or GIF/);
+  assert.throws(() => importBackup(store, chat([{ id: 'o1', kind: 'file', filename: 'run.exe', data: 'aGk=' }]), opts), /not a kind of file/);
+  assert.throws(() => importBackup(store, chat([{ id: 'o1', kind: 'file', filename: 'a.md', data: 'not base64!' }]), opts), /base64/);
+  // A file's type comes from its name, whatever the file says; a folder in the name is dropped.
+  importBackup(store, chat([{ id: 'o1', kind: 'file', filename: '../../page.html', mime: 'image/png', data: 'PGI+aGk8L2I+' }]), opts);
+  const [out] = store.outputs.inChat('c1');
+  assert.deepEqual([out!.filename, out!.mime], ['page.html', 'text/html']);
+});
+
+test('a fork keeps its own copies of the model\'s files, which outlive the original', () => {
+  const store = new Store(':memory:');
+  const { chat, file } = chatWithOutputs(store);
+  const last = store.messages.list(chat.id).at(-1)!.seq;
+  const fork = store.chats.fork(chat.id, last, { userId: null, withFiles: false })!.chat;
+  const ids = notedIds(store, fork.id);
+  assert.equal(ids.length, 2);
+  assert.ok(!ids.includes(file.id));
+  store.chats.delete(chat.id, null);
+  assert.equal(store.outputs.data(ids[0]!, null)!.toString(), '# Hi');
+  assert.equal(store.outputs.library(null).length, 2, 'the fork\'s two, listed under it');
 });
 
 test('generate_image stores the picture; a failure is an error result, not a throw', async () => {

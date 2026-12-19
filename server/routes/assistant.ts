@@ -2,7 +2,7 @@ import { json, readJson } from '../http.ts';
 import { FEATURE } from '../../shared/features.ts';
 import { isReaction, splitReplyNote, quoteOf, CORE_TOOLS, type AssistantDef } from '../../shared/assistant.ts';
 import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
-import { ensureThread, syncCheckIn } from '../assistant/assistant.ts';
+import { ensureThread, updateAssistant } from '../assistant/assistant.ts';
 import { checkDefinition, accessProblems, toFile } from '../assistant/definition.ts';
 import { ownerOf } from '../store/scope.ts';
 import { audit } from '../audit.ts';
@@ -116,17 +116,11 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
       const { def, problems } = checkDefinition(body.def, { partial: true });
       problems.push(...accessOf(def, auth, a.shared));
       if (problems.length) return bad(res, problems);
-      const next = { ...a.def, ...def } as AssistantDef & Record<string, unknown>;
-      // null means "back to the default", which a stored definition says by leaving the field out.
-      for (const k of Object.keys(next)) if (next[k] === null && k !== 'tools' && k !== 'checkIn') delete next[k];
-      const saved = store.assistants.update(a.id, next)!;
-      if ('checkIn' in def) {
-        syncCheckIn(store, saved, auth.userId, {
-          timezone: typeof body.timezone === 'string' ? body.timezone : undefined,
-          automations: auth.features.has(FEATURE.AUTOMATIONS), cfg: config()
-        });
-        scheduler.arm();
-      }
+      const { saved, checkInChanged } = updateAssistant(store, a, def, auth.userId, {
+        timezone: typeof body.timezone === 'string' ? body.timezone : undefined,
+        automations: auth.features.has(FEATURE.AUTOMATIONS), cfg: config()
+      });
+      if (checkInChanged) scheduler.arm();
       if (a.shared) audit('assistant.update', { by: actor(auth), id: a.id, name: saved.def.name });
       return json(res, 200, detail(saved, auth) satisfies AssistantDetailReply);
     } },

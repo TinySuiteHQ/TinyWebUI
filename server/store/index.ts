@@ -105,13 +105,13 @@ export class Store {
     this.messages = new MessageStore(db);
     this.automations = new AutomationStore(db);
     this.documents = new DocumentStore(db, { embeddings: this.embeddings });
-    this.chats = new ChatStore(db, { messages: this.messages, automations: this.automations, documents: this.documents, embeddings: this.embeddings });
+    this.outputs = new OutputStore(db);
+    this.chats = new ChatStore(db, { messages: this.messages, automations: this.automations, documents: this.documents, embeddings: this.embeddings, outputs: this.outputs });
     this.turns = new TurnStore(db, { chats: this.chats });
     this.usage = new UsageStore(db);
     this.search = new SearchStore(db);
     this.users = new UserStore(db);
     this.themes = new ThemeStore(db);
-    this.outputs = new OutputStore(db);
     this.assistants = new AssistantStore(db, { chats: this.chats });
     this.siteIcons = new SiteIconStore(db);
   }

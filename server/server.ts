@@ -363,7 +363,9 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       }), { idempotent: false })
       // Makes and changes the person's own assistants: asks before anything but "list".
       .registerLocal(assistantToolDef(), (args, ctx) => callManageAssistant(args, {
-        ...ctx, store, cfg: () => app.cfg, roleOf: (id) => (id ? store.users.get(id)?.role ?? null : null)
+        ...ctx, store, cfg: () => app.cfg, roleOf: (id) => (id ? store.users.get(id)?.role ?? null : null),
+        isRunning: (chatId) => runs.isRunning(chatId), automations: (id) => app.ownerFeatures(id).has(FEATURE.AUTOMATIONS),
+        rearm: () => app.scheduler.arm()
       }), {
         readOnly: (args) => args?.action === 'list',
         gated: (args) => args?.action !== 'list',

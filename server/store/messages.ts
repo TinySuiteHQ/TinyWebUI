@@ -62,6 +62,9 @@ export interface RestoredMessage {
   model: string | null;
   createdAt: number | null;
   originJson: string | null;
+  /** The catalog entry an assistant round ran with, when the file says. */
+  entryId?: string | null;
+  reactionsJson?: string | null;
 }
 
 /** One image the user attached, without its bytes: what the Files page lists. */
@@ -166,7 +169,7 @@ export class MessageStore {
    * left behind, since the fork cost nothing and Usage must not count a round
    * twice. `content` and `images` are what the fork's copy holds.
    */
-  copyInto(chatId: string, row: MessageRow, { content, images, artifactId }: { content: string | null; images: string | null; artifactId: string | null }): void {
+  copyInto(chatId: string, row: MessageRow, { content, images, artifactId, stubText = row.stub_text }: { content: string | null; images: string | null; artifactId: string | null; stubText?: string | null }): void {
     this.db.prepare(`
       INSERT INTO messages
         (chat_id, seq, role, content, tool_call_id, tool_calls_json,
@@ -175,7 +178,7 @@ export class MessageStore {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
     `).run(
       chatId, row.seq, row.role, content, row.tool_call_id, row.tool_calls_json,
-      row.reasoning, row.reasoning_details_json, artifactId, row.stub_text,
+      row.reasoning, row.reasoning_details_json, artifactId, stubText,
       row.model, row.created_at, images, row.origin_json, row.entry_id
     );
   }
@@ -186,12 +189,12 @@ export class MessageStore {
       INSERT INTO messages
         (chat_id, seq, role, content, tool_call_id, tool_calls_json,
          reasoning, reasoning_details_json, artifact_id, stub_text, usage_json,
-         model, created_at, images_json, origin_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+         model, created_at, images_json, origin_json, entry_id, reactions_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
     `).run(
       chatId, m.seq, m.role, m.content, m.toolCallId, m.toolCallsJson,
       m.reasoning, m.reasoningDetailsJson, artifactId, m.stubText, m.usageJson,
-      m.model, m.createdAt, m.originJson
+      m.model, m.createdAt, m.originJson, m.entryId ?? null, m.reactionsJson ?? null
     );
   }
 
