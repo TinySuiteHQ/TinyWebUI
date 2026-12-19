@@ -24,6 +24,8 @@ import { mcpToolDef, callManageMcp, MANAGE_MCP, type McpEditor } from './tools/m
 import { automationToolDef, manageAutomation } from './automations/automation.ts';
 import { createFileToolDef, callCreateFile, generateImageToolDef, callGenerateImage, generateImage, GENERATE_IMAGE } from './tools/output_tool.ts';
 import { imageGenerationOn } from './files/image_generation.ts';
+import { rasterType } from './files/image_type.ts';
+import { stripMetadata } from './files/image_metadata.ts';
 import { reactToolDef, callReact } from './assistant/assistant.ts';
 import { assistantToolDef, callManageAssistant } from './assistant/assistant_tool.ts';
 import { overrideFor } from './config/approval.ts';
@@ -135,6 +137,8 @@ export const API_ROUTES = routeTable({} as App).map((r) => [r.method, r.path, r.
 const ADMIN_ONLY_FIELDS = /^(apiKey|keyHint|connectors|authPassword|sessionSecret|google|oidc|baseUrl|trusted|adminEmails|models$)/;
 
 const LOOPBACK_BINDS = ['127.0.0.1', '::1', 'localhost'];
+/** The meta-table name of the one-time pass that strips stored images' metadata. */
+const PASS_IMAGE_METADATA = 'image-metadata-stripped';
 
 /**
  * Starts an instance. Everything but port/host is optional and passed to
@@ -157,6 +161,16 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     log.info(`migrated database from schema ${store.migratedFrom} to ${SCHEMA_VERSION}`);
   }
   if (externalIdentity(initial.authMode)) applyAccessPolicy(store, initial);
+  // Images attached before uploads were stripped of their metadata still went
+  // to the model with it on every turn of their chat: cleaned once, here.
+  if (!store.hasRun(PASS_IMAGE_METADATA)) {
+    const cleaned = store.messages.rewriteImages(({ data }) => {
+      const type = rasterType(data);
+      return type ? stripMetadata(data, type) : null;
+    });
+    store.markRun(PASS_IMAGE_METADATA);
+    if (cleaned) log.info(`removed metadata from ${cleaned} stored image(s)`);
+  }
 
   // The embedding bundle loads now, so a problem with it stops startup with a
   // clear message instead of surfacing on the first search -- except under

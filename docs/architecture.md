@@ -85,6 +85,27 @@ the provider says it sent.
 The links to the pages a reply used get their sites' icons, which only the
 bundled TinySearch may supply, since every person's page reads them.
 
+### Images people attach
+
+An image goes to the model as the picture and nothing more. The browser
+prepares it first (`web/src/core/image_prep.ts`): it turns a phone photo the
+way up it was taken, scales it so its longest side is at most 2048 px (what
+vision models read; they scale anything larger down themselves), and encodes
+it again, which drops the camera's metadata. A 48-megapixel photo leaves as a
+few hundred kilobytes instead of being refused for its size. A HEIC the
+browser cannot decode (outside Safari) is converted by the server and comes
+back through the same steps.
+
+The server does not rely on that. Every uploaded image is identified by its
+bytes, never by the type it was sent with, and its container is rewritten
+without metadata (`server/files/image_metadata.ts`): EXIF, XMP, comments,
+text chunks, and whatever a phone appends after a JPEG's end, such as a motion
+photo's video. Only a JPEG's orientation is kept, so it still shows upright.
+The pixels are not touched, and an image that cannot be read through to its
+end is refused rather than forwarded. Images stored before this existed were
+cleaned once, at the first start that had it. There is no setting to turn it
+off: nothing a model needs is in what it removes.
+
 ### Who may do what
 
 The route table is also the permission table. Each route declares the feature

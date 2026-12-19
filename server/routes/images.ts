@@ -19,8 +19,8 @@ export function imageRoutes({ store }: Pick<RouteDeps, 'store'>): Route[] {
     { method: 'POST', path: /^\/api\/images\/normalize$/, feature: FEATURE.IMAGES, handle: async ({ req, res }) => {
       const { mime, dataBase64 } = await readJson(req, UPLOAD_LIMIT);
       const normalized = await normalizeUpload(mime, dataBase64);
-      if (!normalized) return json(res, 400, { error: 'unrecognized or oversized image' });
-      return json(res, 200, normalized);
+      if (normalized.error !== undefined) return json(res, 400, { error: `the image ${normalized.error}` });
+      return json(res, 200, { mime: normalized.mime, data: normalized.data });
     } },
 
     // Every image the user attached, for the Files page; the bytes come one at a time below.

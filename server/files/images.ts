@@ -3,7 +3,9 @@ import { fileURLToPath } from 'node:url';
 import heicConvert from 'heic-convert';
 import decodeAvif, { init as initAvif } from '@jsquash/avif/decode.js';
 import jpeg from 'jpeg-js';
-import { RASTER_TYPES } from './image_type.ts';
+import { RASTER_TYPES, rasterType } from './image_type.ts';
+import { stripMetadata } from './image_metadata.ts';
+import { MAX_IMAGE_BYTES, megabytes } from '../../shared/images.ts';
 
 // Node has WebAssembly, but its types live in the DOM lib, which a server must not load.
 declare const WebAssembly: { compile(bytes: Uint8Array): Promise<unknown> };
@@ -23,8 +25,6 @@ function ensureAvif() {
 
 /** True for the raster types normalizing produces, which every OpenAI-compatible vision endpoint takes; never SVG. */
 export const isWireMime = (mime: string) => RASTER_TYPES.has(mime);
-
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 /**
  * Browser-reported mime for HEIC/AVIF is unreliable -- Chrome often reports
@@ -53,32 +53,47 @@ async function fromAvif(buf: Buffer) {
 
 /**
  * Normalizes one uploaded image to a wire-safe mime, converting HEIC/AVIF to
- * JPEG in place. Returns null for anything else unrecognized rather than
- * forwarding a format the provider can't decode.
+ * JPEG in place. What it is comes from its bytes, never the declared type:
+ * a "JPEG" that is not one is not forwarded. Returns null for anything else
+ * unrecognized rather than forwarding a format the provider can't decode.
  */
 export async function normalizeImage(buf: Buffer, reportedMime: unknown): Promise<{ mime: string; data: Buffer } | null> {
+  const raster = rasterType(buf);
+  if (raster) {
+    // Never forwarded with its metadata (image_metadata.ts); one that cannot be read through is not forwarded at all.
+    const clean = stripMetadata(buf, raster);
+    return clean && { mime: raster, data: clean };
+  }
   const declared = String(reportedMime || '').toLowerCase();
-  if (RASTER_TYPES.has(declared)) return { mime: declared, data: buf };
 
   const kind = sniff(buf) || (declared === 'image/heic' || declared === 'image/heif' ? 'heic'
     : declared === 'image/avif' ? 'avif' : null);
 
-  if (kind === 'heic') return { mime: 'image/jpeg', data: await fromHeic(buf) };
-  if (kind === 'avif') return { mime: 'image/jpeg', data: await fromAvif(buf) };
-  return null;
+  // Decoded to pixels and encoded afresh, so nothing of the original's metadata
+  // survives; stripped all the same, so that holds whatever an encoder writes.
+  const converted = kind === 'heic' ? await fromHeic(buf) : kind === 'avif' ? await fromAvif(buf) : null;
+  if (!converted) return null;
+  const clean = stripMetadata(converted, 'image/jpeg');
+  return clean && { mime: 'image/jpeg', data: clean };
 }
 
-/** Decodes and normalizes one uploaded image (base64 from a request body); null on anything unusable. */
-export async function normalizeUpload(mimeRaw: unknown, dataBase64: unknown): Promise<{ mime: string; data: string } | null> {
+const UNREADABLE = 'is not an image that can be sent (JPEG, PNG, WebP, GIF, HEIC or AVIF)';
+
+/**
+ * Decodes and normalizes one uploaded image (base64 from a request body): the
+ * image, or why it cannot go, worded to follow its name ("photo.heic is ...").
+ */
+export async function normalizeUpload(mimeRaw: unknown, dataBase64: unknown): Promise<{ mime: string; data: string; error?: undefined } | { error: string }> {
   const mime = String(mimeRaw || '');
-  if (!mime.startsWith('image/') && mime !== '') return null;
-  let buf;
-  try { buf = Buffer.from(String(dataBase64 || ''), 'base64'); } catch { return null; }
-  if (!buf.length || buf.length > MAX_IMAGE_BYTES) return null;
+  // Some pickers call a HEIC application/octet-stream; the bytes decide below.
+  if (!mime.startsWith('image/') && mime !== '' && mime !== 'application/octet-stream') return { error: UNREADABLE };
+  const buf = Buffer.from(String(dataBase64 || ''), 'base64');
+  if (!buf.length) return { error: 'is empty' };
+  if (buf.length > MAX_IMAGE_BYTES) return { error: `is ${megabytes(buf.length)}; an image may be at most ${megabytes(MAX_IMAGE_BYTES)}` };
   try {
     const normalized = await normalizeImage(buf, mime);
-    return normalized && { mime: normalized.mime, data: normalized.data.toString('base64') };
+    return normalized ? { mime: normalized.mime, data: normalized.data.toString('base64') } : { error: UNREADABLE };
   } catch {
-    return null;
+    return { error: 'could not be decoded; it may be damaged' };
   }
 }

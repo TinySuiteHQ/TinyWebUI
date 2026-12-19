@@ -310,6 +310,36 @@ export class MessageStore {
     `).all(...s.params, limit) as unknown as ImageSummary[];
   }
 
+  /**
+   * Rewrites every stored attached image through `clean` (the bytes in, the
+   * bytes to keep out, or null to leave that one as it is), one message at a
+   * time so a large history never sits in memory at once. Internal plumbing,
+   * across everyone: a one-time pass at startup. How many images changed.
+   */
+  rewriteImages(clean: (img: { mime: string; data: Buffer }) => Buffer | null): number {
+    const ids = (this.db.prepare('SELECT id FROM messages WHERE images_json IS NOT NULL').all() as { id: number }[]).map((r) => r.id);
+    const read = this.db.prepare('SELECT images_json FROM messages WHERE id = ?');
+    const write = this.db.prepare('UPDATE messages SET images_json = ? WHERE id = ?');
+    let changed = 0;
+    for (const id of ids) {
+      const images = parseColumn((read.get(id) as { images_json: string | null } | undefined)?.images_json, 'array');
+      if (!images) continue;
+      let touched = false;
+      const next = images.map((img) => {
+        const i = img as { mime?: unknown; data?: unknown } | null;
+        if (!i || typeof i.mime !== 'string' || typeof i.data !== 'string') return img;
+        const before = Buffer.from(i.data, 'base64');
+        const after = clean({ mime: i.mime, data: before });
+        if (!after || after.equals(before)) return img;
+        touched = true;
+        changed++;
+        return { ...i, data: after.toString('base64') };
+      });
+      if (touched) write.run(JSON.stringify(next), id);
+    }
+    return changed;
+  }
+
   /** One attached image's bytes, or null (no such image, or not the user's). */
   image(messageId: number, index: number, userId: Scope): { mime: string; data: Buffer } | null {
     if (!Number.isSafeInteger(index) || index < 0) return null;

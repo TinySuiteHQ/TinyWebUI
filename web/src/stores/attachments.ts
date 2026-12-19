@@ -9,7 +9,9 @@ import { defineStore } from 'pinia';
 import { reactive, ref } from 'vue';
 import { api } from '../core/api.ts';
 import { newId } from '../core/id.ts';
+import { blobToBase64, prepareImage, type PreparedImage } from '../core/image_prep.ts';
 import { FEATURE } from '../../../shared/features.ts';
+import { MAX_IMAGE_BYTES, megabytes } from '../../../shared/images.ts';
 import { useSession } from './session.ts';
 import type { Doc, Img } from '../model/turn_model.ts';
 
@@ -52,13 +54,20 @@ function unsupportedReason(file: File): string | null {
   return `unsupported file type "${ext}"`;
 }
 
-function toBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
+/**
+ * An image ready to send. The browser prepares it (the right way up, scaled,
+ * no camera metadata); what it cannot decode (HEIC outside Safari) the server
+ * converts first, and its JPEG is then prepared the same way.
+ */
+async function readyImage(file: File): Promise<PreparedImage> {
+  const here = await prepareImage(file);
+  if (here) return here;
+  if (file.size > MAX_IMAGE_BYTES) {
+    throw new Error(`${file.name} is ${megabytes(file.size)}, and this browser cannot open it to make it smaller; try it from Safari, or as a JPEG`);
+  }
+  const converted = await api.post<PreparedImage>('/api/images/normalize', { mime: file.type, dataBase64: await blobToBase64(file) });
+  const bytes = Uint8Array.from(atob(converted.data), (c) => c.charCodeAt(0));
+  return (await prepareImage(new Blob([bytes], { type: converted.mime }))) ?? converted;
 }
 
 export const stagedName = (a: Staged) => a.existing?.filename ?? a.file?.name ?? '';
@@ -102,9 +111,9 @@ export const useAttachments = defineStore('attachments', () => {
   const clearEdit = () => { editing.value = []; };
 
   /**
-   * Queues a file client-side; no network yet, except that an image is
-   * normalized at once, so the composer and the optimistic transcript show
-   * real, decodable bytes instead of a HEIC/AVIF the browser cannot render.
+   * Queues a file client-side; no network yet. An image is prepared at once
+   * (readyImage), so the composer and the optimistic transcript show the
+   * bytes that will be sent, never a HEIC/AVIF the browser cannot render.
    * Returns an error to show, if the file cannot go.
    */
   function stage(file: File, l: Lane = 'compose'): string | null {
@@ -120,10 +129,7 @@ export const useAttachments = defineStore('attachments', () => {
     if (image) {
       entry.isImage = true;
       entry.ready = (async () => {
-        try {
-          const dataBase64 = await toBase64(file);
-          entry.normalized = await api.post('/api/images/normalize', { mime: file.type, dataBase64 });
-        } catch (err) { entry.error = err.message; }
+        try { entry.normalized = await readyImage(file); } catch (err) { entry.error = err.message; }
       })();
     } else {
       entry.error = unsupportedReason(file);
@@ -185,7 +191,7 @@ export const useAttachments = defineStore('attachments', () => {
           images.push({ filename: file.name, mime: entry.normalized.mime, dataBase64: entry.normalized.data });
           continue;
         }
-        const dataBase64 = await toBase64(file);
+        const dataBase64 = await blobToBase64(file);
         // The chat may not exist yet: the upload route creates it, as /api/chat would.
         const data = await api.post(`/api/chats/${chatId}/documents`, { filename: file.name, mime: file.type, dataBase64 });
         docs.push(data.document);

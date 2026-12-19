@@ -318,6 +318,21 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       if (!message) return json(res, 400, { error: 'message is required' });
       if (Array.isArray(images) && images.length && !takesImages(findEntry(config(), model))) return json(res, 400, { error: NO_IMAGES });
 
+      // Images ride directly on the message as OpenAI multimodal content
+      // parts -- unlike a document there is no text to extract, so the bytes
+      // have to go up with the turn that attached them. The page has prepared
+      // them already; this is a cheap passthrough then, and the check for
+      // callers that skipped it. Checked before anything is stored, so an image
+      // that cannot go refuses the turn, with why, instead of vanishing from it.
+      const imgs = [];
+      for (const img of Array.isArray(images) ? images.slice(0, MAX_IMAGES) : []) {
+        // The name is kept only so the Files page can label the image.
+        const filename = typeof img?.filename === 'string' && img.filename ? img.filename.slice(0, 200) : null;
+        const normalized = await normalizeUpload(img?.mime, img?.dataBase64);
+        if (normalized.error !== undefined) return json(res, 400, { error: `${filename ?? 'an image'} ${normalized.error}` });
+        imgs.push({ mime: normalized.mime, data: normalized.data, ...(filename ? { filename } : {}) });
+      }
+
       // Someone else's id is "no such chat", never a primary-key clash.
       if (chatId && !owned && store.chats.byId(chatId)) return noChat(res);
       let chat = owned || store.chats.create({ id: chatId ?? undefined, title: String(message).slice(0, 60) }, auth.userId)!;
@@ -347,19 +362,6 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         const doc = store.documents.get(id, auth.userId);
         if (!doc || doc.chat_id !== chat.id) continue;
         content += attachmentNote(doc);
-      }
-
-      // Images ride directly on the message as OpenAI multimodal content
-      // parts -- unlike a document there is no text to extract, so the bytes
-      // have to go up with the turn that attached them. Usually already
-      // normalized client-side (/api/images/normalize); normalizing again is a
-      // cheap passthrough then, and a safety net for callers that skipped it.
-      const imgs = [];
-      for (const img of Array.isArray(images) ? images.slice(0, MAX_IMAGES) : []) {
-        const normalized = await normalizeUpload(img?.mime, img?.dataBase64);
-        // The name is kept only so the Files page can label the image.
-        const filename = typeof img?.filename === 'string' && img.filename ? img.filename.slice(0, 200) : null;
-        if (normalized) imgs.push(filename ? { ...normalized, filename } : normalized);
       }
 
       // The chat's first message names it (autoTitle). Not `content`: the attachment notes say nothing of what it is about.

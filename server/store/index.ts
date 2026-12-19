@@ -134,6 +134,16 @@ export class Store {
     } catch (err) { this.db.exec('ROLLBACK'); throw err; }
   }
 
+  /** Whether a one-time pass (named in the meta table) has run on this database. */
+  hasRun(pass: string): boolean {
+    return this.db.prepare('SELECT 1 FROM meta WHERE key = ?').get(pass) !== undefined;
+  }
+
+  /** Records that a one-time pass has run, so it never runs again. */
+  markRun(pass: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(pass, String(Date.now()));
+  }
+
   /** Cheap liveness probe of the database, for /readyz. */
   ping(): boolean {
     return this.db.prepare('SELECT 1 AS ok').get()!.ok === 1;
