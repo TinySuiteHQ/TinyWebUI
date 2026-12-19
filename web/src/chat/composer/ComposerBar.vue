@@ -1,9 +1,11 @@
 <script setup lang="ts">
 /**
- * The bar under a message box: the + (attach files, switch tools), the model
- * chip (which model answers, how hard it thinks) and, in the slot, the box's
- * own buttons. Shared by the composer and a question edited in place; `lane`
- * says whose staging list a picked file joins.
+ * The bar under a message box, one control per job: the paperclip (what goes
+ * with the message), Tools (what the model may use, with how many are on),
+ * the model chip (which model answers, how hard it thinks) and, in the slot,
+ * the box's own buttons. Shared by the composer and a question edited in
+ * place; `lane` says whose staging list a picked file joins, and `tools`
+ * false leaves the switches out of an edit, where they do not belong.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { FEATURE } from '../../../../shared/features.ts';
@@ -15,13 +17,14 @@ import { useAttachments, isLongPaste, DOC_ACCEPT, type Lane } from '../../stores
 import { usePanels, PANEL } from '../../stores/panels.ts';
 import Icon from '../../ui/Icon.vue';
 import Popover from '../../ui/Popover.vue';
+import AttachMenu from './AttachMenu.vue';
 import ToolsMenu from './ToolsMenu.vue';
 import ModelMenu from './ModelMenu.vue';
 import LibraryDialog from './LibraryDialog.vue';
 import CameraDialog from './CameraDialog.vue';
 import { levelName } from './levels.ts';
 
-const props = withDefaults(defineProps<{ lane?: Lane, centred?: boolean }>(), { lane: 'compose', centred: false });
+const props = withDefaults(defineProps<{ lane?: Lane, centred?: boolean, tools?: boolean }>(), { lane: 'compose', centred: false, tools: true });
 const session = useSession();
 const config = useConfig();
 const chat = useChat();
@@ -33,17 +36,37 @@ const docInput = ref<HTMLInputElement>();
 const imageInput = ref<HTMLInputElement>();
 const cameraInput = ref<HTMLInputElement>();
 const attachBtn = ref<HTMLButtonElement>();
+const toolsBtn = ref<HTMLButtonElement>();
 const modelBtn = ref<HTMLButtonElement>();
 const popover = ref<InstanceType<typeof Popover>>();
-const menu = ref<'tools' | 'model' | null>(null);
+type Menu = 'attach' | 'tools' | 'model';
+const menu = ref<Menu | null>(null);
+/** The button that opened each menu: where a click outside is judged from, and where focus goes back. */
+const opener = (m: Menu | null) => (m === 'attach' ? attachBtn.value : m === 'tools' ? toolsBtn.value : m === 'model' ? modelBtn.value : undefined);
 const library = ref(false);
 const camera = ref(false);
 // The composer's own elements keep their ids (themes rely on #status); a copy in a message has none.
 const main = computed(() => props.lane === 'compose');
 
-// The + opens attach and tools; with neither there is nothing in it.
-const showAttach = computed(() => session.can(FEATURE.ATTACHMENTS) || session.can(FEATURE.IMAGES) || session.can(FEATURE.TOOLS));
-const picker = computed(() => session.can(FEATURE.MODEL_PICKER));
+const showAttach = computed(() => session.can(FEATURE.ATTACHMENTS) || session.can(FEATURE.IMAGES));
+const showTools = computed(() => props.tools && session.can(FEATURE.TOOLS));
+/** How many tools are on, across the built-ins and every server not switched off. */
+const toolsOn = computed(() => {
+  const t = config.tools;
+  if (!t) return null;
+  return t.internal.filter((x) => !x.disabled).length
+    + t.servers.filter((s) => s.status !== 'disabled').flatMap((s) => s.tools).filter((x) => !x.disabled).length;
+});
+// The chip opens a menu only when the menu would change something: another
+// model to pick, or a thinking level. A menu that opens to say "nothing to
+// pick" is a dead end; then the chip just names the model.
+const somethingToPick = computed(() => {
+  const n = session.me.modelChoices;
+  const locked = !session.personal && config.isLocked('model');
+  const models = !locked && (n == null || n > 1);
+  return models || (session.me.thinking?.choices.length ?? 0) > 1;
+});
+const picker = computed(() => session.can(FEATURE.MODEL_PICKER) && somethingToPick.value);
 // The provider's own default asks for nothing, so the chip claims nothing.
 const thinkTag = computed(() => {
   const level = session.thinkingPick;
@@ -83,17 +106,16 @@ function takePhoto() {
   else camera.value = true;
 }
 
-function toggleMenu(which: 'tools' | 'model') { menu.value = menu.value === which ? null : which; }
+function toggleMenu(which: Menu) { menu.value = menu.value === which ? null : which; }
 function closeMenu(refocus = false) {
-  const btn = menu.value === 'tools' ? attachBtn.value : modelBtn.value;
+  const btn = opener(menu.value);
   menu.value = null;
   if (refocus) btn?.focus();
 }
 function onDocPointer(e: PointerEvent) {
   if (!menu.value) return;
   const t = e.target as Node;
-  const btn = menu.value === 'tools' ? attachBtn.value : modelBtn.value;
-  if (!popover.value?.el?.contains(t) && !btn?.contains(t)) closeMenu();
+  if (!popover.value?.el?.contains(t) && !opener(menu.value)?.contains(t)) closeMenu();
 }
 function onDocKey(e: KeyboardEvent) {
   // Escape closes the open menu first; only then does it reach the box (or the page).
@@ -117,15 +139,20 @@ defineExpose({ stageAll, onPaste });
   <input ref="imageInput" type="file" multiple hidden accept="image/*" @change="onPicked">
   <input ref="cameraInput" type="file" hidden accept="image/*" capture="environment" @change="onPicked">
   <div class="composer-bar">
-    <button v-if="showAttach" :id="main ? 'attach' : undefined" ref="attachBtn" type="button" class="icon-btn composer-attach" title="Attach files and tools"
-            aria-label="Attach files and tools" aria-haspopup="menu" :aria-expanded="menu === 'tools'" @click="toggleMenu('tools')">
-      <Icon name="plus" />
+    <button v-if="showAttach" :id="main ? 'attach' : undefined" ref="attachBtn" type="button" class="icon-btn composer-attach" title="Attach files"
+            aria-label="Attach files" aria-haspopup="menu" :aria-expanded="menu === 'attach'" @click="toggleMenu('attach')">
+      <Icon name="paperclip" />
+    </button>
+    <button v-if="showTools" :id="main ? 'toolsBtn' : undefined" ref="toolsBtn" type="button" class="composer-tools"
+            :title="toolsOn == null ? 'Tools' : `Tools: ${toolsOn} on`" aria-haspopup="menu" :aria-expanded="menu === 'tools'" @click="toggleMenu('tools')">
+      <Icon name="sliders" /><span>Tools</span>
+      <span v-if="toolsOn" class="composer-tools-count" aria-hidden="true">{{ toolsOn }}</span>
     </button>
     <span class="grow" />
     <!-- The chip still says which model answers when it cannot switch; it just stops being a menu. -->
     <!-- Tiny with a model its settings fix: nothing to pick, so no chip. -->
     <button v-if="!(chat.messenger && assistant.model)" :id="main ? 'modelBtn' : undefined" ref="modelBtn" type="button" class="model-chip composer-model" :class="{ static: !picker }" :disabled="!picker"
-            aria-haspopup="menu" :aria-expanded="menu === 'model'" title="Switch model" @click="toggleMenu('model')">
+            :aria-haspopup="picker ? 'menu' : undefined" :aria-expanded="picker ? menu === 'model' : undefined" :title="picker ? 'Switch model' : 'The model that answers'" @click="toggleMenu('model')">
       <span :id="main ? 'status' : undefined" class="composer-status" :role="main ? 'status' : undefined" :aria-live="main ? 'polite' : undefined">{{ config.status }}</span>
       <span v-if="thinkTag" class="think-tag" :class="{ off: thinkTag === 'off' }" :title="`Thinking: ${levelName(thinkTag)}`">
         {{ levelName(thinkTag) }}
@@ -134,10 +161,10 @@ defineExpose({ stageAll, onPaste });
     </button>
     <slot />
   </div>
-  <Popover v-if="menu" ref="popover" :side="menu === 'tools' ? 'left' : 'right'" :centred="centred">
-    <ToolsMenu v-if="menu === 'tools'" @pick-docs="closeMenu(); docInput?.click()" @pick-images="closeMenu(); imageInput?.click()"
-               @take-photo="closeMenu(); takePhoto()" @library="closeMenu(); library = true"
-               @manage="closeMenu(); panels.openPanel(PANEL.MCP)" @close="closeMenu()" />
+  <Popover v-if="menu" ref="popover" :side="menu === 'model' ? 'right' : 'left'" :centred="centred">
+    <AttachMenu v-if="menu === 'attach'" @pick-docs="closeMenu(); docInput?.click()" @pick-images="closeMenu(); imageInput?.click()"
+                @take-photo="closeMenu(); takePhoto()" @library="closeMenu(); library = true" />
+    <ToolsMenu v-else-if="menu === 'tools'" @manage="closeMenu(); panels.openPanel(PANEL.MCP)" @close="closeMenu()" />
     <ModelMenu v-else @close="closeMenu()" />
   </Popover>
   <LibraryDialog v-if="library" :lane="lane" @close="library = false" />

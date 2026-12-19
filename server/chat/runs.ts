@@ -4,7 +4,8 @@ import { runChat } from './llm.ts';
 import { effectiveConfig, findEntry, thinkingFor, usesTools } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
 import { logger } from '../log.ts';
-import { EVENT } from '../../shared/events.ts';
+import { EVENT, ERROR_KIND } from '../../shared/events.ts';
+import { ConnectionError } from '../harness/provider.ts';
 import { AUX_KIND, CORPUS, type Store } from '../store/index.ts';
 import { writeTitle } from '../harness/title.ts';
 import type { ChatRow, QuestionStatus } from '../store/chats.ts';
@@ -275,7 +276,9 @@ export function createRuns(app: RunsApp) {
           }
         });
       } catch (err) {
-        emit({ type: EVENT.ERROR, error: run.ac.signal.aborted ? 'Stopped.' : err.message });
+        emit(run.ac.signal.aborted ? { type: EVENT.ERROR, error: 'Stopped.', kind: ERROR_KIND.STOPPED }
+          : err instanceof ConnectionError ? { type: EVENT.ERROR, error: err.message, detail: err.detail, kind: ERROR_KIND.CONNECTION }
+            : { type: EVENT.ERROR, error: err.message });
       } finally {
         // A title still on its way gets a moment, so it lands in this stream;
         // never after a stop, which should end at once. Later, the sidebar's poll picks it up.
@@ -299,9 +302,12 @@ export function createRuns(app: RunsApp) {
           // (already checked by its route) is the one the follow-up was sent under.
           start({ chat, tools, model: store.chats.byId(chat.id)?.model ?? model, lead: next.content, instructions, thinking, role });
         }
+        // What an automation's record keeps: the error with what lay under it, as nobody watched it happen.
+        const failed = run.events.find((event) => event.type === EVENT.ERROR);
+        const why = failed && [failed.error, failed.detail].filter(Boolean).join(': ');
         try { onFinish?.({
           ok,
-          error: (run.events.find((event) => event.type === EVENT.ERROR)?.error as string | undefined) || (run.ac.signal.aborted ? 'Stopped.' : null),
+          error: (why as string | undefined) || (run.ac.signal.aborted ? 'Stopped.' : null),
           result: store.messages.list(chat.id).slice(run.baseCount).filter((m) => m.role === 'assistant').at(-1)?.content || ''
         }); } catch { /* a run observer cannot disrupt chat teardown */ }
         for (const sub of run.subs) { try { sub.end(); } catch { /* already gone */ } }

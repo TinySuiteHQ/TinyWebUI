@@ -7,7 +7,7 @@
  * dropped or added there go along only when it is resubmitted.
  */
 import { computed, nextTick, ref } from 'vue';
-import { isUploading, type UserItem, type Img } from '../../model/turn_model.ts';
+import { isUploading, retryPayload, wireImage, type UserItem, type Img } from '../../model/turn_model.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useViewer, type ViewItem } from '../../stores/viewer.ts';
 import Icon from '../../ui/Icon.vue';
@@ -37,7 +37,6 @@ const copied = ref(false);
 
 const src = (img: Img) => `data:${img.mime};base64,${img.dataBase64 ?? img.data}`;
 const rows = computed(() => Math.min(12, text.value.split('\n').length + 1));
-const wire = (img: Img) => ({ mime: img.mime, data: img.data ?? img.dataBase64 });
 // Opens in the app's viewer, stepping through this message's other files.
 const viewer = useViewer();
 function view(kind: 'doc' | 'image', i: number) {
@@ -71,7 +70,7 @@ async function save() {
       message: next,
       documentIds: docs.filter((d) => keptDocs.value.has(d.id)).map((d) => d.id),
       removeDocumentIds: docs.filter((d) => !keptDocs.value.has(d.id)).map((d) => d.id),
-      images: images.filter((_, i) => keptImages.value.has(i)).map(wire)
+      images: images.filter((_, i) => keptImages.value.has(i)).map(wireImage)
     }
   });
   if (confirmed) chat.beginEdit(null);
@@ -79,9 +78,9 @@ async function save() {
 
 // Retry means "this question again", with every attachment it was asked with.
 function retry() {
-  const { seq, text: message, docs, images } = props.item;
+  const { seq } = props.item;
   if (seq == null) return;
-  chat.askAction({ kind: 'retry', itemId: props.item.id, seq, payload: { seq, message, documentIds: docs.map((d) => d.id), images: images.map(wire) } });
+  chat.askAction({ kind: 'retry', itemId: props.item.id, seq, payload: retryPayload({ ...props.item, seq }) });
 }
 function fork() { if (props.item.seq != null) chat.askAction({ kind: 'fork', itemId: props.item.id, seq: props.item.seq, at: 'question' }); }
 function remove() { if (props.item.seq != null) chat.askAction({ kind: 'delete-question', itemId: props.item.id, seq: props.item.seq }); }
@@ -129,7 +128,7 @@ function onKey(e: KeyboardEvent) {
       </div>
       <AttachmentTray lane="edit" />
       <textarea ref="area" v-model="text" class="composer-input" :rows="rows" aria-label="Edit question" @keydown="onKey" @paste="bar?.onPaste($event)" />
-      <ComposerBar ref="bar" lane="edit">
+      <ComposerBar ref="bar" lane="edit" :tools="false">
         <button type="button" class="edit-cancel" @click="cancel">Cancel</button>
         <button type="submit" class="primary composer-send" :disabled="!text.trim()" aria-label="Resubmit" title="Resubmit (Enter)">
           <Icon name="send" />
@@ -140,7 +139,7 @@ function onKey(e: KeyboardEvent) {
     <div v-if="item.seq != null && !editing" class="msg-tools">
       <button v-if="messenger" type="button" class="icon-btn" title="Reply to this message" aria-label="Reply" @click="reply">
         <Icon name="reply" size="1rem" /></button>
-      <button type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy question'" aria-label="Copy question" @click="copy">
+      <button type="button" class="icon-btn act-main" :title="copied ? 'Copied' : 'Copy question'" aria-label="Copy question" @click="copy">
         <Icon :name="copied ? 'check' : 'copy'" size="1rem" /></button>
       <template v-if="!messenger">
       <button type="button" class="icon-btn" title="Edit: rewrite this question and answer it again" aria-label="Edit question"
@@ -149,7 +148,7 @@ function onKey(e: KeyboardEvent) {
               :disabled="chat.busy" @click="retry"><Icon name="retry" size="1rem" /></button>
       <button type="button" class="icon-btn" title="Fork: a new chat from here, listed under this one" aria-label="Fork from this question"
               :disabled="chat.busy" @click="fork"><Icon name="fork" size="1rem" /></button>
-      <button type="button" class="icon-btn" title="Delete this question and everything after it" aria-label="Delete question"
+      <button type="button" class="icon-btn act-danger" title="Delete this question and everything after it" aria-label="Delete question"
               :disabled="chat.busy" @click="remove"><Icon name="trash" size="1rem" /></button>
       </template>
     </div>

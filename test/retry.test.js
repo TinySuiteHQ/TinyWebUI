@@ -8,6 +8,7 @@ import { join } from 'node:path';
 
 import { Store } from '../server/store/index.ts';
 import { runChat } from '../server/chat/llm.ts';
+import { ConnectionError } from '../server/harness/provider.ts';
 
 /** A provider that fails `failures` times with `status`, then answers. */
 function flaky({ failures, status, retryAfter }) {
@@ -56,7 +57,7 @@ async function run(cfg, chatId, store) {
       signal: new AbortController().signal
     });
   } catch (err) {
-    events.push({ type: 'error', error: err.message });
+    events.push({ type: 'error', error: err.message, detail: err.detail, connection: err instanceof ConnectionError });
   }
   return events;
 }
@@ -110,7 +111,12 @@ test('a pinned provider is released only after the retries are spent', async () 
 
   const notices = events.filter((e) => e.type === 'notice').map((e) => e.text);
   assert.ok(notices.some((n) => /releasing the provider pin/.test(n)));
-  assert.ok(events.some((e) => e.type === 'error'), 'and it still reports failure when that fails too');
+  const failed = events.find((e) => e.type === 'error');
+  assert.ok(failed, 'and it still reports failure when that fails too');
+  assert.equal(failed.connection, true, 'as the model being unavailable, in words');
+  assert.equal(failed.error, 'm is unavailable right now');
+  assert.match(failed.detail, /^429 /, 'with what the provider said kept as its detail');
+  assert.ok(events.filter((e) => e.type === 'notice' && /retrying/.test(e.text)).every((e) => e.retry?.attempt >= 1), 'each retry says which try it is');
   srv.close();
 });
 

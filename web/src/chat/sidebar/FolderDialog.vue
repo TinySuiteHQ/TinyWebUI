@@ -116,13 +116,18 @@ async function submit() {
   }
 }
 
+// Typed or picked and not saved: closing asks first.
+const dirty = computed(() => !saving.value && props.mode !== 'delete' && (name.value.trim() !== (props.folder || '')
+  || prompt.value.trim() !== (props.folder ? chats.prompts[props.folder] || '' : '').trim() || !sameChats.value));
+const modal = ref<InstanceType<typeof Modal>>();
+
 function back() { step.value = 1; error.value = ''; focusStep(); }
 
 onMounted(() => { if (props.mode !== 'delete') focusStep(); });
 </script>
 
 <template>
-  <Modal id="folderDialog" labelledby="folderDialogTitle" :icon="icon" :danger="mode === 'delete'"
+  <Modal id="folderDialog" ref="modal" :dirty="dirty" labelledby="folderDialogTitle" :icon="icon" :danger="mode === 'delete'"
          :title="title" :subtitle="subtitle" @close="emit('close')">
     <form id="folderForm" class="modal-body" @submit.prevent="submit">
       <template v-if="mode === 'delete'">
@@ -189,7 +194,7 @@ onMounted(() => { if (props.mode !== 'delete') focusStep(); });
       <div v-if="error" class="organize-error" role="alert">{{ error }}</div>
       <div class="dialog-actions">
         <button v-if="mode === 'new' && step === 2" type="button" class="dialog-back" @click="back"><Icon name="arrowLeft" /> Back</button>
-        <button type="button" @click="emit('close')">Cancel</button>
+        <button type="button" @click="modal?.requestClose()">Cancel</button>
         <button type="submit" class="primary" :class="{ 'danger-solid': mode === 'delete' }" :disabled="saving">{{ submitLabel }}</button>
       </div>
     </form>

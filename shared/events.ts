@@ -30,3 +30,21 @@ export const EVENT = Object.freeze({
 } as const);
 
 export type EventType = typeof EVENT[keyof typeof EVENT];
+
+/**
+ * On a NOTICE that says a request is being tried again: which try this is.
+ * The page keeps only the newest of these per turn, as one line that counts
+ * up, instead of a stack of them.
+ */
+export type RetryInfo = { attempt: number, of: number };
+
+/**
+ * Why a run failed, on an ERROR, where the page can offer a way out: the
+ * model could not be reached (try again, check its settings), or the person
+ * stopped it (nothing to fix). `detail` carries what went wrong underneath.
+ */
+export const ERROR_KIND = Object.freeze({
+  CONNECTION: 'connection',
+  STOPPED: 'stopped'
+} as const);
+export type ErrorKind = typeof ERROR_KIND[keyof typeof ERROR_KIND];

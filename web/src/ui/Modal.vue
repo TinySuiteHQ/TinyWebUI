@@ -5,17 +5,41 @@
  * title and a line under it, and a close button, over the slot; the slot then
  * holds the body (`.modal-body`) and its `.dialog-actions` footer. Without
  * one, the slot draws everything (the camera, the library, settings).
+ *
+ * While `dirty` (something typed that is not saved), a close asks first, in a
+ * strip under the header: one stray Escape must not throw away a page of
+ * instructions. The dialog's own Cancel asks the same way through
+ * `requestClose()`.
  */
-import { onMounted, ref } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
 import Icon from './Icon.vue';
 
-defineProps<{ labelledby: string, title?: string, subtitle?: string, icon?: string, danger?: boolean }>();
+const props = defineProps<{ labelledby: string, title?: string, subtitle?: string, icon?: string, danger?: boolean, dirty?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const el = ref<HTMLDialogElement>();
+const asking = ref(false);
+const keepEl = ref<HTMLButtonElement>();
+let returnTo: HTMLElement | null = null;
 
 onMounted(() => el.value?.showModal());
+
+function requestClose() {
+  if (!props.dirty) { emit('close'); return; }
+  // A second Escape while asking means "no, keep it".
+  if (asking.value) { keepEditing(); return; }
+  returnTo = document.activeElement instanceof HTMLElement && el.value?.contains(document.activeElement) ? document.activeElement : null;
+  asking.value = true;
+  nextTick(() => keepEl.value?.focus());
+}
+function keepEditing() {
+  asking.value = false;
+  returnTo?.focus();
+  returnTo = null;
+}
 // The native close (Escape) must not also reach the page's Escape handling.
-function onCancel(e: Event) { e.preventDefault(); emit('close'); }
+function onCancel(e: Event) { e.preventDefault(); requestClose(); }
+
+defineExpose({ requestClose });
 </script>
 
 <template>
@@ -26,10 +50,16 @@ function onCancel(e: Event) { e.preventDefault(); emit('close'); }
         <h2 :id="labelledby">{{ title }}</h2>
         <p v-if="subtitle" class="modal-sub">{{ subtitle }}</p>
       </div>
-      <button type="button" class="icon-btn modal-close" aria-label="Close" title="Close" @click="emit('close')">
+      <button type="button" class="icon-btn modal-close" aria-label="Close" title="Close" @click="requestClose">
         <Icon name="x" size="1rem" />
       </button>
     </header>
+    <div v-if="asking" class="modal-discard" role="alert">
+      <span>Discard your changes?</span>
+      <span class="grow" />
+      <button ref="keepEl" type="button" @click="keepEditing">Keep editing</button>
+      <button type="button" class="primary danger-solid" @click="emit('close')">Discard</button>
+    </div>
     <slot />
   </dialog>
 </template>

@@ -9,6 +9,7 @@ import { useAssistant } from '../../stores/assistant.ts';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useChat } from '../../stores/chat.ts';
 import { useUi } from '../../stores/ui.ts';
+import { useAttachments } from '../../stores/attachments.ts';
 import Icon from '../../ui/Icon.vue';
 import QueueBar from './QueueBar.vue';
 import ReplyBar from '../assistant/ReplyBar.vue';
@@ -22,7 +23,11 @@ const ui = useUi();
 const input = ref<HTMLTextAreaElement>();
 const bar = ref<InstanceType<typeof ComposerBar>>();
 
+const attachments = useAttachments();
+
 const stop = computed(() => chat.busy && !chat.draft.trim());
+// Nothing typed and nothing attached: the arrow has nothing to send, and says so by greying out.
+const nothing = computed(() => !chat.busy && !chat.draft.trim() && !attachments.pending.length);
 const sendLabel = computed(() => (stop.value ? 'Stop' : chat.busy ? 'Queue message (Alt+Enter: hold for later)' : 'Send'));
 
 function autosize() {
@@ -54,7 +59,7 @@ onMounted(() => { if (!ui.narrow) input.value?.focus(); });
     <textarea id="input" ref="input" v-model="chat.draft" class="composer-input" rows="1" aria-label="Message"
               :placeholder="chat.busy ? 'Add a message to this turn…' : chat.messenger ? `Message ${assistants.name}…` : 'Ask anything…'" @keydown="onKey" @paste="bar?.onPaste($event)" />
     <ComposerBar ref="bar" :centred="chat.empty">
-      <button id="send" class="primary composer-send" type="submit" :class="{ stop }" :aria-label="sendLabel"
+      <button id="send" class="primary composer-send" type="submit" :class="{ stop }" :disabled="nothing" :aria-label="sendLabel"
               :title="chat.busy && !stop ? 'Enter: next step · Alt+Enter: hold for later' : ''">
         <Icon :name="stop ? 'stop' : 'send'" />
       </button>

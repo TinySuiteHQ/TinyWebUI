@@ -12,7 +12,7 @@
  * folded behind a row once there is an answer. What needs the person -- an
  * approval, a question -- is pending, and never hidden.
  */
-import { EVENT, type EventType } from '../../../shared/events.ts';
+import { EVENT, type EventType, type ErrorKind, type RetryInfo } from '../../../shared/events.ts';
 import { ORIGIN } from '../../../shared/origins.ts';
 import { splitAttachmentNotes } from '../../../shared/attachment_note.ts';
 import type { RawUsage } from '../../../shared/usage.ts';
@@ -23,6 +23,8 @@ import { splitReplyNote, type ReplyRef } from '../../../shared/assistant.ts';
 export type Doc = { id: string, filename: string, char_len: number };
 /** Freshly staged images carry `dataBase64`; replayed ones the stored `data`. */
 export type Img = { filename?: string, mime: string, data?: string, dataBase64?: string };
+/** An image as a request carries it. */
+export const wireImage = (img: Img) => ({ mime: img.mime, data: img.data ?? img.dataBase64 });
 export type QueueItem = { id: string, kind: string, content: string };
 export type Task = { id?: string, title: string, status: string };
 export type AutomationOrigin = { type: string, name?: string, trigger?: string, cron?: string, timezone?: string, prompt?: string };
@@ -73,7 +75,13 @@ export type Turn = {
   pending: Pending[],
   /** Files the turn's tools made (create_file, generate_image), shown under the answer. */
   outputs: OutputRef[],
-  notices: string[], errors: string[],
+  notices: string[], errors: TurnError[],
+  /**
+   * The request is being tried again: the newest such notice, standing in for
+   * all of them (one line that counts up), until the model answers or the
+   * turn fails. Live only, as notices are.
+   */
+  retrying: (RetryInfo & { text: string }) | null,
   usage: RawUsage[],
   startedAt: number | null, finishedAt: number | null,
   done: boolean
@@ -85,11 +93,18 @@ export type Turn = {
 export type Reactions = { assistant?: string, user?: string };
 /** `at`: when it was sent (ms), or null for an old row that never recorded one. */
 export type UserItem = { kind: 'user', id: string, seq: number | null, text: string, docs: Doc[], images: Img[], reply: ReplyRef | null, reactions: Reactions, at: number | null };
+/** Asking a question again, with every attachment it was asked with: what a retry sends. */
+export function retryPayload(q: UserItem & { seq: number }) {
+  return { seq: q.seq, message: q.text, documentIds: q.docs.map((d) => d.id), images: q.images.map(wireImage) };
+}
 export type Item =
   | UserItem
   | { kind: 'automation', id: string, seq: number | null, origin: AutomationOrigin, at: number | null }
   | Turn
   | { kind: 'error', id: string, text: string };
+
+/** Why a turn failed; `kind` says what the person can do about it, `detail` what lay under it. */
+export type TurnError = { text: string, detail?: string, kind?: ErrorKind };
 
 export type Model = {
   items: Item[],
@@ -143,7 +158,7 @@ export function statusOf(name: string, args?: unknown): string {
 function startTurn(m: Model, now: number): Turn {
   const turn: Turn = {
     kind: 'turn', id: nextId(m, 't'), status: 'Thinking…', activity: [], answer: '', answerAt: 0, replied: false, shot: null, answeredAt: null, pending: [], outputs: [],
-    notices: [], errors: [], usage: [], startedAt: m.replaying ? null : now, finishedAt: null, done: false
+    notices: [], errors: [], retrying: null, usage: [], startedAt: m.replaying ? null : now, finishedAt: null, done: false
   };
   m.items.push(turn);
   m.cur = turn;
@@ -186,6 +201,7 @@ export function finishTurn(m: Model, now = Date.now()) {
   const turn = m.cur;
   if (!turn) return;
   turn.status = null;
+  turn.retrying = null;
   turn.done = true;
   turn.pending = [];
   if (!m.replaying) turn.finishedAt = now;
@@ -206,7 +222,7 @@ export function beginTurn(m: Model, now = Date.now()): Turn {
 
 /** An error with no turn to belong to (opening a chat failed, a send was refused). */
 export function addError(m: Model, text: string) {
-  if (m.cur) m.cur.errors.push(text);
+  if (m.cur) m.cur.errors.push({ text });
   else m.items.push({ kind: 'error', id: nextId(m, 'e'), text });
 }
 
@@ -363,14 +379,36 @@ const HANDLERS: Record<EventType, Handler> = {
     const turn = turnOf(m, now);
     endThought(m, now);
     demote(m, turn);
+    const retry = ev.retry as RetryInfo | undefined;
+    if (retry) {
+      turn.retrying = { text: String(ev.text ?? ''), attempt: Number(retry.attempt) || 1, of: Number(retry.of) || 1 };
+      turn.status = RECONNECTING;
+      return;
+    }
     turn.notices.push(String(ev.text ?? ''));
   },
-  [EVENT.ERROR]: (m, ev, now) => { turnOf(m, now).errors.push(String(ev.error ?? 'failed')); },
+  [EVENT.ERROR]: (m, ev, now) => {
+    const turn = turnOf(m, now);
+    turn.errors.push({
+      text: String(ev.error ?? 'failed'),
+      ...(ev.detail ? { detail: String(ev.detail) } : {}),
+      ...(ev.kind ? { kind: ev.kind as ErrorKind } : {})
+    });
+  },
   // The server already has the messages; the stream's end settles the turn.
   [EVENT.DONE]: () => {}
 };
 
+// What says the model was reached after all, ending a run of retries.
+const REACHED = new Set<string>([EVENT.REASONING, EVENT.TEXT, EVENT.REPLY, EVENT.TOOL_CALL, EVENT.USAGE, EVENT.ERROR, EVENT.DONE]);
+const RECONNECTING = 'Reconnecting…';
+
 export function applyEvent(m: Model, ev: StreamEvent, now = Date.now()) {
+  const turn = m.cur;
+  if (turn?.retrying && REACHED.has(ev.type)) {
+    turn.retrying = null;
+    if (turn.status === RECONNECTING) turn.status = 'Thinking…';
+  }
   const handle = HANDLERS[ev.type as EventType];
   if (handle) handle(m, ev, now);
 }

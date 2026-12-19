@@ -17,7 +17,7 @@ import { repairToolHistory } from '../harness/history.ts';
 import { checkpointSource, checkpointSection, summarize } from '../harness/checkpoint.ts';
 import { harnessBlock, budgetFooter } from '../harness/prompt.ts';
 import { isOpenRouter, post, streamChunks, retryDelay, sleep, STREAM_RETRIES, StreamError } from '../harness/provider.ts';
-import { EVENT } from '../../shared/events.ts';
+import { EVENT, type RetryInfo } from '../../shared/events.ts';
 import {
   digest, planEpoch, applyEpoch, planWindow, windowRows, estimateTokens, estimateToolTokens
 } from './compact.ts';
@@ -426,7 +426,10 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
         throw new Error(`The model's reply broke off part-way (${err.message}).`
           + (content ? ' Retry to run this round again.' : ''));
       }
-      emit({ type: EVENT.NOTICE, text: `Reply stream failed (${err.message}) — retrying the round (${attempt + 1}/${STREAM_RETRIES}).` });
+      emit({
+        type: EVENT.NOTICE, text: `Reply stream failed (${err.message}) — retrying the round (${attempt + 1}/${STREAM_RETRIES}).`,
+        retry: { attempt: attempt + 1, of: STREAM_RETRIES } satisfies RetryInfo
+      });
       await sleep(retryDelay(null, attempt + 1), signal);
     }
   }

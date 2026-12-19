@@ -16,6 +16,7 @@ import UsageLine from './UsageLine.vue';
 import OutputCards from './OutputCards.vue';
 import BrowserCard from './BrowserCard.vue';
 import TurnCitations from './TurnCitations.vue';
+import TurnError from './TurnError.vue';
 import ReactionPicker from '../assistant/ReactionPicker.vue';
 import { useAssistant } from '../../stores/assistant.ts';
 import { quoteOf } from '../../../../shared/assistant.ts';
@@ -109,8 +110,12 @@ function onKey(e: KeyboardEvent) {
       <QuestionCard v-else :pending="p" />
     </template>
     <div v-for="(n, i) in turn.notices" :key="`n${i}`" class="notice">{{ n }}</div>
-    <div v-if="turn.answer && answerShown && !editing" class="msg assistant answer" :class="{ final: turn.done, streaming: !turn.done }"
+    <!-- Every retry is this one line, counting up; what each one hit is its tooltip. -->
+    <div v-if="turn.retrying" class="notice retrying" :title="turn.retrying.text">
+      Couldn't reach the model. Trying again ({{ turn.retrying.attempt }} of {{ turn.retrying.of }})…</div>
+    <div v-if="turn.answer && answerShown && !editing" class="msg assistant answer" :class="{ final: turn.done, streaming: !turn.done, signed: !messenger }"
          :data-seq="questionSeq ?? undefined" data-part="answer">
+      <img v-if="!messenger" class="answer-avatar" src="/favicon.svg" alt="" aria-hidden="true">
       <Markdown :text="turn.answer" />
       <span v-if="messenger && myReaction" class="reaction-badge" :title="`You reacted ${myReaction}`">{{ myReaction }}</span>
     </div>
@@ -128,9 +133,9 @@ function onKey(e: KeyboardEvent) {
         <button type="submit" class="primary edit-save" :disabled="!text.trim()">Save</button>
       </div>
     </form>
-    <div v-for="(e, i) in turn.errors" :key="`e${i}`" class="err">{{ e }}</div>
+    <TurnError v-for="(e, i) in turn.errors" :key="`e${i}`" :error="e" :turn-id="turn.id" />
     <div v-if="turn.done && (turn.answer || rounds || stored) && !editing" class="turn-meta">
-      <button v-if="turn.answer" type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy answer'" aria-label="Copy answer" @click="copy">
+      <button v-if="turn.answer" type="button" class="icon-btn act-main" :title="copied ? 'Copied' : 'Copy answer'" aria-label="Copy answer" @click="copy">
         <Icon :name="copied ? 'check' : 'copy'" size="1rem" />
       </button>
       <template v-if="stored && messenger">
@@ -143,7 +148,7 @@ function onKey(e: KeyboardEvent) {
                 :disabled="chat.busy" @click="beginEdit"><Icon name="edit" size="1rem" /></button>
         <button type="button" class="icon-btn" title="Fork: a new chat up to this answer, listed under this one" aria-label="Fork from this answer"
                 :disabled="chat.busy" @click="fork"><Icon name="fork" size="1rem" /></button>
-        <button type="button" class="icon-btn" title="Delete this answer and everything after it" aria-label="Delete answer"
+        <button type="button" class="icon-btn act-danger" title="Delete this answer and everything after it" aria-label="Delete answer"
                 :disabled="chat.busy" @click="remove"><Icon name="trash" size="1rem" /></button>
       </template>
       <UsageLine v-if="rounds && showWork" :raws="turn.usage" :label="rounds > 1 ? `${rounds} rounds` : undefined" />

@@ -154,6 +154,11 @@ async function onPicture() {
 
 /* ---------- load and save ---------- */
 
+// The form as it was opened, to tell whether closing would lose anything.
+const opened = ref('');
+const dirty = computed(() => editable.value && !loading.value && !saving.value && JSON.stringify(toDef()) !== opened.value);
+const modal = ref<InstanceType<typeof Modal>>();
+
 onMounted(async () => {
   try {
     const [found, toolList, models] = await Promise.all([
@@ -167,6 +172,7 @@ onMounted(async () => {
     if (found) fill(found.def);
     else form.color = AVATAR_COLORS[1 + Math.floor(Math.random() * (AVATAR_COLORS.length - 1))]!;
   } catch (err) { error.value = `Could not load it (${err.message})`; }
+  opened.value = JSON.stringify(toDef());
   loading.value = false;
 });
 
@@ -211,7 +217,7 @@ async function exportIt() {
 </script>
 
 <template>
-  <Modal id="assistantDialog" class="assistant-dialog" labelledby="assistantDialogTitle" icon="tiny" :title="title" :subtitle="subtitle" @close="emit('close')">
+  <Modal id="assistantDialog" ref="modal" :dirty="dirty" class="assistant-dialog" labelledby="assistantDialogTitle" icon="tiny" :title="title" :subtitle="subtitle" @close="emit('close')">
     <form class="modal-body assistant-form" @submit.prevent="save">
       <p v-if="loading" class="field-hint">Loading…</p>
       <fieldset v-else :disabled="!editable || saving" class="assistant-fields">
@@ -343,7 +349,7 @@ async function exportIt() {
       <div class="dialog-actions">
         <button v-if="original?.deletable" type="button" class="danger" :disabled="saving" @click="remove">{{ armed ? 'Delete: sure?' : 'Delete' }}</button>
         <button v-if="original" type="button" class="quiet" title="Save it as a file, to keep or to create again elsewhere" @click="exportIt">Export</button>
-        <button type="button" @click="emit('close')">{{ editable ? 'Cancel' : 'Close' }}</button>
+        <button type="button" @click="modal?.requestClose()">{{ editable ? 'Cancel' : 'Close' }}</button>
         <button v-if="editable" type="submit" class="primary" :disabled="saving || loading">{{ id ? 'Save' : 'Create' }}</button>
       </div>
     </form>

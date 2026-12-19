@@ -1,5 +1,5 @@
 /* The provider side of a turn: request shape, prompt caching, retries and the SSE stream. */
-import { EVENT } from '../../shared/events.ts';
+import { EVENT, type RetryInfo } from '../../shared/events.ts';
 import { levelWord } from '../../shared/settings.ts';
 import type {
   CacheDirective, CacheMode, ChatMessage, Chunk, Emit, ProviderConfig, ReasoningReplay, RequestBody, RequestPlan,
@@ -387,7 +387,7 @@ export async function post(cfg: ProviderConfig, plan: RequestPlan, signal: Abort
     // finishing the turn is. Retry elsewhere immediately rather than waiting.
     if (pinned && !relaxed && retries >= RELEASE_PIN_AFTER) {
       relaxed = true;
-      emit({ type: EVENT.NOTICE, text: `${why} — releasing the provider pin (cache will be cold).` });
+      emit({ type: EVENT.NOTICE, text: `${why} — releasing the provider pin (cache will be cold).`, retry: { attempt: retries, of: MAX_RETRIES } satisfies RetryInfo });
       return true;
     }
     if (retries < MAX_RETRIES) {
@@ -395,7 +395,8 @@ export async function post(cfg: ProviderConfig, plan: RequestPlan, signal: Abort
       const wait = retryDelay(res, retries);
       emit({
         type: EVENT.NOTICE,
-        text: `${why} — retrying in ${(wait / 1000).toFixed(1)}s (${retries}/${MAX_RETRIES}).`
+        text: `${why} — retrying in ${(wait / 1000).toFixed(1)}s (${retries}/${MAX_RETRIES}).`,
+        retry: { attempt: retries, of: MAX_RETRIES } satisfies RetryInfo
       });
       await sleep(wait, signal);
       return true;
@@ -435,7 +436,9 @@ export async function post(cfg: ProviderConfig, plan: RequestPlan, signal: Abort
       if (signal?.aborted) throw err;
       const why = waiting.signal.aborted ? (waiting.signal.reason as Error).message : `Network error (${err.message})`;
       if (await backOff(null, why)) continue;
-      throw waiting.signal.aborted ? waiting.signal.reason : err;
+      throw waiting.signal.aborted
+        ? new ConnectionError(cfg, (waiting.signal.reason as Error).message, 'silent')
+        : new ConnectionError(cfg, err.cause?.message ? `${err.message}: ${err.cause.message}` : err.message);
     } finally {
       clearTimeout(waitTimer);
     }
@@ -456,6 +459,7 @@ export async function post(cfg: ProviderConfig, plan: RequestPlan, signal: Abort
 
     if (TRANSIENT.has(res.status)) {
       if (await backOff(res, `Provider returned ${res.status}`)) continue;
+      throw new ConnectionError(cfg, `${res.status} ${res.statusText}: ${text.slice(0, 500)}`, 'refusing');
     }
 
     // A model with no vision support rejects image content with a 4xx rather
@@ -486,6 +490,22 @@ export async function post(cfg: ProviderConfig, plan: RequestPlan, signal: Abort
 export const streamStallMs = () => Number(process.env.TINYWEBUI_STREAM_STALL_MS) || 300_000;
 
 export class StallError extends Error {}
+
+/**
+ * The model could not be reached, with every retry spent: its server is down,
+ * the address is wrong, or it stopped answering. The message names the model
+ * in words a person can act on; `detail` keeps what actually happened.
+ */
+export class ConnectionError extends Error {
+  detail: string;
+  constructor(cfg: { model: string, baseUrl: string }, detail: string, how: 'unreachable' | 'silent' | 'refusing' = 'unreachable') {
+    let where = cfg.baseUrl;
+    try { where = new URL(cfg.baseUrl).host; } catch { /* not a URL: say it as written */ }
+    const name = cfg.model || where;
+    super(how === 'silent' ? `${name} didn't answer` : how === 'refusing' ? `${name} is unavailable right now` : `Couldn't connect to ${name}`);
+    this.detail = `${detail} (${where})`;
+  }
+}
 
 /** One read of the stream, or a StallError once it has been silent for `ms`. */
 async function readOrStall(reader: ReadableStreamDefaultReader<Uint8Array>, ms: number) {
