@@ -57,7 +57,16 @@ const toolsOn = computed(() => {
   return t.internal.filter((x) => !x.disabled).length
     + t.servers.filter((s) => s.status !== 'disabled').flatMap((s) => s.tools).filter((x) => !x.disabled).length;
 });
-const picker = computed(() => session.can(FEATURE.MODEL_PICKER));
+// The chip opens a menu only when the menu would change something: another
+// model to pick, or a thinking level. A menu that opens to say "nothing to
+// pick" is a dead end; then the chip just names the model.
+const somethingToPick = computed(() => {
+  const n = session.me.modelChoices;
+  const locked = !session.personal && config.isLocked('model');
+  const models = !locked && (n == null || n > 1);
+  return models || (session.me.thinking?.choices.length ?? 0) > 1;
+});
+const picker = computed(() => session.can(FEATURE.MODEL_PICKER) && somethingToPick.value);
 // The provider's own default asks for nothing, so the chip claims nothing.
 const thinkTag = computed(() => {
   const level = session.thinkingPick;
@@ -143,7 +152,7 @@ defineExpose({ stageAll, onPaste });
     <!-- The chip still says which model answers when it cannot switch; it just stops being a menu. -->
     <!-- Tiny with a model its settings fix: nothing to pick, so no chip. -->
     <button v-if="!(chat.messenger && assistant.model)" :id="main ? 'modelBtn' : undefined" ref="modelBtn" type="button" class="model-chip composer-model" :class="{ static: !picker }" :disabled="!picker"
-            aria-haspopup="menu" :aria-expanded="menu === 'model'" title="Switch model" @click="toggleMenu('model')">
+            :aria-haspopup="picker ? 'menu' : undefined" :aria-expanded="picker ? menu === 'model' : undefined" :title="picker ? 'Switch model' : 'The model that answers'" @click="toggleMenu('model')">
       <span :id="main ? 'status' : undefined" class="composer-status" :role="main ? 'status' : undefined" :aria-live="main ? 'polite' : undefined">{{ config.status }}</span>
       <span v-if="thinkTag" class="think-tag" :class="{ off: thinkTag === 'off' }" :title="`Thinking: ${levelName(thinkTag)}`">
         {{ levelName(thinkTag) }}

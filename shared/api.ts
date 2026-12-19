@@ -34,6 +34,12 @@ export interface MeReply {
   instructions: string;
   features: string[];
   models: string[] | '*';
+  /**
+   * How many models this person can pick from: a catalog's entries, or the
+   * ids their role is held to. Null when the provider's own list is open
+   * ended (any id can be typed), so there is always something to pick.
+   */
+  modelChoices: number | null;
   model: string | null;
   modelLabel: string | null;
   /** What the admin left on for this model; both default to on. */

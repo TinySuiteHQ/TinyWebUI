@@ -1,5 +1,5 @@
 import { json, readJson } from '../http.ts';
-import { isClosed, findEntry, labelFor, thinkingView, takesImages, usesTools } from '../config/models.ts';
+import { isClosed, enabledEntries, findEntry, labelFor, thinkingView, takesImages, usesTools } from '../config/models.ts';
 import type { ServerResponse } from 'node:http';
 import { modelsFor, customizeFor, fingerprint, passwordProblem, resolveAccess, DEFAULT_ROLE, MIN_PASSWORD_LENGTH } from '../access/policy.ts';
 import {
@@ -69,6 +69,11 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       const chatId = url.searchParams.get('chat');
       const chat = signedIn && chatId && auth.userId !== undefined ? store.chats.get(chatId, auth.userId) : null;
       const model = signedIn ? modelFor(auth.user?.id, auth.role, chat) : null;
+      const allowed = signedIn ? modelsFor(cfg, auth.role) : [];
+      // What the model picker would offer, counted the way /api/models lists it.
+      const modelChoices = !signedIn ? 0
+        : isClosed(cfg) ? enabledEntries(cfg).filter((e) => allowed === '*' || allowed.includes(e.id)).length
+          : allowed === '*' ? null : allowed.length;
       return json(res, 200, {
         authMode: cfg.authMode,
         needsSetup: cfg.authMode === 'multiuser' && store.users.localCount() === 0,
@@ -82,7 +87,8 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
         customize: multiUser() && auth.user && signedIn ? customizeFor(cfg, auth.role) : [],
         instructions: multiUser() && auth.user && signedIn ? store.users.getPrefs(auth.user.id).instructions || '' : '',
         features: [...auth.features],
-        models: signedIn ? modelsFor(cfg, auth.role) : [],
+        models: allowed,
+        modelChoices,
         model,
         modelLabel: signedIn ? labelFor(cfg, model!) : null,
         // What the admin left on for this model; both default to on.

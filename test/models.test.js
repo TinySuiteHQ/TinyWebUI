@@ -52,6 +52,7 @@ test('the picker lists the role\'s catalog entries by label, never provider ids'
   const me = (await alice('/api/auth/me')).data;
   assert.equal(me.model, 'quick');
   assert.equal(me.modelLabel, 'Quick');
+  assert.equal(me.modelChoices, out.models.length, 'the count the chip goes by is what the picker lists');
 });
 
 test('picks outside the catalog or the role are refused', async () => {

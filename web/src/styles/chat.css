@@ -160,6 +160,14 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
 }
 .turn:hover .turn-meta, .turn:focus-within .turn-meta, .turn:last-child .turn-meta { opacity: 1; }
 .turn-meta .icon-btn { width: 1.75rem; height: 1.75rem; }
+/* Under a message the actions are not equals: copying is what people come for,
+   so it keeps the muted ink; the ones that rewrite history (edit, retry, fork)
+   recede a step, and delete stands apart and shows red only when pointed at. */
+.turn-meta .icon-btn, .msg-tools .icon-btn { color: var(--faint); }
+.turn-meta .icon-btn.act-main, .msg-tools .icon-btn.act-main { color: var(--muted); }
+.turn-meta .icon-btn:hover, .msg-tools .icon-btn:hover { color: var(--fg); }
+.icon-btn.act-danger { margin-left: .375rem; }
+.icon-btn.act-danger:hover:not(:disabled) { color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); }
 .turn-meta .usage { font-size: .75rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 @media (hover: none) { .turn-meta { opacity: 1; } }
 

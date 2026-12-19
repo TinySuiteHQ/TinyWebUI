@@ -1092,32 +1092,43 @@ button.attachment-remove:active:not(:disabled) { transform: none; }
 
 /* The conversation minimap: one flat tick per question, vertically centered
    like a scrollbar of turns rather than a list -- the text only exists on
-   hover, so at rest it reads as a mark, not a panel. */
+   hover, so at rest it reads as a mark, not a panel. A long chat's ticks sit
+   in a strip of capped height that scrolls on its own and fades at an end
+   with more beyond it; the tip lives outside the strip, which would clip it. */
 .outline-rail {
   position: absolute; top: 50%; right: .875rem; transform: translateY(-50%);
-  display: flex; flex-direction: column; align-items: flex-end; gap: .3rem;
+  display: flex; flex-direction: column; align-items: flex-end;
 }
 .outline-rail[hidden] { display: none; }
+.outline-strip {
+  display: flex; flex-direction: column; align-items: flex-end; gap: .3rem;
+  max-height: min(24rem, 55dvh); overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: none; padding: .25rem .125rem .25rem .5rem;
+}
+.outline-strip::-webkit-scrollbar { display: none; }
+.outline-strip.more-above { mask-image: linear-gradient(to bottom, transparent, #000 2rem); }
+.outline-strip.more-below { mask-image: linear-gradient(to top, transparent, #000 2rem); }
+.outline-strip.more-above.more-below { mask-image: linear-gradient(to bottom, transparent, #000 2rem, #000 calc(100% - 2rem), transparent); }
 .outline-tick {
-  position: relative; background: none; border: none; padding: .2rem 0; margin: 0;
+  flex: none; position: relative; background: none; border: none; padding: .2rem 0; margin: 0;
   cursor: pointer; display: flex; align-items: center; justify-content: flex-end;
 }
 .outline-tick .bar {
   width: 1.125rem; height: 2px; background: var(--line); border-radius: var(--r-xs);
   transition: background .1s, width .1s;
 }
+/* Where the reader is: darker and longer, so the strip reads as a position, not just a count. */
+.outline-tick.here .bar { background: var(--faint); width: 1.375rem; }
 .outline-tick:hover .bar, .outline-tick:focus-visible .bar {
   background: var(--accent); width: 1.5rem;
 }
-.outline-tick .tip {
-  position: absolute; right: 100%; top: 50%; transform: translateY(-50%);
-  margin-right: .5rem; border: 1px solid var(--line); border-radius: var(--r-sm);
+.outline-tip {
+  position: absolute; right: 100%; transform: translateY(-50%);
+  margin-right: .25rem; border: 1px solid var(--line); border-radius: var(--r-sm);
   background: var(--panel); color: var(--fg); font-size: var(--fs-small);
   padding: .3rem .55rem; white-space: nowrap; max-width: 16rem;
-  overflow: hidden; text-overflow: ellipsis;
-  opacity: 0; pointer-events: none; transition: opacity .1s;
+  overflow: hidden; text-overflow: ellipsis; pointer-events: none;
 }
-.outline-tick:hover .tip, .outline-tick:focus-visible .tip { opacity: 1; }
 /* Narrower than the measure plus a margin, the ticks would sit on the ends of
    the lines (and catch taps meant for the text). After the rules above, or
    their display:flex wins. */
@@ -1328,7 +1339,7 @@ button.nav-item:active:not(:disabled) { transform: none; }
    separates the groups, so the heading itself need not shout. */
 .side-label {
   display: flex; align-items: center; justify-content: space-between; gap: .5rem;
-  padding: 1.25rem .25rem .375rem .5rem; color: var(--muted); font-size: var(--fs-meta); font-weight: 550;
+  padding: 1.25rem .25rem .375rem .5rem; color: var(--faint); font-size: var(--fs-meta); font-weight: 400;
 }
 .side-label .icon-btn { width: 1.75rem; height: 1.75rem; margin: -.375rem 0; }
 .side-label .ic { width: 1.125rem; height: 1.125rem; }
@@ -1418,6 +1429,9 @@ footer { padding: .25rem 1rem 1rem; }
   min-width: 1.125rem; padding: .125rem .3125rem; border-radius: var(--r-pill);
   background: var(--accent-soft); color: var(--muted); font-size: .75rem; font-variant-numeric: tabular-nums; text-align: center;
 }
+/* A narrow column has room for the model's name or the count, not both: the
+   name says something the button's title cannot, so the count gives way. */
+@container (max-width: 480px) { .composer-tools-count { display: none; } }
 /* A thumb needs more than a mouse: the bar's buttons grow to a full tap target. */
 @media (pointer: coarse) {
   .composer .composer-bar > button { height: 2.75rem; }
@@ -1429,6 +1443,9 @@ footer { padding: .25rem 1rem 1rem; }
   overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0;
 }
 .model-chip:empty { display: none; }
+/* Nothing to pick: the chip only names the model, so it drops what makes it look pressable. */
+.composer-model.model-chip.static:disabled { opacity: 1; cursor: default; border-color: transparent; background: none; color: var(--muted); }
+.composer-model.static .chev { display: none; }
 .composer-send { width: 2.125rem; min-width: 0; padding: 0; border-radius: var(--r-pill); }
 .composer-send.stop, .composer-send.stop:hover { background: var(--fg); color: var(--bg); border-color: var(--fg); }
 /* Nothing to send: a grey disc, not a faded black one. */
@@ -1547,7 +1564,9 @@ button.pop-item:active:not(:disabled) { transform: none; }
 .pop-label { padding: .5rem .5rem .25rem; color: var(--faint); font-size: var(--fs-meta); font-weight: 500; }
 .pop-note { padding: .5rem; color: var(--muted); font-size: var(--fs-meta); }
 .pop-warn { margin: .125rem .25rem .25rem; border-radius: var(--r-sm); background: var(--panel); color: var(--fg); }
-.pop-foot { color: var(--muted); font-size: var(--fs-meta); margin-top: .25rem; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-sm) var(--r-sm); }
+.pop-foot { color: var(--faint); font-size: var(--fs-meta); margin-top: .25rem; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-sm) var(--r-sm); }
+.pop-foot:hover { color: var(--fg); }
+.pop-foot-go { margin-left: auto; }
 .pop-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pop-meta { color: var(--faint); font-size: var(--fs-meta); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 
@@ -1903,7 +1922,7 @@ button.files-chat-link:active:not(:disabled) { transform: none; }
 .side-new {
   display: flex; align-items: center; gap: .5rem; width: 100%; min-height: 2.375rem; padding: .375rem .625rem;
   border: 0; border-radius: .625rem; background: color-mix(in srgb, var(--fg) 7%, var(--panel));
-  color: var(--fg); font-size: var(--fs-small); font-weight: 550; text-align: left;
+  color: var(--fg); font-size: var(--fs-small); font-weight: 500; text-align: left;
 }
 .side-new:hover { background: color-mix(in srgb, var(--fg) 11%, var(--panel)); }
 .side-new .ic { width: 1.125rem; height: 1.125rem; color: var(--muted); }
@@ -1914,10 +1933,10 @@ button.files-chat-link:active:not(:disabled) { transform: none; }
 .side-tab {
   flex: 1; min-width: 0; display: inline-flex; align-items: center; justify-content: center; gap: .375rem;
   min-height: 2rem; padding: .25rem .5rem; border: 0; border-radius: .5rem; background: none;
-  color: var(--muted); font-size: var(--fs-meta); font-weight: 550; white-space: nowrap;
+  color: var(--muted); font-size: var(--fs-meta); font-weight: 450; white-space: nowrap;
 }
 .side-tab:hover { color: var(--fg); }
-.side-tab.on { background: var(--raise); color: var(--fg); box-shadow: 0 1px 4px rgb(0 0 0 / 8%); }
+.side-tab.on { background: var(--raise); color: var(--fg); font-weight: 500; box-shadow: 0 1px 4px rgb(0 0 0 / 8%); }
 .side-tab .adm-badge { flex: none; }
 button.side-tab:active:not(:disabled), button.side-new:active:not(:disabled) { transform: none; }
 .side-foot {

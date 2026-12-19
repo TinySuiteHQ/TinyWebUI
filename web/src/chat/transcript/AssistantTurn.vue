@@ -135,7 +135,7 @@ function onKey(e: KeyboardEvent) {
     </form>
     <TurnError v-for="(e, i) in turn.errors" :key="`e${i}`" :error="e" :turn-id="turn.id" />
     <div v-if="turn.done && (turn.answer || rounds || stored) && !editing" class="turn-meta">
-      <button v-if="turn.answer" type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy answer'" aria-label="Copy answer" @click="copy">
+      <button v-if="turn.answer" type="button" class="icon-btn act-main" :title="copied ? 'Copied' : 'Copy answer'" aria-label="Copy answer" @click="copy">
         <Icon :name="copied ? 'check' : 'copy'" size="1rem" />
       </button>
       <template v-if="stored && messenger">
@@ -148,7 +148,7 @@ function onKey(e: KeyboardEvent) {
                 :disabled="chat.busy" @click="beginEdit"><Icon name="edit" size="1rem" /></button>
         <button type="button" class="icon-btn" title="Fork: a new chat up to this answer, listed under this one" aria-label="Fork from this answer"
                 :disabled="chat.busy" @click="fork"><Icon name="fork" size="1rem" /></button>
-        <button type="button" class="icon-btn" title="Delete this answer and everything after it" aria-label="Delete answer"
+        <button type="button" class="icon-btn act-danger" title="Delete this answer and everything after it" aria-label="Delete answer"
                 :disabled="chat.busy" @click="remove"><Icon name="trash" size="1rem" /></button>
       </template>
       <UsageLine v-if="rounds && showWork" :raws="turn.usage" :label="rounds > 1 ? `${rounds} rounds` : undefined" />

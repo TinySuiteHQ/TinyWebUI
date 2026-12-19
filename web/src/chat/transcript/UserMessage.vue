@@ -139,7 +139,7 @@ function onKey(e: KeyboardEvent) {
     <div v-if="item.seq != null && !editing" class="msg-tools">
       <button v-if="messenger" type="button" class="icon-btn" title="Reply to this message" aria-label="Reply" @click="reply">
         <Icon name="reply" size="1rem" /></button>
-      <button type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy question'" aria-label="Copy question" @click="copy">
+      <button type="button" class="icon-btn act-main" :title="copied ? 'Copied' : 'Copy question'" aria-label="Copy question" @click="copy">
         <Icon :name="copied ? 'check' : 'copy'" size="1rem" /></button>
       <template v-if="!messenger">
       <button type="button" class="icon-btn" title="Edit: rewrite this question and answer it again" aria-label="Edit question"
@@ -148,7 +148,7 @@ function onKey(e: KeyboardEvent) {
               :disabled="chat.busy" @click="retry"><Icon name="retry" size="1rem" /></button>
       <button type="button" class="icon-btn" title="Fork: a new chat from here, listed under this one" aria-label="Fork from this question"
               :disabled="chat.busy" @click="fork"><Icon name="fork" size="1rem" /></button>
-      <button type="button" class="icon-btn" title="Delete this question and everything after it" aria-label="Delete question"
+      <button type="button" class="icon-btn act-danger" title="Delete this question and everything after it" aria-label="Delete question"
               :disabled="chat.busy" @click="remove"><Icon name="trash" size="1rem" /></button>
       </template>
     </div>

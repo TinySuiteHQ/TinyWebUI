@@ -87,9 +87,11 @@ onMounted(async () => {
             <div v-else-if="!s.tools.length" class="pop-note">No tools</div>
           </div>
         </details>
-        <div v-if="!data.servers.length" class="pop-note">No MCP servers yet. Add them on the MCP page.</div>
       </template>
     </div>
-    <button v-if="session.can(FEATURE.MCP)" type="button" class="pop-item pop-foot" @click="emit('manage')">Manage MCP</button>
+    <!-- The way to more tools, said once and quietly: the switches above are what this menu is for. -->
+    <button v-if="session.can(FEATURE.MCP)" type="button" class="pop-item pop-foot" @click="emit('manage')">
+      {{ data?.servers.length ? 'Manage MCP servers' : 'Add MCP servers' }}<Icon name="chevronRight" size=".875rem" class="pop-foot-go" />
+    </button>
   </template>
 </template>
