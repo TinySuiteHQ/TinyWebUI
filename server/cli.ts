@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { PRESETS, resolveModel, findOnnxFile, sha256File, resolveRetrieval, defaultModelsDir } from './retrieval/embedding.ts';
 import { createConfigSource, DEFAULTS, WRITABLE, configProblems, type ConfigOptions, type McpServers } from './config/config.ts';
 import { REASONING_REPLAY, LEGACY_TAGS, THINKING_CHOICES, THINKING_SEND } from './config/models.ts';
-import { CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS } from '../shared/settings.ts';
+import { CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, TOOL_APPROVALS } from '../shared/settings.ts';
 import {
   validateConfig, fingerprint, featuresFor, modelsFor, resolveAccess, keyClass, passwordProblem,
   FEATURES, BUILTIN_ROLES, ROLE_NAME, roleNames, STATUSES, FILE_ONLY, SECRET_KEYS, CUSTOMIZABLE
@@ -605,7 +605,12 @@ export function configSchema() {
         properties: {
           default: { enum: THINKING_CHOICES, description: "provider: send nothing, so the provider's own default applies (the default)" },
           choices: { type: 'array', items: { enum: THINKING_CHOICES }, uniqueItems: true },
-          send: { enum: THINKING_SEND, description: 'auto: guessed from the endpoint' }
+          send: { enum: THINKING_SEND, description: 'auto: guessed from the endpoint' },
+          values: {
+            type: 'object', additionalProperties: false,
+            description: 'The word sent for a level in place of its own name, as is (e.g. { "off": "disabled" } for DeepSeek).',
+            properties: Object.fromEntries(THINKING_LEVELS.map((l) => [l, { type: 'string', pattern: '^[A-Za-z0-9_-]{1,40}$' }]))
+          }
         }
       },
       extraBody: { type: 'object', description: 'Merged over the global extraBody.' }

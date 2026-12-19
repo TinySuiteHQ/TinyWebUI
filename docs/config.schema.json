@@ -121,9 +121,12 @@
                 "enum": [
                   "provider",
                   "off",
+                  "minimal",
                   "low",
                   "medium",
-                  "high"
+                  "high",
+                  "xhigh",
+                  "max"
                 ],
                 "description": "provider: send nothing, so the provider's own default applies (the default)"
               },
@@ -133,9 +136,12 @@
                   "enum": [
                     "provider",
                     "off",
+                    "minimal",
                     "low",
                     "medium",
-                    "high"
+                    "high",
+                    "xhigh",
+                    "max"
                   ]
                 },
                 "uniqueItems": true
@@ -149,6 +155,41 @@
                   "switch"
                 ],
                 "description": "auto: guessed from the endpoint"
+              },
+              "values": {
+                "type": "object",
+                "additionalProperties": false,
+                "description": "The word sent for a level in place of its own name, as is (e.g. { \"off\": \"disabled\" } for DeepSeek).",
+                "properties": {
+                  "off": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                  },
+                  "minimal": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                  },
+                  "low": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                  },
+                  "medium": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                  },
+                  "high": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                  },
+                  "xhigh": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                  },
+                  "max": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                  }
+                }
               }
             }
           },
@@ -283,9 +324,12 @@
                       "enum": [
                         "provider",
                         "off",
+                        "minimal",
                         "low",
                         "medium",
-                        "high"
+                        "high",
+                        "xhigh",
+                        "max"
                       ],
                       "description": "provider: send nothing, so the provider's own default applies (the default)"
                     },
@@ -295,9 +339,12 @@
                         "enum": [
                           "provider",
                           "off",
+                          "minimal",
                           "low",
                           "medium",
-                          "high"
+                          "high",
+                          "xhigh",
+                          "max"
                         ]
                       },
                       "uniqueItems": true
@@ -311,6 +358,41 @@
                         "switch"
                       ],
                       "description": "auto: guessed from the endpoint"
+                    },
+                    "values": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "description": "The word sent for a level in place of its own name, as is (e.g. { \"off\": \"disabled\" } for DeepSeek).",
+                      "properties": {
+                        "off": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                        },
+                        "minimal": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                        },
+                        "low": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                        },
+                        "medium": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                        },
+                        "high": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                        },
+                        "xhigh": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                        },
+                        "max": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z0-9_-]{1,40}$"
+                        }
+                      }
                     }
                   }
                 },

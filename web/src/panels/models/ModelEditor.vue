@@ -5,7 +5,7 @@
  * defaults for all models, and say what they would inherit.
  */
 import { computed, useId } from 'vue';
-import { CACHE_MODES, CACHE_TTLS, LEVELS, OVERRIDES, REASONING_REPLAY, SECTIONS, SENDS, connectorChoices, pickedLevels, type Draft, type ModelDraft, type OverrideSpec } from '../settings/draft.ts';
+import { CACHE_MODES, CACHE_TTLS, LEVELS, OVERRIDES, REASONING_REPLAY, SECTIONS, SENDS, connectorChoices, ownWord, pickedLevels, sendsWords, type Draft, type ModelDraft, type OverrideSpec } from '../settings/draft.ts';
 
 const props = defineProps<{ draft: Draft, model: ModelDraft, locked: boolean }>();
 const emit = defineEmits<{ remove: [] }>();
@@ -50,6 +50,9 @@ const t = computed(() => props.model.thinking);
 const picked = computed(() => pickedLevels(t.value));
 // "Send it as" matters only once some level is actually sent.
 const sendOff = computed(() => props.locked || picked.value.every((v) => v === 'provider'));
+// The levels that are sent as a word, which this model may rename for its API.
+const worded = computed(() => (sendsWords(t.value.send) ? picked.value.filter((v) => v !== 'provider') : []));
+const levelLabel = (v: string) => LEVELS.find(([l]) => l === v)?.[1] ?? v;
 function togglePick(v: string, on: boolean) {
   const picks = new Set(t.value.picks);
   if (on) picks.add(v); else picks.delete(v);
@@ -158,6 +161,17 @@ function togglePick(v: string, on: boolean) {
                 <span class="switch-track" />
               </span>
               <small v-if="v === model.thinking.level">The default level, always offered.</small>
+            </div>
+          </div>
+        </section>
+        <section v-if="worded.length" class="set-group">
+          <header><h3>What each level sends</h3><p>For an API whose words differ, such as DeepSeek's "disabled" for off. Sent exactly as written.</p></header>
+          <div class="set-grid">
+            <div v-for="v in worded" :key="v">
+              <label :for="fid(`word-${v}`)">{{ levelLabel(v) }}</label>
+              <input :id="fid(`word-${v}`)" v-model="model.thinking.values[v]" type="text" spellcheck="false" autocomplete="off" maxlength="40"
+                     pattern="[A-Za-z0-9_\-]*" :placeholder="ownWord(v)" :disabled="locked">
+              <small>Blank sends "{{ ownWord(v) }}".</small>
             </div>
           </div>
         </section>

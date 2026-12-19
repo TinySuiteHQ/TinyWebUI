@@ -36,13 +36,39 @@ test('each endpoint gets the level in the field it reads', () => {
   assert.equal(refused.reasoning_effort, undefined, 'a refused field stays dropped');
 });
 
+test('the wider scale, and a model\'s own word for a level, reach the API as is', () => {
+  // minimal, xhigh and max go by their own names wherever a word is sent.
+  for (const level of ['minimal', 'xhigh', 'max']) {
+    assert.equal(body({ baseUrl: 'https://api.openai.com/v1', thinkingLevel: level }).reasoning_effort, level);
+    assert.equal(body({ baseUrl: 'https://openrouter.ai/api/v1', thinkingLevel: level }).reasoning.effort, level);
+  }
+  // A budget API gets a budget for each, under its 64k output limit with room to answer.
+  const budgets = ['minimal', 'xhigh', 'max'].map((level) => body({ baseUrl: 'https://api.anthropic.com/v1', thinkingLevel: level }));
+  assert.deepEqual(budgets.map((b) => b.thinking.budget_tokens), [1024, 32768, 49152]);
+  assert.ok(budgets.every((b) => b.max_tokens > b.thinking.budget_tokens && b.max_tokens <= 64000));
+
+  // DeepSeek's words: off is "disabled", and xhigh can be sent as its "max".
+  const deepseek = { model: 'ds', models: [{ id: 'ds', thinking: { default: 'high', choices: ['off', 'high', 'xhigh'], values: { off: 'disabled', xhigh: 'max' } } }] };
+  assert.deepEqual(configProblems(deepseek), []);
+  const off = thinkingFor(deepseek, 'ds', 'off');
+  assert.deepEqual(off, { level: 'off', send: 'auto', value: 'disabled' });
+  assert.equal(body({ baseUrl: 'https://api.deepseek.com/v1', thinkingLevel: off.level, thinkingValue: off.value }).reasoning_effort, 'disabled');
+  assert.equal(thinkingFor(deepseek, 'ds', 'high').value, null, 'a level it does not rename goes by its name');
+  assert.equal(body({ baseUrl: 'https://openrouter.ai/api/v1', thinkingLevel: 'xhigh', thinkingValue: 'max' }).reasoning.effort, 'max');
+
+  const bad = (values) => configProblems({ model: 'ds', models: [{ id: 'ds', thinking: { values } }] }).join();
+  assert.match(bad({ ultra: 'ultra' }), /values\.ultra: not a level/);
+  assert.match(bad({ off: 'two words' }), /values\.off must be the word to send/);
+  assert.match(bad(['disabled']), /values must be an object/);
+});
+
 test('a person gets a level the model offers, else its default; fixed when there is one choice', () => {
   const cfg = { model: 'deep', models: [
     { id: 'deep', thinking: { default: 'medium', choices: ['off', 'medium', 'high'] } },
     { id: 'fixed', thinking: { default: 'high' } },
     { id: 'plain' }
   ] };
-  assert.deepEqual(thinkingFor(cfg, 'deep', 'high'), { level: 'high', send: 'auto' });
+  assert.deepEqual(thinkingFor(cfg, 'deep', 'high'), { level: 'high', send: 'auto', value: null });
   assert.equal(thinkingFor(cfg, 'deep', 'low').level, 'medium', 'a level not offered falls back to the default');
   assert.equal(thinkingFor(cfg, 'deep', 'nonsense').level, 'medium');
   assert.equal(thinkingFor(cfg, 'fixed', 'off').level, 'high');
@@ -54,13 +80,13 @@ test('a person gets a level the model offers, else its default; fixed when there
   assert.deepEqual(thinkingView(open.models[0].thinking), { default: 'provider', choices: ['provider', 'low', 'high'] });
   assert.equal(thinkingFor(open, 'open'), null, 'the default asks for nothing');
   assert.equal(thinkingFor(open, 'open', 'provider'), null);
-  assert.deepEqual(thinkingFor(open, 'open', 'high'), { level: 'high', send: 'auto' });
+  assert.deepEqual(thinkingFor(open, 'open', 'high'), { level: 'high', send: 'auto', value: null });
   assert.equal(thinkingView(open.models[1].thinking), null, 'only the provider default: nothing to pick or send');
   assert.equal(thinkingView({ default: 'provider' }), null);
   assert.equal(thinkingView(open.models[2].thinking).default, 'medium', 'without provider among the choices, medium is the fallback');
   assert.deepEqual(configProblems({ models: [{ id: 'p', thinking: { default: 'provider', choices: ['provider', 'high'] } }] }), []);
 
-  const errs = configProblems({ models: [{ id: 'a', thinking: { default: 'max', choices: ['low', 'huge'], send: 'smoke', budget: 1 } }, { id: 'b', thinking: { default: 'high', choices: ['low'] } }] }).join('\n');
+  const errs = configProblems({ models: [{ id: 'a', thinking: { default: 'extreme', choices: ['low', 'huge'], send: 'smoke', budget: 1 } }, { id: 'b', thinking: { default: 'high', choices: ['low'] } }] }).join('\n');
   for (const needle of ['thinking.default must be', 'thinking.choices must be', 'thinking.send must be', 'thinking.budget is not', '"high" must be one of its choices']) assert.match(errs, new RegExp(needle), needle);
 });
 

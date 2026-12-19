@@ -119,7 +119,8 @@ export function reasoningReplay(cfg: ProviderConfig): Exclude<ReasoningReplay, '
 }
 
 // Token budgets for an endpoint that takes a budget rather than a level.
-const THINKING_BUDGET = { low: 2048, medium: 8192, high: 24576 } as const;
+// minimal is Anthropic's smallest budget; max leaves room under a 64k output limit.
+const THINKING_BUDGET = { minimal: 1024, low: 2048, medium: 8192, high: 24576, xhigh: 32768, max: 49152 } as const;
 // Room left for the answer itself when a budget forces max_tokens up.
 const ANSWER_ROOM = 8192;
 
@@ -141,10 +142,12 @@ export function thinkingStyle(cfg: ProviderConfig): Exclude<ThinkingSend, 'auto'
 
 function applyThinking(body: RequestBody, cfg: ProviderConfig, level: ThinkingLevel) {
   const merged = (key: string) => (body[key] && typeof body[key] === 'object' ? body[key] as Record<string, unknown> : {});
+  // The model's own word for the level when it names one, sent as is; else the level's name.
+  const effort = cfg.thinkingValue || (level === 'off' ? 'none' : level);
   switch (thinkingStyle(cfg)) {
     case 'openrouter':
       // Merged, so reasoning settings in extraBody (exclude, say) survive.
-      body.reasoning = { ...merged('reasoning'), effort: level === 'off' ? 'none' : level };
+      body.reasoning = { ...merged('reasoning'), effort };
       return;
     case 'anthropic': {
       if (level === 'off') { body.thinking = { type: 'disabled' }; return; }
@@ -158,7 +161,7 @@ function applyThinking(body: RequestBody, cfg: ProviderConfig, level: ThinkingLe
       body.chat_template_kwargs = { ...merged('chat_template_kwargs'), enable_thinking: level !== 'off' };
       return;
     default:
-      body.reasoning_effort = level === 'off' ? 'none' : level;
+      body.reasoning_effort = effort;
   }
 }
 

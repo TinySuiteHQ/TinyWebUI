@@ -10,7 +10,7 @@
  * next touched.
  */
 import type { AssistantAvatar, AssistantDef } from './assistant.ts';
-import type { CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingSend, ToolApproval } from './settings.ts';
+import type { CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingLevel, ThinkingSend, ToolApproval } from './settings.ts';
 
 /* ---------- tools: GET /api/tools, and every route that answers with it ---------- */
 
@@ -94,7 +94,7 @@ export interface ModelEntryView {
   cacheTtl?: CacheTtl;
   extraBody?: Record<string, unknown>;
   reasoningReplay?: ReasoningReplay;
-  thinking?: { default?: ThinkingChoice, choices?: ThinkingChoice[], send?: ThinkingSend };
+  thinking?: { default?: ThinkingChoice, choices?: ThinkingChoice[], send?: ThinkingSend, values?: Partial<Record<ThinkingLevel, string>> };
 }
 
 /** An endpoint other than the default one; its key is write-only, so only whether one is set. */

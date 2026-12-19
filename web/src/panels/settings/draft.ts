@@ -62,7 +62,8 @@ export type ModelDraft = {
   key: string, id: string, label: string, description: string, model: string, connector: string,
   enabled: boolean, images: boolean, tools: boolean,
   overrides: Record<string, string>,
-  thinking: { level: string, send: string, picks: string[] }
+  /** values: the word each level is sent as, '' for its own name. */
+  thinking: { level: string, send: string, picks: string[], values: Record<string, string> }
 };
 
 /** The form fields, kept as the strings their inputs hold until a patch is built. */
@@ -100,7 +101,7 @@ export function modelDraft(m: Partial<ModelEntryView> = {}): ModelDraft {
     overrides,
     // A model without thinking settings starts with Default ticked, so offering
     // a level keeps it; a saved fixed level (no choices) stays fixed.
-    thinking: { level: t?.default || 'provider', send: t?.send || 'auto', picks: t ? [...(t.choices || [])] : ['provider'] }
+    thinking: { level: t?.default || 'provider', send: t?.send || 'auto', picks: t ? [...(t.choices || [])] : ['provider'], values: { ...t?.values } }
   };
 }
 
@@ -164,11 +165,25 @@ function readConnector(c: ConnectorDraft) {
 /** The levels a model offers: every ticked one, and its default always. */
 export const pickedLevels = (t: ModelDraft['thinking']) => LEVELS.map(([v]) => v).filter((v) => t.picks.includes(v) || v === t.level);
 
+/** Whether a level is sent as a word (reasoning_effort or reasoning.effort), so a model may name its own; a budget or a switch has none. */
+export const sendsWords = (send: string) => send !== 'anthropic' && send !== 'switch';
+
+/** The word a level is sent as when the model names none. */
+export const ownWord = (level: string) => (level === 'off' ? 'none' : level);
+
 function readThinking(t: ModelDraft['thinking']) {
   const choices = pickedLevels(t);
   // Only the provider's default: nothing to pick or send, so no settings at all.
   if (choices.every((v) => v === 'provider')) return undefined;
-  return { default: t.level, ...(choices.length > 1 ? { choices } : {}), ...(t.send !== 'auto' ? { send: t.send } : {}) };
+  // Only for the levels it offers, and only a word that differs from the level's own.
+  const values = Object.fromEntries(choices.flatMap((v) => {
+    const word = (t.values[v] || '').trim();
+    return word && word !== ownWord(v) && sendsWords(t.send) ? [[v, word]] : [];
+  }));
+  return {
+    default: t.level, ...(choices.length > 1 ? { choices } : {}), ...(t.send !== 'auto' ? { send: t.send } : {}),
+    ...(Object.keys(values).length ? { values } : {})
+  };
 }
 
 function readModel(m: ModelDraft) {

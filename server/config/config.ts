@@ -104,6 +104,7 @@ export interface Config {
   // (thinkingFor in models.ts). Not in DEFAULTS, so a file that sets them is refused.
   thinkingLevel?: ThinkingLevel | null;
   thinkingSend?: ThinkingSend;
+  thinkingValue?: string | null;
 }
 
 /** An MCP server as mcp.json declares it: a command to spawn (stdio) or a URL (http). */

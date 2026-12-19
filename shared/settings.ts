@@ -8,8 +8,12 @@
 export const CACHE_MODES = Object.freeze(['auto', 'implicit', 'explicit', 'rolling', 'off'] as const);
 export const CACHE_TTLS = Object.freeze(['5m', '1h'] as const);
 export const REASONING_REPLAYS = Object.freeze(['auto', 'omit', 'reasoning_content', 'reasoning_details'] as const);
-/** How hard a model thinks before it answers, on one scale whatever the provider calls it. */
-export const THINKING_LEVELS = Object.freeze(['off', 'low', 'medium', 'high'] as const);
+/**
+ * How hard a model thinks before it answers, on one scale whatever the
+ * provider calls it. Each is sent as its own name (off as "none"), unless a
+ * model's thinking.values names the word its API wants instead.
+ */
+export const THINKING_LEVELS = Object.freeze(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const);
 /** A level, or `provider`: send nothing, so the provider's own default applies. */
 export const THINKING_CHOICES = Object.freeze(['provider', ...THINKING_LEVELS] as const);
 /** Which request field carries the level; see thinkingStyle in server/harness/provider.ts. */

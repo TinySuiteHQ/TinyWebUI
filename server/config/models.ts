@@ -18,7 +18,7 @@
  */
 import type { CacheMode, ExtraBody, ReasoningReplay, ThinkingLevel, ThinkingSend } from '../harness/types.ts';
 import type { RoleSettings } from '../access/policy.ts';
-import { REASONING_REPLAYS, THINKING_CHOICES as SHARED_THINKING_CHOICES, THINKING_SENDS, type CacheTtl, type ThinkingChoice } from '../../shared/settings.ts';
+import { REASONING_REPLAYS, THINKING_CHOICES as SHARED_THINKING_CHOICES, THINKING_LEVELS, THINKING_SENDS, type CacheTtl, type ThinkingChoice } from '../../shared/settings.ts';
 
 
 /**
@@ -27,7 +27,12 @@ import { REASONING_REPLAYS, THINKING_CHOICES as SHARED_THINKING_CHOICES, THINKIN
  * none, means the level is fixed). `send` says which request field carries it
  * when the endpoint is not one the provider table recognises.
  */
-export interface ThinkingSpec { default?: ThinkingChoice; choices?: ThinkingChoice[]; send?: ThinkingSend }
+/**
+ * `values`: the word a level is sent as, in place of its own name, for an API
+ * whose words differ (DeepSeek's "disabled" for off, say). Sent as is, in the
+ * reasoning_effort or reasoning.effort field; a budget or a switch has no word.
+ */
+export interface ThinkingSpec { default?: ThinkingChoice; choices?: ThinkingChoice[]; send?: ThinkingSend; values?: Partial<Record<ThinkingLevel, string>> }
 
 /**
  * A level an entry may offer: one sent to the provider, or `provider`, which
@@ -73,6 +78,8 @@ export const MODEL_OVERRIDES: (keyof ModelEntry & string)[] = ['systemPrompt', '
 export const REASONING_REPLAY: ReasoningReplay[] = [...REASONING_REPLAYS];
 
 export const THINKING_CHOICES: ThinkingChoice[] = [...SHARED_THINKING_CHOICES];
+// A word an API takes for a level: plain, so it reads the same in a file and on the wire.
+const THINKING_WORD = /^[A-Za-z0-9_-]{1,40}$/;
 export const THINKING_SEND: ThinkingSend[] = [...THINKING_SENDS];
 
 /** The older `tags` values, accepted so configs that list them still load. */
@@ -192,12 +199,13 @@ export function thinkingView(spec: ThinkingSpec | undefined): { default: Thinkin
  * nothing is sent: the entry says nothing about thinking, or the level is
  * the provider's own.
  */
-export function thinkingFor(cfg: Partial<CatalogConfig>, key: string | null | undefined, asked?: unknown): { level: ThinkingLevel; send: ThinkingSend } | null {
+export function thinkingFor(cfg: Partial<CatalogConfig>, key: string | null | undefined, asked?: unknown): { level: ThinkingLevel; send: ThinkingSend; value: string | null } | null {
   const e = findEntry(cfg, key ?? cfg.model);
   const view = thinkingView(e?.thinking);
   if (!view) return null;
   const level = view.choices.find((l) => l === asked) || view.default;
-  return level === 'provider' ? null : { level, send: e!.thinking!.send || 'auto' };
+  if (level === 'provider') return null;
+  return { level, send: e!.thinking!.send || 'auto', value: e!.thinking!.values?.[level] || null };
 }
 
 /**
@@ -275,7 +283,14 @@ export function connectorProblems(cfg: Record<string, any>): string[] {
 function thinkingProblems(t: any, at: string): string[] {
   if (!t || typeof t !== 'object' || Array.isArray(t)) return [`${at} must be an object like { default: 'provider', choices: ['provider', 'low', 'high'] }`];
   const out: string[] = [];
-  for (const k of Object.keys(t)) if (!['default', 'choices', 'send'].includes(k)) out.push(`${at}.${k} is not a known setting (known: default, choices, send)`);
+  for (const k of Object.keys(t)) if (!['default', 'choices', 'send', 'values'].includes(k)) out.push(`${at}.${k} is not a known setting (known: default, choices, send, values)`);
+  if (t.values !== undefined) {
+    if (!t.values || typeof t.values !== 'object' || Array.isArray(t.values)) out.push(`${at}.values must be an object like { "off": "disabled" }`);
+    else for (const [level, word] of Object.entries(t.values)) {
+      if (!(THINKING_LEVELS as readonly string[]).includes(level)) out.push(`${at}.values.${level}: not a level (levels: ${THINKING_LEVELS.join(', ')})`);
+      else if (typeof word !== 'string' || !THINKING_WORD.test(word)) out.push(`${at}.values.${level} must be the word to send: letters, digits, - or _, at most 40`);
+    }
+  }
   if (t.default !== undefined && !THINKING_CHOICES.includes(t.default)) out.push(`${at}.default must be one of ${THINKING_CHOICES.join(', ')}`);
   if (t.choices !== undefined) {
     if (!(Array.isArray(t.choices) && t.choices.every((l: ThinkingChoice) => THINKING_CHOICES.includes(l)))) out.push(`${at}.choices must be a list from ${THINKING_CHOICES.join(', ')}`);
