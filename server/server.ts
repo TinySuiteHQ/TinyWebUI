@@ -9,7 +9,7 @@ import { McpHub, missingCommand, type Principal } from './mcp.ts';
 import { serversIdentityProblems, claimValue, LOCAL_PRINCIPAL } from './access/mcp_identity.ts';
 import { isClosed, findEntry, effectiveConfig } from './config/models.ts';
 import { Store, SCHEMA_VERSION } from './store/index.ts';
-import { fingerprint, featuresFor, modelsFor, customizeFor, roleSettingsFor } from './access/policy.ts';
+import { fingerprint, featuresFor, modelsFor, customizeFor, roleSettingsFor, SECRET_KEYS } from './access/policy.ts';
 import { applyAccessPolicy } from './access/auth.ts';
 import { audit } from './audit.ts';
 import { logger } from './log.ts';
@@ -130,9 +130,9 @@ function routeTable(app: App): Route[] {
 // Handlers only read their dependencies when called, so a stub lists the table.
 export const API_ROUTES = routeTable({} as App).map((r) => [r.method, r.path, r.feature]);
 
-// Fields a non-admin never sees: credentials, and where the deployment's
-// trust boundary sits.
-const ADMIN_ONLY_FIELDS = /^(apiKey|keyHint|connectors|authPassword|sessionSecret|google|baseUrl|trusted|adminEmails|models$)/;
+// Fields a non-admin never sees: credentials (every SECRET_KEYS key, whatever
+// its name), and where the deployment's trust boundary sits.
+const ADMIN_ONLY_FIELDS = /^(apiKey|keyHint|connectors|authPassword|sessionSecret|google|oidc|baseUrl|trusted|adminEmails|models$)/;
 
 const LOOPBACK_BINDS = ['127.0.0.1', '::1', 'localhost'];
 
@@ -294,7 +294,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       const pub = source.public(app.cfg) satisfies ConfigReply;
       if (auth.features.has(FEATURE.SETTINGS) && auth.isAdmin) return pub;
       // The same fields less the admin-only ones: a subset of a ConfigReply, whose fields are all optional.
-      const out = Object.fromEntries(Object.entries(pub).filter(([k]) => !ADMIN_ONLY_FIELDS.test(k))) as Partial<typeof pub>;
+      const out = Object.fromEntries(Object.entries(pub).filter(([k]) => !ADMIN_ONLY_FIELDS.test(k) && !SECRET_KEYS.has(k))) as Partial<typeof pub>;
       // Allowed to edit settings, but not to see where the deployment's keys point.
       if (auth.features.has(FEATURE.SETTINGS)) return out;
       return { ...out, readOnly: true };

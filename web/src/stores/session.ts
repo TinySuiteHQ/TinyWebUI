@@ -8,13 +8,13 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { api } from '../core/api.ts';
 import { FEATURE, type Feature } from '../../../shared/features.ts';
-import { hasAccounts } from '../../../shared/settings.ts';
+import { hasAccounts, ownSessions } from '../../../shared/settings.ts';
 
 export type Me = {
   features: string[], models: string[] | '*',
   user?: { id: string, email?: string, name?: string, status: string } | null,
   authMode?: string, needsSetup?: boolean, canRequest?: boolean, passwordMin?: number,
-  logoutUrl?: string | null, customize?: string[], hasPassword?: boolean, instructions?: string | null,
+  logoutUrl?: string | null, oidcProvider?: string, customize?: string[], hasPassword?: boolean, instructions?: string | null,
   isAdmin?: boolean, model?: string, modelLabel?: string, modelImages?: boolean, modelTools?: boolean,
   thinking?: { choices: string[], default: string } | null
 };
@@ -35,7 +35,7 @@ export const useSession = defineStore('session', () => {
   // Settings also opens for someone whose admin lets them customise their own
   // experience, and for anyone with a password of their own to change.
   const settingsVisible = computed(() => can(FEATURE.SETTINGS) || Boolean(me.value.customize?.length) || Boolean(me.value.hasPassword));
-  const canLogout = computed(() => Boolean(me.value.logoutUrl) || me.value.authMode === 'multiuser');
+  const canLogout = computed(() => Boolean(me.value.logoutUrl) || ownSessions(me.value.authMode));
 
   /**
    * The thinking level to ask for: what this person last picked for the
@@ -79,9 +79,11 @@ export const useSession = defineStore('session', () => {
   }
 
   async function logout() {
-    try { await api.post('/api/auth/logout'); } catch { /* going anyway */ }
-    // Behind a gateway, the gateway owns the session; ending it is its job.
-    if (me.value.logoutUrl) location.href = me.value.logoutUrl;
+    let next: string | null | undefined;
+    try { next = (await api.post<{ redirect?: string | null }>('/api/auth/logout'))?.redirect; } catch { /* going anyway */ }
+    // Behind a gateway, or with a sign-in provider, ending its session too is its job.
+    next ||= me.value.logoutUrl;
+    if (next) location.href = next;
     else location.reload();
   }
 

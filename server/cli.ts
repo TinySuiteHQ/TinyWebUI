@@ -247,7 +247,7 @@ const commands: Record<string, Command> = {
     if (sub === 'password') {
       const email = normalizeEmail(externalId);
       if (!email) { process.stderr.write('usage: tinywebui users password <email> [--stdin]\n'); return 1; }
-      if (cfg.authMode !== 'multiuser') { process.stderr.write(`error: authMode is ${cfg.authMode}; passwords belong to the sign-in gateway, not TinyWebUI\n`); return 1; }
+      if (cfg.authMode !== 'multiuser') { process.stderr.write(`error: authMode is ${cfg.authMode}; passwords belong to the sign-in provider or gateway, not TinyWebUI\n`); return 1; }
       const dbFile = source.dbPath(cfg);
       if (dbFile === ':memory:' || !existsSync(dbFile)) { process.stderr.write(`error: no database at ${dbFile}\n`); return 1; }
       let password: string;

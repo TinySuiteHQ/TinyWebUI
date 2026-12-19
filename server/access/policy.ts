@@ -3,6 +3,7 @@ import { FEATURE } from '../../shared/features.ts';
 import { ROLE_MODEL_SETTINGS, ROLE_SETTINGS, TOOL_APPROVALS, type RoleModelSettingKey, type ToolApproval } from '../../shared/settings.ts';
 import type { UserRole, UserStatus } from '../store/users.ts';
 import { hasAccounts } from '../../shared/settings.ts';
+import { oidcProblems } from './oidc_config.ts';
 
 /**
  * Access policy: who can use which parts of TinyWebUI, declared in files.
@@ -33,7 +34,9 @@ export const FEATURES: Feature[] = Object.values(FEATURE);
 export const CUSTOMIZABLE = ['theme', 'instructions'];
 
 /** Always there, whatever the files say; custom roles sit beside them in access.roles. */
-export const BUILTIN_ROLES: UserRole[] = ['admin', 'user'];
+/** The role someone has when nothing gives them another. */
+export const DEFAULT_ROLE: UserRole = 'user';
+export const BUILTIN_ROLES: UserRole[] = ['admin', DEFAULT_ROLE];
 export const STATUSES: UserStatus[] = ['pending', 'approved', 'disabled'];
 /** What a custom role may be called: a short lowercase handle, so it is safe as a key, a header value and a CLI flag. */
 export const ROLE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
@@ -86,7 +89,9 @@ export const FILE_ONLY = new Set([
   'authMode', 'authPassword', 'sessionSecret', 'sessionTtlDays', 'trustedProxyCidrs', 'trustedUserIdHeader',
   'trustedEmailHeader', 'trustedNameHeader', 'trustedRoleHeader',
   'logoutUrl', 'dbPath', 'access', 'allowedOrigins', 'allowedHosts', 'frozen', 'autoMigrate', 'retrieval',
-  'googleClientId', 'googleClientSecret', 'googleRedirectUri', 'adminEmails'
+  'googleClientId', 'googleClientSecret', 'googleRedirectUri', 'adminEmails',
+  'oidcIssuer', 'oidcClientId', 'oidcClientSecret', 'oidcRedirectUri', 'oidcScopes', 'oidcProviderName',
+  'oidcIdClaim', 'oidcEmailClaim', 'oidcNameClaim', 'oidcGroupsClaim', 'oidcRoleGroups', 'oidcAllowedGroups'
 ]);
 
 /**
@@ -97,7 +102,7 @@ export const FILE_ONLY = new Set([
 export const SECRET_PATCH_KEYS = new Set(['baseUrl', 'apiKey', 'models', 'connectors', 'theme']);
 
 // Never logged, never fingerprinted as values, never sent to a browser.
-export const SECRET_KEYS = new Set(['apiKey', 'authPassword', 'sessionSecret', 'googleClientSecret']);
+export const SECRET_KEYS = new Set(['apiKey', 'authPassword', 'sessionSecret', 'googleClientSecret', 'oidcClientSecret']);
 
 /**
  * Merges the file's and the code's `access` blocks. Code wins per field;
@@ -256,6 +261,7 @@ export function validateConfig(cfg: Record<string, any>, { env = process.env } =
   if (mode === 'trusted-header' && !(Array.isArray(cfg.trustedProxyCidrs) && cfg.trustedProxyCidrs.length)) {
     errors.push("authMode 'trusted-header' requires trustedProxyCidrs: identity headers are only believed from those peers");
   }
+  errors.push(...oidcProblems(cfg, (name) => isRole(cfg as PolicyConfig, name)));
   if (mode === 'single') errors.push("legacy authMode 'single' is no longer supported; choose multiuser for accounts or explicitly choose local without login");
   if (mode === 'local' && cfg.authPassword) errors.push("authMode 'local' cannot use authPassword; remove it only if you want access without login");
   if (env.TINYWEBUI_PASSWORD) errors.push('TINYWEBUI_PASSWORD no longer selects password login; unset it and use multiuser setup');

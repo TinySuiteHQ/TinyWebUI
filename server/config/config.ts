@@ -93,6 +93,18 @@ export interface Config {
   trustedEmailHeader: string;
   trustedNameHeader: string;
   trustedRoleHeader: string;
+  oidcIssuer: string;
+  oidcClientId: string;
+  oidcClientSecret: string;
+  oidcRedirectUri: string;
+  oidcScopes: string;
+  oidcProviderName: string;
+  oidcIdClaim: string;
+  oidcEmailClaim: string;
+  oidcNameClaim: string;
+  oidcGroupsClaim: string;
+  oidcRoleGroups: Record<string, string[]>;
+  oidcAllowedGroups: string[];
   logoutUrl: string;
   allowedOrigins: string[];
   allowedHosts: string[];
@@ -363,6 +375,34 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   trustedEmailHeader: 'x-tinysuite-email',
   trustedNameHeader: 'x-tinysuite-name',
   trustedRoleHeader: 'x-tinysuite-role',
+  // Level 'oidc': TinyWebUI signs people in itself against an OpenID Connect
+  // provider (Authentik, Keycloak, Authelia, Zitadel, ...): authorization
+  // code with PKCE, the ID token checked against the provider's keys. The
+  // id claim is the external id, as the identity header is behind a gateway,
+  // so bootstrapAdmins, access.users and newUsers work the same.
+  oidcIssuer: '',
+  oidcClientId: '',
+  // Optional: a public client signs in with PKCE alone. A secret, so kept in
+  // the secrets file or given as a ${NAME} reference.
+  oidcClientSecret: '',
+  // This app's callback as registered with the provider, ending in
+  // /api/auth/oidc/callback. Never guessed from a request's Host header.
+  oidcRedirectUri: '',
+  oidcScopes: 'openid email profile',
+  // The sign-in button's "Sign in with ..."; blank: "your provider".
+  oidcProviderName: '',
+  // Claims may be dotted paths (Keycloak's realm_access.roles).
+  oidcIdClaim: 'sub',
+  oidcEmailClaim: 'email',
+  oidcNameClaim: 'name',
+  oidcGroupsClaim: 'groups',
+  // Role -> the provider groups that give it; the first role listed that
+  // matches wins, and someone in none of them is a 'user'. When set, groups
+  // decide the role at every sign-in; when empty, roles are set here. A role
+  // pinned in access.users outranks both.
+  oidcRoleGroups: {},
+  // When set, only members of one of these groups may sign in at all.
+  oidcAllowedGroups: [],
   // Where "log out" sends the browser (e.g. the Access logout URL).
   logoutUrl: '',
   // Extra origins allowed to send state-changing requests (e.g. an admin

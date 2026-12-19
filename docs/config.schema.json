@@ -613,6 +613,54 @@
       "type": "string",
       "x-change": "file-only"
     },
+    "oidcIssuer": {
+      "type": "string",
+      "x-change": "file-only"
+    },
+    "oidcClientId": {
+      "type": "string",
+      "x-change": "file-only"
+    },
+    "oidcClientSecret": {
+      "type": "string",
+      "x-change": "file-only"
+    },
+    "oidcRedirectUri": {
+      "type": "string",
+      "x-change": "file-only"
+    },
+    "oidcScopes": {
+      "type": "string",
+      "x-change": "file-only"
+    },
+    "oidcProviderName": {
+      "type": "string",
+      "x-change": "file-only"
+    },
+    "oidcIdClaim": {
+      "type": "string",
+      "x-change": "file-only"
+    },
+    "oidcEmailClaim": {
+      "type": "string",
+      "x-change": "file-only"
+    },
+    "oidcNameClaim": {
+      "type": "string",
+      "x-change": "file-only"
+    },
+    "oidcGroupsClaim": {
+      "type": "string",
+      "x-change": "file-only"
+    },
+    "oidcRoleGroups": {
+      "type": "object",
+      "x-change": "file-only"
+    },
+    "oidcAllowedGroups": {
+      "type": "array",
+      "x-change": "file-only"
+    },
     "logoutUrl": {
       "type": "string",
       "x-change": "file-only"

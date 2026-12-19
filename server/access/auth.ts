@@ -2,7 +2,7 @@ import { randomBytes, createHmac, createHash, timingSafeEqual, scryptSync } from
 import { BlockList, isIP } from 'node:net';
 import type { IncomingMessage } from 'node:http';
 import type { TLSSocket } from 'node:tls';
-import { resolveAccess, isRole, type PolicyConfig, type UserPin } from './policy.ts';
+import { DEFAULT_ROLE, resolveAccess, isRole, type PolicyConfig, type UserPin } from './policy.ts';
 import { audit } from '../audit.ts';
 import type { Store } from '../store/index.ts';
 import type { UserRole, UserRow, UserSync } from '../store/users.ts';
@@ -179,13 +179,27 @@ export function resolveTrustedUser(req: IncomingMessage, store: Store, cfg: Conf
   const email = header(req, cfg.trustedEmailHeader).slice(0, 320).toLowerCase() || null;
   const name = header(req, cfg.trustedNameHeader).slice(0, 200) || null;
   const rawRole = header(req, cfg.trustedRoleHeader).toLowerCase();
-  // A gateway may name any role defined here, custom ones included; anything else is ignored.
-  const role: UserRole | null = isRole(cfg, rawRole) ? rawRole : null;
+  return { user: provisionExternalUser(store, cfg, { externalId, email, name, role: rawRole, by: 'gateway' }) };
+}
+
+/**
+ * The person an outside identity names (a gateway's headers, an OIDC
+ * provider's claims), made on first sight and brought up to date after.
+ *
+ * The external id is the identity; email and name are metadata that follow
+ * the provider. Role follows the provider when it names one defined here;
+ * status is only ever set here on creation and otherwise belongs to
+ * TinyWebUI admins.
+ */
+export function provisionExternalUser(store: Store, cfg: PolicyConfig, { externalId, email, name, role: rawRole, by }:
+  { externalId: string; email: string | null; name: string | null; role: string | null; by: 'gateway' | 'oidc' }): UserRow {
+  // The provider may name any role defined here, custom ones included; anything else is ignored.
+  const role: UserRole | null = rawRole && isRole(cfg, rawRole) ? rawRole : null;
 
   const now = Date.now();
-  // Precedence: the files (bootstrapAdmins, access.users) > gateway role
-  // header > defaults. What an admin decided is in access.users, so the file
-  // outranks a gateway that still says otherwise.
+  // Precedence: the files (bootstrapAdmins, access.users) > the provider's
+  // role > defaults. What an admin decided is in access.users, so the file
+  // outranks a provider that still says otherwise.
   const policy = resolveAccess(cfg);
   const pinned: UserPin = policy.bootstrapAdmins.includes(externalId)
     ? { role: 'admin', status: 'approved' }
@@ -193,7 +207,7 @@ export function resolveTrustedUser(req: IncomingMessage, store: Store, cfg: Conf
   const wantRole = pinned.role || role;
   const status = pinned.status || policy.newUsers;
   // provision() reads back the row it just made sure exists.
-  const provisioned = store.users.provision({ externalId, role: wantRole || 'user', status, now });
+  const provisioned = store.users.provision({ externalId, role: wantRole || DEFAULT_ROLE, status, now });
   let user = provisioned.user!;
   const { created } = provisioned;
   if (created) audit('user.provisioned', { userId: user.id, role: user.role, status: user.status });
@@ -207,7 +221,7 @@ export function resolveTrustedUser(req: IncomingMessage, store: Store, cfg: Conf
   if (name !== user.name) changes.name = name;
   if (wantRole && wantRole !== user.role) {
     changes.role = wantRole;
-    audit('user.role_changed', { userId: user.id, from: user.role, to: wantRole, by: pinned.role ? 'policy' : 'gateway' });
+    audit('user.role_changed', { userId: user.id, from: user.role, to: wantRole, by: pinned.role ? 'policy' : by });
   }
   if (pinned.status && pinned.status !== user.status) {
     changes.status = pinned.status;
@@ -215,7 +229,7 @@ export function resolveTrustedUser(req: IncomingMessage, store: Store, cfg: Conf
   }
   if (!user.last_login_at || now - user.last_login_at > LOGIN_TOUCH_MS) changes.last_login_at = now;
   if (Object.keys(changes).length) user = store.users.sync(user.id, changes)!;
-  return { user };
+  return user;
 }
 
 /**
