@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import heicConvert from 'heic-convert';
 import decodeAvif, { init as initAvif } from '@jsquash/avif/decode.js';
 import jpeg from 'jpeg-js';
+import { RASTER_TYPES } from './image_type.ts';
 
 // Node has WebAssembly, but its types live in the DOM lib, which a server must not load.
 declare const WebAssembly: { compile(bytes: Uint8Array): Promise<unknown> };
@@ -20,10 +21,8 @@ function ensureAvif() {
   return avifReady;
 }
 
-/** Formats every OpenAI-compatible vision endpoint accepts on the wire. */
-const WIRE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
-/** True for the raster types normalizing produces; never SVG, which would be a script on this origin. */
-export const isWireMime = (mime: string) => WIRE_MIMES.has(mime);
+/** True for the raster types normalizing produces, which every OpenAI-compatible vision endpoint takes; never SVG. */
+export const isWireMime = (mime: string) => RASTER_TYPES.has(mime);
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
@@ -59,7 +58,7 @@ async function fromAvif(buf: Buffer) {
  */
 export async function normalizeImage(buf: Buffer, reportedMime: unknown): Promise<{ mime: string; data: Buffer } | null> {
   const declared = String(reportedMime || '').toLowerCase();
-  if (WIRE_MIMES.has(declared)) return { mime: declared, data: buf };
+  if (RASTER_TYPES.has(declared)) return { mime: declared, data: buf };
 
   const kind = sniff(buf) || (declared === 'image/heic' || declared === 'image/heif' ? 'heic'
     : declared === 'image/avif' ? 'avif' : null);

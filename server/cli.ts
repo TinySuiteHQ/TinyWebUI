@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { PRESETS, resolveModel, findOnnxFile, sha256File, resolveRetrieval, defaultModelsDir } from './retrieval/embedding.ts';
 import { createConfigSource, DEFAULTS, WRITABLE, configProblems, type ConfigOptions, type McpServers } from './config/config.ts';
 import { REASONING_REPLAY, LEGACY_TAGS, THINKING_CHOICES, THINKING_SEND } from './config/models.ts';
-import { CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, TOOL_APPROVALS } from '../shared/settings.ts';
+import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, THINKING_WORD, TOOL_APPROVALS, hasAccounts } from '../shared/settings.ts';
 import {
   validateConfig, fingerprint, featuresFor, modelsFor, resolveAccess, keyClass, passwordProblem,
   FEATURES, BUILTIN_ROLES, ROLE_NAME, roleNames, STATUSES, FILE_ONLY, SECRET_KEYS, CUSTOMIZABLE
@@ -174,10 +174,10 @@ const commands: Record<string, Command> = {
       fingerprint: fingerprint(cfg, servers),
       files: { config: source.path(), secrets: source.secretsPath(), mcp: source.mcpPath() || '(in code)' },
       authMode: cfg.authMode,
-      roles: ['multiuser', 'trusted-header'].includes(cfg.authMode)
+      roles: hasAccounts(cfg.authMode)
         ? Object.fromEntries(roleNames(cfg).map((r) => [r, roleFor(r)]))
         : { you: roleFor(null) },
-      access: ['multiuser', 'trusted-header'].includes(cfg.authMode)
+      access: hasAccounts(cfg.authMode)
         ? { bootstrapAdmins: access.bootstrapAdmins, newUsers: access.newUsers, users: access.users }
         : undefined,
       mcpServers: { locked: source.mcpLocked, servers: redactServers(servers) },
@@ -529,7 +529,7 @@ export function configSchema() {
       'x-change': FILE_ONLY.has(k) ? 'file-only' : WRITABLE.has(k) ? 'editable (UI writes it back here)' : 'file-only'
     };
   }
-  properties.authMode = { enum: ['local', 'multiuser', 'trusted-header'], 'x-change': 'file-only' };
+  properties.authMode = { enum: [...AUTH_MODES], 'x-change': 'file-only' };
   properties.toolApproval = { enum: TOOL_APPROVALS, 'x-change': 'editable (UI writes it back here)' };
   properties.trustedProxyCidrs = { type: 'array', items: { type: 'string' }, 'x-change': 'file-only' };
   const featureList = { oneOf: [{ const: '*' }, { type: 'array', items: { enum: FEATURES }, uniqueItems: true }] };
@@ -609,7 +609,7 @@ export function configSchema() {
           values: {
             type: 'object', additionalProperties: false,
             description: 'The word sent for a level in place of its own name, as is (e.g. { "off": "disabled" } for DeepSeek).',
-            properties: Object.fromEntries(THINKING_LEVELS.map((l) => [l, { type: 'string', pattern: '^[A-Za-z0-9_-]{1,40}$' }]))
+            properties: Object.fromEntries(THINKING_LEVELS.map((l) => [l, { type: 'string', pattern: THINKING_WORD.source }]))
           }
         }
       },

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { FEATURE } from '../../shared/features.ts';
 import { ROLE_MODEL_SETTINGS, ROLE_SETTINGS, TOOL_APPROVALS, type RoleModelSettingKey, type ToolApproval } from '../../shared/settings.ts';
 import type { UserRole, UserStatus } from '../store/users.ts';
+import { hasAccounts } from '../../shared/settings.ts';
 
 /**
  * Access policy: who can use which parts of TinyWebUI, declared in files.
@@ -156,7 +157,7 @@ export function customizeFor(cfg: PolicyConfig, role: UserRole | null | undefine
  * everything that makes sense for one person: no user management.
  */
 export function featuresFor(cfg: PolicyConfig, role: UserRole | null | undefined): Set<string> {
-  if (!['multiuser', 'trusted-header'].includes(cfg.authMode)) {
+  if (!hasAccounts(cfg.authMode)) {
     const all = new Set<string>(FEATURES);
     all.delete('admin'); all.delete('oversight');
     return all;
@@ -166,7 +167,7 @@ export function featuresFor(cfg: PolicyConfig, role: UserRole | null | undefined
 
 /** '*' or the list of model ids this role may pick. */
 export function modelsFor(cfg: PolicyConfig, role: UserRole | null | undefined): string[] | '*' {
-  if (!['multiuser', 'trusted-header'].includes(cfg.authMode)) return '*';
+  if (!hasAccounts(cfg.authMode)) return '*';
   // An unknown role (one deleted from the files by hand) gets no features, so no model either.
   if (!role || !isRole(cfg, role)) return [];
   const m = resolveAccess(cfg).roles[role].models;
@@ -178,7 +179,7 @@ export function modelsFor(cfg: PolicyConfig, role: UserRole | null | undefined):
  * Tiers 1 and 2 have no roles, so nothing; nor does an unknown role.
  */
 export function roleSettingsFor(cfg: PolicyConfig, role: UserRole | null | undefined, model?: string | null): RoleSettings {
-  if (!['multiuser', 'trusted-header'].includes(cfg.authMode)) return {};
+  if (!hasAccounts(cfg.authMode)) return {};
   if (!role || !isRole(cfg, role)) return {};
   const spec = resolveAccess(cfg).roles[role];
   // What the role sets for this one model wins over what it sets for all of them.

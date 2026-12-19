@@ -8,6 +8,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../../core/api.ts';
 import { FEATURE } from '../../../../shared/features.ts';
+import { hasAccounts } from '../../../../shared/settings.ts';
 import { useSession } from '../../stores/session.ts';
 import { useAdmin } from '../../stores/admin.ts';
 import { useViewer } from '../../stores/viewer.ts';
@@ -266,7 +267,7 @@ const { isOpen } = usePanel(PANEL.ADMIN, { onOpen: () => { view.value = null; re
 
 onMounted(() => {
   // Someone waiting should not depend on an admin happening to open the panel.
-  if (session.can(FEATURE.ADMIN) && ['multiuser', 'trusted-header'].includes(me.value.authMode || '')) {
+  if (session.can(FEATURE.ADMIN) && hasAccounts(me.value.authMode)) {
     api.get<AdminUsersReply>('/api/admin/users').then((out) => admin.markWaiting(out.users), () => {});
   }
 });

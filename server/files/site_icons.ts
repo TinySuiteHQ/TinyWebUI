@@ -6,6 +6,9 @@
  */
 import { isIP } from 'node:net';
 import type { SiteIcon } from '../store/site_icons.ts';
+import { imageType } from './image_type.ts';
+
+export { imageType };
 
 export const SITE_ICONS_META = 'tinysearch/site_icons';
 const ICON_LIMIT = 64 * 1024;
@@ -14,19 +17,6 @@ const HOST = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:
 
 /** A site's name: lowercase labels with a dot, the last one not a number, and never an address. */
 export const isSiteHost = (host: string) => HOST.test(host) && !isIP(host) && /[a-z]/.test(host.slice(host.lastIndexOf('.') + 1));
-
-/** What the bytes are, or null if not an image a page may show as an icon. */
-export function imageType(data: Buffer): string | null {
-  const starts = (...bytes: number[]) => bytes.every((b, i) => data[i] === b);
-  if (starts(0x89, 0x50, 0x4e, 0x47)) return 'image/png';
-  if (starts(0x00, 0x00, 0x01, 0x00)) return 'image/x-icon';
-  if (starts(0x47, 0x49, 0x46, 0x38)) return 'image/gif';
-  if (starts(0xff, 0xd8, 0xff)) return 'image/jpeg';
-  if (starts(0x52, 0x49, 0x46, 0x46) && data.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
-  const head = data.subarray(0, 512).toString('utf8').replace(/^﻿/, '').trimStart();
-  if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)) return 'image/svg+xml';
-  return null;
-}
 
 /** The icons in a result's _meta that pass the checks, by host; {} when there are none. */
 export function siteIconsIn(meta: unknown): Record<string, SiteIcon> {

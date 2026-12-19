@@ -1,8 +1,8 @@
 import { json } from '../http.ts';
 import { FEATURE } from '../../shared/features.ts';
+import { RASTER_TYPES } from '../files/image_type.ts';
 import type { Route, RouteDeps } from './types.ts';
 
-const RASTER = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 
 // An SVG the model wrote is shown as an image. Served with a policy that runs
 // nothing, so opening its URL directly cannot run a script on this origin.
@@ -27,8 +27,8 @@ export function outputRoutes({ store }: Pick<RouteDeps, 'store'>): Route[] {
       const download = new URL(req.url || '/', 'http://x').searchParams.get('download') === '1';
       const name = `filename*=UTF-8''${encodeURIComponent(meta.filename)}`;
       let type: string;
-      if (download) type = RASTER.has(meta.mime) || meta.mime === 'image/svg+xml' ? meta.mime : `${meta.mime}; charset=utf-8`;
-      else if (RASTER.has(meta.mime)) type = meta.mime;
+      if (download) type = RASTER_TYPES.has(meta.mime) || meta.mime === 'image/svg+xml' ? meta.mime : `${meta.mime}; charset=utf-8`;
+      else if (RASTER_TYPES.has(meta.mime)) type = meta.mime;
       else if (meta.mime === 'image/svg+xml') { type = meta.mime; res.setHeader('content-security-policy', SVG_POLICY); }
       else type = 'text/plain; charset=utf-8';
       // An output never changes, so the browser may keep it.

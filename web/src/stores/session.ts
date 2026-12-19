@@ -8,6 +8,7 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { api } from '../core/api.ts';
 import { FEATURE, type Feature } from '../../../shared/features.ts';
+import { hasAccounts } from '../../../shared/settings.ts';
 
 export type Me = {
   features: string[], models: string[] | '*',
@@ -28,7 +29,7 @@ export const useSession = defineStore('session', () => {
   const features = computed(() => new Set(me.value.features || []));
   const can = (feature: Feature) => features.value.has(feature);
   /** Tier 3: each person picks their own model; otherwise the deployment's one is everyone's. */
-  const personal = computed(() => ['multiuser', 'trusted-header'].includes(me.value.authMode || ''));
+  const personal = computed(() => hasAccounts(me.value.authMode));
   /** False only when an admin switched images off for the current model. */
   const modelAcceptsImages = computed(() => me.value.modelImages !== false);
   // Settings also opens for someone whose admin lets them customise their own

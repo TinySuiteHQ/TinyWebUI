@@ -13,10 +13,10 @@
  */
 import { findConnector } from '../config/models.ts';
 import { streamStallMs } from '../harness/provider.ts';
+import { GENERATED_IMAGE_MAX, rasterType } from './image_type.ts';
 import type { Config } from '../config/config.ts';
 
-const RASTER = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
-const MAX_BYTES = 20 * 1024 * 1024;
+const MAX_BYTES = GENERATED_IMAGE_MAX;
 
 export interface GeneratedImage { mime: string; data: Buffer }
 
@@ -31,20 +31,10 @@ function endpoint(cfg: Pick<Config, 'imageGeneration' | 'connectors' | 'baseUrl'
   return { baseUrl, apiKey: conn ? conn.apiKey || '' : cfg.apiKey };
 }
 
-/** Image bytes from what a provider sniffs as: PNG, JPEG, WebP or GIF, else null. */
-function sniff(buf: Buffer): string | null {
-  if (buf.length < 12) return null;
-  if (buf[0] === 0x89 && buf.toString('ascii', 1, 4) === 'PNG') return 'image/png';
-  if (buf[0] === 0xff && buf[1] === 0xd8) return 'image/jpeg';
-  if (buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
-  if (buf.toString('ascii', 0, 3) === 'GIF') return 'image/gif';
-  return null;
-}
-
 function checked(buf: Buffer): GeneratedImage {
   if (buf.length > MAX_BYTES) throw new Error('the generated image is larger than 20 MB');
-  const mime = sniff(buf);
-  if (!mime || !RASTER.has(mime)) throw new Error('the provider did not return a PNG, JPEG, WebP or GIF image');
+  const mime = rasterType(buf);
+  if (!mime) throw new Error('the provider did not return a PNG, JPEG, WebP or GIF image');
   return { mime, data: buf };
 }
 

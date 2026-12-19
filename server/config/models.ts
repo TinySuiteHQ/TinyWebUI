@@ -18,7 +18,7 @@
  */
 import type { CacheMode, ExtraBody, ReasoningReplay, ThinkingLevel, ThinkingSend } from '../harness/types.ts';
 import type { RoleSettings } from '../access/policy.ts';
-import { REASONING_REPLAYS, THINKING_CHOICES as SHARED_THINKING_CHOICES, THINKING_LEVELS, THINKING_SENDS, type CacheTtl, type ThinkingChoice } from '../../shared/settings.ts';
+import { REASONING_REPLAYS, THINKING_CHOICES as SHARED_THINKING_CHOICES, THINKING_LEVELS, THINKING_SENDS, THINKING_WORD, type CacheTtl, type ThinkingChoice } from '../../shared/settings.ts';
 
 
 /**
@@ -78,8 +78,6 @@ export const MODEL_OVERRIDES: (keyof ModelEntry & string)[] = ['systemPrompt', '
 export const REASONING_REPLAY: ReasoningReplay[] = [...REASONING_REPLAYS];
 
 export const THINKING_CHOICES: ThinkingChoice[] = [...SHARED_THINKING_CHOICES];
-// A word an API takes for a level: plain, so it reads the same in a file and on the wire.
-const THINKING_WORD = /^[A-Za-z0-9_-]{1,40}$/;
 export const THINKING_SEND: ThinkingSend[] = [...THINKING_SENDS];
 
 /** The older `tags` values, accepted so configs that list them still load. */

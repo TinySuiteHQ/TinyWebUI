@@ -18,6 +18,40 @@ export const THINKING_LEVELS = Object.freeze(['off', 'minimal', 'low', 'medium',
 export const THINKING_CHOICES = Object.freeze(['provider', ...THINKING_LEVELS] as const);
 /** Which request field carries the level; see thinkingStyle in server/harness/provider.ts. */
 export const THINKING_SENDS = Object.freeze(['auto', 'effort', 'openrouter', 'anthropic', 'switch'] as const);
+/** The sends that carry no word for a level (a token budget, an on/off switch), so a model's thinking.values means nothing there. */
+export const WORDLESS_SENDS: readonly string[] = Object.freeze(['anthropic', 'switch']);
+/** A word an API takes for a level (thinking.values): plain, so it reads the same in a file and on the wire. */
+export const THINKING_WORD = /^[A-Za-z0-9_-]{1,40}$/;
+/** The word a level is sent as when its model names none: its own name, and off as "none". */
+export const levelWord = (level: string): string => (level === 'off' ? 'none' : level);
+
+/**
+ * How people sign in. 'local' is one person with no sign-in; the rest have
+ * accounts. Behind 'trusted-header' a gateway signs people in, with 'oidc'
+ * TinyWebUI does it against an OpenID Connect provider: in both the identity
+ * comes from outside (an external id, matched by bootstrapAdmins and
+ * access.users).
+ */
+export const AUTH_MODES = Object.freeze(['local', 'multiuser', 'trusted-header', 'oidc'] as const);
+export type AuthMode = typeof AUTH_MODES[number];
+
+/**
+ * What each mode is, in one table typed against every mode, so a new one
+ * will not compile until each of these is decided for it.
+ *  accounts  people with accounts of their own: roles, per-person models and data
+ *  external  the identity comes from outside (an external id); passwords are the provider's
+ *  sessions  TinyWebUI keeps the session (its own cookie), rather than a gateway vouching per request
+ */
+const AUTH_MODE_TRAITS: Record<AuthMode, { accounts: boolean, external: boolean, sessions: boolean }> = {
+  local: { accounts: false, external: false, sessions: false },
+  multiuser: { accounts: true, external: false, sessions: true },
+  'trusted-header': { accounts: true, external: true, sessions: false },
+  oidc: { accounts: true, external: true, sessions: true }
+};
+const traits = (mode: unknown) => (AUTH_MODES as readonly unknown[]).includes(mode) ? AUTH_MODE_TRAITS[mode as AuthMode] : null;
+export const hasAccounts = (mode: unknown): boolean => traits(mode)?.accounts === true;
+export const externalIdentity = (mode: unknown): boolean => traits(mode)?.external === true;
+export const ownSessions = (mode: unknown): boolean => traits(mode)?.sessions === true;
 
 /** When a tool call waits for the person's allow / deny; see server/config/approval.ts. */
 export const TOOL_APPROVALS = Object.freeze(['writes', 'all', 'off'] as const);

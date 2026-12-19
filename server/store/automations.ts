@@ -40,6 +40,9 @@ function automationView(r: unknown): AutomationView {
 
 export type Automation = ReturnType<typeof automationView>;
 
+/** Who made an automation: the person (the page, an import), the model (manage_automation), or an assistant's daily check-in. */
+export const AUTOMATION_SOURCE = Object.freeze({ USER: 'user', MODEL: 'model', ASSISTANT: 'assistant' } as const);
+
 export class AutomationStore {
   db: DatabaseSync;
 
@@ -77,7 +80,7 @@ export class AutomationStore {
     this.db.prepare(`INSERT INTO automations
       (id,user_id,chat_id,name,prompt,cron,timezone,enabled,next_run_at,source,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(id,ownerOf(userId),data.chatId,data.name,data.prompt,data.cron,data.timezone,
-      data.enabled === false ? 0 : 1,data.nextRunAt,data.source || 'user',now,now);
+      data.enabled === false ? 0 : 1,data.nextRunAt,data.source || AUTOMATION_SOURCE.USER,now,now);
     return this.get(id,userId);
   }
 

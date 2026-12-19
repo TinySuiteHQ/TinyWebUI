@@ -557,7 +557,8 @@
       "enum": [
         "local",
         "multiuser",
-        "trusted-header"
+        "trusted-header",
+        "oidc"
       ],
       "x-change": "file-only"
     },

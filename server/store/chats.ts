@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { CORPUS, type EmbeddingStore } from './embeddings.ts';
 import type { MessageRow, MessageStore, RestoredMessage } from './messages.ts';
-import type { AutomationStore } from './automations.ts';
+import { AUTOMATION_SOURCE, type AutomationStore } from './automations.ts';
 import type { OutputRecord, OutputStore } from './outputs.ts';
 import { parseOutputNotes, renameOutputNotes } from '../../shared/output_note.ts';
 import type { DocumentStore, PassageSettings } from './documents.ts';
@@ -262,7 +262,7 @@ export class ChatStore {
    */
   releaseThreads(assistantId: string): void {
     const ids = this.db.prepare('SELECT id FROM chats WHERE assistant_id = ?').all(assistantId) as { id: string }[];
-    for (const { id } of ids) this.automations.deleteForChat(id, { source: 'assistant' });
+    for (const { id } of ids) this.automations.deleteForChat(id, { source: AUTOMATION_SOURCE.ASSISTANT });
     this.db.prepare('UPDATE chats SET kind = NULL, assistant_id = NULL WHERE assistant_id = ?').run(assistantId);
   }
 

@@ -1,5 +1,6 @@
 /* The provider side of a turn: request shape, prompt caching, retries and the SSE stream. */
 import { EVENT } from '../../shared/events.ts';
+import { levelWord } from '../../shared/settings.ts';
 import type {
   CacheDirective, CacheMode, ChatMessage, Chunk, Emit, ProviderConfig, ReasoningReplay, RequestBody, RequestPlan,
   ThinkingLevel, ThinkingSend, WireMessage
@@ -143,7 +144,7 @@ export function thinkingStyle(cfg: ProviderConfig): Exclude<ThinkingSend, 'auto'
 function applyThinking(body: RequestBody, cfg: ProviderConfig, level: ThinkingLevel) {
   const merged = (key: string) => (body[key] && typeof body[key] === 'object' ? body[key] as Record<string, unknown> : {});
   // The model's own word for the level when it names one, sent as is; else the level's name.
-  const effort = cfg.thinkingValue || (level === 'off' ? 'none' : level);
+  const effort = cfg.thinkingValue || levelWord(level);
   switch (thinkingStyle(cfg)) {
     case 'openrouter':
       // Merged, so reasoning settings in extraBody (exclude, say) survive.

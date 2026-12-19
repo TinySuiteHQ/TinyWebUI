@@ -170,7 +170,7 @@ function togglePick(v: string, on: boolean) {
             <div v-for="v in worded" :key="v">
               <label :for="fid(`word-${v}`)">{{ levelLabel(v) }}</label>
               <input :id="fid(`word-${v}`)" v-model="model.thinking.values[v]" type="text" spellcheck="false" autocomplete="off" maxlength="40"
-                     pattern="[A-Za-z0-9_\-]*" :placeholder="ownWord(v)" :disabled="locked">
+                     :placeholder="ownWord(v)" :disabled="locked">
               <small>Blank sends "{{ ownWord(v) }}".</small>
             </div>
           </div>

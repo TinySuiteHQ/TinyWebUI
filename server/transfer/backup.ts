@@ -23,8 +23,9 @@ import { checkDefinition } from '../assistant/definition.ts';
 import { TINY_ID, isReaction, type AssistantDef } from '../../shared/assistant.ts';
 import { renameOutputNotes } from '../../shared/output_note.ts';
 import { cleanName, fileTypeOf, MAX_FILE_CHARS } from '../tools/output_tool.ts';
-import { imageType } from '../files/site_icons.ts';
+import { GENERATED_IMAGE_MAX, rasterType } from '../files/image_type.ts';
 import { newOutputId, type OutputRecord } from '../store/outputs.ts';
+import { AUTOMATION_SOURCE } from '../store/automations.ts';
 import type { Store } from '../store/index.ts';
 import type { ChatRow, RestoredChat, TaskStatus } from '../store/chats.ts';
 import type { RestoredMessage } from '../store/messages.ts';
@@ -41,8 +42,6 @@ const MAX_CHATS = 10000;
 const MAX_MESSAGES = 50000;
 const MAX_TEXT = 5 * 1024 * 1024;
 const MAX_OUTPUTS = 1000;
-const MAX_IMAGE = 20 * 1024 * 1024;
-const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 
 /** The file as it is written; on import every field is checked, never trusted. */
@@ -299,12 +298,12 @@ function readOutputs(v: unknown, where: string): OutputRecord[] {
     if (o.kind !== 'file' && o.kind !== 'image') throw new BackupError(`${at}: kind must be file or image`);
     const filename = cleanName(o.filename);
     if (!filename) throw new BackupError(`${at} has no file name`);
-    if (typeof o.data !== 'string' || !BASE64.test(o.data) || o.data.length > Math.ceil(MAX_IMAGE / 3) * 4) throw new BackupError(`${at}: data must be base64 of at most 20 MB`);
+    if (typeof o.data !== 'string' || !BASE64.test(o.data) || o.data.length > Math.ceil(GENERATED_IMAGE_MAX / 3) * 4) throw new BackupError(`${at}: data must be base64 of at most ${GENERATED_IMAGE_MAX / 1024 / 1024} MB`);
     const data = Buffer.from(o.data, 'base64');
     let mime: string | null;
     if (o.kind === 'image') {
-      mime = imageType(data);
-      if (!mime || !IMAGE_TYPES.has(mime)) throw new BackupError(`${at} is not a PNG, JPEG, WebP or GIF image`);
+      mime = rasterType(data);
+      if (!mime) throw new BackupError(`${at} is not a PNG, JPEG, WebP or GIF image`);
     } else {
       mime = fileTypeOf(filename);
       if (!mime) throw new BackupError(`${at}: "${filename}" is not a kind of file the model makes`);
@@ -501,7 +500,7 @@ export function importBackup(store: Store, doc: unknown, opts: ImportOptions): I
         continue;
       }
       // Paused: nothing should start running the moment a file is imported.
-      store.automations.create({ ...schedule, chatId, name: a.name, prompt: a.prompt, enabled: false, source: 'user' }, userId);
+      store.automations.create({ ...schedule, chatId, name: a.name, prompt: a.prompt, enabled: false, source: AUTOMATION_SOURCE.USER }, userId);
       result.automations++;
     }
     if (result.automations) result.notes.push('Imported automations are paused; switch them on under Automations.');

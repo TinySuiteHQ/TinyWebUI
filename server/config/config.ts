@@ -5,13 +5,14 @@ import { FILE_ONLY, mergeAccess, keyClass, validateConfig, type AccessConfig } f
 import { modelProblems, connectorProblems, labelFor, flattenCatalog, nestCatalog, hasEndpoint, defaultModel, REASONING_REPLAY, type Connector, type ModelEntry } from './models.ts';
 import { logger } from '../log.ts';
 import type { CacheMode, ExtraBody, ReasoningReplay, ThinkingLevel, ThinkingSend } from '../harness/types.ts';
-import { CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS, type CacheTtl, type ToolApproval } from '../../shared/settings.ts';
+import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS, hasAccounts, type CacheTtl, type ToolApproval } from '../../shared/settings.ts';
 import { applySecrets, extractSecrets, mergeSecrets, refProblems, takeSecrets, type Secrets } from './secrets.ts';
 import { serversIdentityProblems, type IdentitySpec } from '../access/mcp_identity.ts';
 import { serveProblems, type ServeSpec } from '../mcp_serve.ts';
 import { TINYCONTEXT, TINYSEARCH, SHOWN } from './bundled.ts';
 
-export type AuthMode = 'local' | 'multiuser' | 'trusted-header';
+export type { AuthMode } from '../../shared/settings.ts';
+import type { AuthMode } from '../../shared/settings.ts';
 export type { ToolApproval };
 export type RetrievalMode = 'auto' | 'lexical' | 'dense' | 'hybrid';
 
@@ -565,7 +566,7 @@ export function createConfigSource(opts: ConfigOptions = {}) {
     cfg.model = defaultModel(cfg);
     // A session secret is required the moment auth is on; generate and persist
     // one rather than signing cookies with an empty key.
-    if (['multiuser', 'trusted-header'].includes(cfg.authMode) && !cfg.sessionSecret && persistSecret) {
+    if (hasAccounts(cfg.authMode) && !cfg.sessionSecret && persistSecret) {
       cfg.sessionSecret = randomBytes(32).toString('hex');
       try {
         writeSecrets({ ...readSecrets(), sessionSecret: cfg.sessionSecret });
@@ -702,7 +703,7 @@ export class ConfigError extends Error {}
 // Keys that are not in DEFAULTS but are still settings.
 const EXTRA_KEYS = new Set(['access']);
 const ENUMS: Record<string, readonly unknown[]> = {
-  authMode: ['local', 'multiuser', 'trusted-header'],
+  authMode: [...AUTH_MODES],
   cacheTtl: CACHE_TTLS,
   cacheMode: CACHE_MODES,
   reasoningReplay: REASONING_REPLAY,

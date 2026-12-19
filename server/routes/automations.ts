@@ -4,6 +4,7 @@ import { FEATURE } from '../../shared/features.ts';
 import type { Route, RouteDeps } from './types.ts';
 import type { AutomationPatch } from '../store/automations.ts';
 import type { AutomationRunView, AutomationsReply } from '../../shared/api.ts';
+import { AUTOMATION_SOURCE } from '../store/automations.ts';
 
 /** `newChatTitle` on an automation request: undefined when absent, false when
  * present but unusable, otherwise the trimmed title. */
@@ -35,7 +36,7 @@ export function automationRoutes({ scheduler, store }: Pick<RouteDeps, 'schedule
       try { schedule = validateSchedule(body.cron, body.timezone); }
       catch (err) { return json(res, 400, { error: err.message }); }
       if (newChatTitle) chat = store.chats.create({ title: newChatTitle }, auth.userId);
-      const automation = store.automations.create({ ...schedule, chatId: chat!.id, name, prompt, enabled: body.enabled !== false, source: 'user' }, auth.userId);
+      const automation = store.automations.create({ ...schedule, chatId: chat!.id, name, prompt, enabled: body.enabled !== false, source: AUTOMATION_SOURCE.USER }, auth.userId);
       scheduler.arm();
       return json(res, 201, { automation });
     } },

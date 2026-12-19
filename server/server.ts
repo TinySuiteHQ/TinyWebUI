@@ -53,6 +53,7 @@ import { themeRoutes } from './routes/themes.ts';
 import { transferRoutes } from './routes/transfer.ts';
 import { EVENT } from '../shared/events.ts';
 import { FEATURE } from '../shared/features.ts';
+import { externalIdentity, hasAccounts } from '../shared/settings.ts';
 
 const log = logger('server');
 
@@ -155,7 +156,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
   if (store.migratedFrom !== null && store.migratedFrom < SCHEMA_VERSION) {
     log.info(`migrated database from schema ${store.migratedFrom} to ${SCHEMA_VERSION}`);
   }
-  if (initial.authMode === 'trusted-header') applyAccessPolicy(store, initial);
+  if (externalIdentity(initial.authMode)) applyAccessPolicy(store, initial);
 
   // The embedding bundle loads now, so a problem with it stops startup with a
   // clear message instead of surfacing on the first search -- except under
@@ -224,7 +225,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       check: (spec) => missingCommand(spec)?.message ?? null
     },
 
-    multiUser: () => ['multiuser', 'trusted-header'].includes(app.cfg.authMode),
+    multiUser: () => hasAccounts(app.cfg.authMode),
 
     /**
      * The model a person's turns use. In a chat, the chat's own model (the one
@@ -505,7 +506,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     const mcpChanged = text !== mcpText;
     if (before === after && !mcpChanged) return true; // our own write, or a no-op save
     app.cfg = next;
-    if (next.authMode === 'trusted-header') applyAccessPolicy(store, next);
+    if (externalIdentity(next.authMode)) applyAccessPolicy(store, next);
     if (mcpChanged) await app.swapHub(servers);
     scheduler.arm();
     log.info(`reloaded (${reason}): policy ${after}`);

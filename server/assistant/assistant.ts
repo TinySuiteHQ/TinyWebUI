@@ -26,6 +26,8 @@ import {
 import { validateSchedule } from '../automations/automation.ts';
 import { mergeDefinition } from './definition.ts';
 import type { Store } from '../store/index.ts';
+import type { ChatRow } from '../store/chats.ts';
+import { AUTOMATION_SOURCE } from '../store/automations.ts';
 import type { Assistant } from '../store/assistants.ts';
 import type { ToolFacts } from '../config/approval.ts';
 import type { Scope } from '../store/scope.ts';
@@ -230,6 +232,11 @@ export function checkInOf(a: Assistant, cfg: AssistantDefaults): { cron: string;
   return { cron: `${Number(at[2])} ${Number(at[1])} * * *`, prompt: dailyPrompt(a.def.name, focus) };
 }
 
+/** The thread's daily check-in, as the ordinary automation it is from then on. */
+function createCheckIn(store: Store, chat: ChatRow, daily: { cron: string; prompt: string }, timezone: string | undefined) {
+  store.automations.create({ name: 'Daily check-in', prompt: daily.prompt, ...schedule(daily.cron, timezone), chatId: chat.id, source: AUTOMATION_SOURCE.ASSISTANT }, chat.user_id);
+}
+
 function schedule(cron: string, timezone: string | undefined) {
   try { return validateSchedule(cron, timezone || 'UTC'); }
   catch { return validateSchedule(cron, 'UTC'); }
@@ -245,7 +252,7 @@ export function ensureThread(store: Store, a: Assistant, userId: Scope, { timezo
   const { chat, created } = store.chats.threadFor(a.id, a.def.name, userId);
   const daily = checkInOf(a, cfg);
   if (created && automations && daily) {
-    store.automations.create({ name: 'Daily check-in', prompt: daily.prompt, ...schedule(daily.cron, timezone), chatId: chat.id, source: 'assistant' }, chat.user_id);
+    createCheckIn(store, chat, daily, timezone);
   }
   return chat;
 }
@@ -259,13 +266,13 @@ export function syncCheckIn(store: Store, a: Assistant, userId: Scope, { timezon
   const chat = store.chats.findThread(a.id, userId);
   if (!chat) return;
   const daily = checkInOf(a, cfg);
-  const current = store.automations.list(chat.user_id).find((x) => x.chatId === chat.id && x.source === 'assistant');
+  const current = store.automations.list(chat.user_id).find((x) => x.chatId === chat.id && x.source === AUTOMATION_SOURCE.ASSISTANT);
   if (!daily) { if (current) store.automations.delete(current.id, chat.user_id); return; }
   if (current) {
     const next = schedule(daily.cron, current.timezone);
     store.automations.update(current.id, { prompt: daily.prompt, cron: next.cron, nextRunAt: next.nextRunAt }, chat.user_id);
   } else if (automations) {
-    store.automations.create({ name: 'Daily check-in', prompt: daily.prompt, ...schedule(daily.cron, timezone), chatId: chat.id, source: 'assistant' }, chat.user_id);
+    createCheckIn(store, chat, daily, timezone);
   }
 }
 
