@@ -13,6 +13,9 @@ export interface ViewMessage extends ChatMessage {
   compacted?: true;
   origin?: Record<string, unknown>;
   images?: MessageImage[];
+  reactions?: Record<string, string>;
+  /** When it was written (ms since the epoch): the messenger's timestamps and day dividers. */
+  at?: number;
 }
 
 /**
@@ -96,5 +99,8 @@ export function toView(row: MessageRow): ViewMessage {
   if (row.stub_text) msg.compacted = true;
   const origin = parseColumn(row.origin_json, 'object');
   if (origin) msg.origin = origin;
+  const reactions = parseColumn(row.reactions_json ?? null, 'object');
+  if (reactions) msg.reactions = reactions as Record<string, string>;
+  if (row.created_at) msg.at = row.created_at;
   return msg;
 }

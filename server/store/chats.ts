@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { CORPUS, type EmbeddingStore } from './embeddings.ts';
 import type { MessageRow, MessageStore, RestoredMessage } from './messages.ts';
-import type { AutomationStore } from './automations.ts';
+import { AUTOMATION_SOURCE, type AutomationStore } from './automations.ts';
+import type { OutputRecord, OutputStore } from './outputs.ts';
+import { parseOutputNotes, renameOutputNotes } from '../../shared/output_note.ts';
 import type { DocumentStore, PassageSettings } from './documents.ts';
 import { attachmentNote, splitAttachmentNotes } from '../../shared/attachment_note.ts';
 import { parseColumn } from './wire.ts';
@@ -20,6 +22,10 @@ export interface ChatRow {
   checkpoint_json: string | null;
   folder: string | null;
   tags_json: string;
+  /** NULL for an ordinary chat; 'assistant' for a person's thread with an assistant. */
+  kind: string | null;
+  /** The assistant a thread is with (kind 'assistant'), or NULL. */
+  assistant_id: string | null;
   /** An automation run finished here and the owner has not opened it since. */
   unread_at: number | null;
   /** A fork: the chat it was branched from (which may since be gone), and the last seq it copied. */
@@ -57,6 +63,12 @@ export interface RestoredChat {
   windowSeq: number;
   checkpointJson: string | null;
   pinnedAt: number | null;
+  /** A thread: the assistant it is with (kind 'assistant'), or null for an ordinary chat. */
+  assistantId?: string | null;
+  /** The model it runs on, as the file had it; modelFor checks it before use. */
+  model?: string | null;
+  /** The files and images the model made in it, under ids the messages already name. */
+  outputs?: OutputRecord[];
   tasks: { title: string; status: TaskStatus; createdAt: number; updatedAt: number; createdSeq: number }[];
   messages: RestoredMessage[];
 }
@@ -79,8 +91,9 @@ export class ChatStore {
   declare automations: AutomationStore;
   declare documents: DocumentStore;
   declare embeddings: EmbeddingStore;
+  declare outputs: OutputStore;
 
-  constructor(db: DatabaseSync, deps: { messages: MessageStore; automations: AutomationStore; documents: DocumentStore; embeddings: EmbeddingStore }) {
+  constructor(db: DatabaseSync, deps: { messages: MessageStore; automations: AutomationStore; documents: DocumentStore; embeddings: EmbeddingStore; outputs: OutputStore }) {
     this.db = db;
     Object.assign(this, deps);
   }
@@ -180,9 +193,11 @@ export class ChatStore {
     const owner = ownerOf(userId);
     this.db.exec('BEGIN');
     try {
-      this.db.prepare(`INSERT INTO chats (id, title, created_at, updated_at, user_id, folder, tags_json, parent_id, fork_seq, epoch, window_seq, checkpoint_json, pinned_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(chat.id, chat.title, chat.createdAt, chat.updatedAt, owner, chat.folder, chat.tagsJson,
-        chat.parentId, chat.forkSeq, chat.epoch, chat.windowSeq, chat.checkpointJson, chat.pinnedAt);
+      this.db.prepare(`INSERT INTO chats (id, title, created_at, updated_at, user_id, folder, tags_json, parent_id, fork_seq, epoch, window_seq, checkpoint_json, pinned_at, kind, assistant_id, model)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(chat.id, chat.title, chat.createdAt, chat.updatedAt, owner, chat.folder, chat.tagsJson,
+        chat.parentId, chat.forkSeq, chat.epoch, chat.windowSeq, chat.checkpointJson, chat.pinnedAt, chat.assistantId ? 'assistant' : null, chat.assistantId ?? null,
+        chat.model ?? null);
+      for (const o of chat.outputs ?? []) this.outputs.restore(chat.id, o);
       for (const m of chat.messages) {
         const artifactId = m.artifact ? this.messages.restoreArtifact(chat.id, m.artifact, owner) : null;
         this.messages.restore(chat.id, m, artifactId);
@@ -211,8 +226,51 @@ export class ChatStore {
     return this.db.prepare(
       // Pinned first, so an old pinned chat is never cut off by the limit.
       `SELECT id, title, updated_at, epoch, boundary_seq, folder, unread_at, parent_id, fork_seq, pinned_at FROM chats
-       WHERE ${s.sql} ORDER BY pinned_at IS NULL, updated_at DESC LIMIT ?`
+       WHERE ${s.sql} AND kind IS NULL ORDER BY pinned_at IS NULL, updated_at DESC LIMIT ?`
     ).all(...s.params, limit) as unknown as ChatListing[];
+  }
+
+  /**
+   * A person's thread with one assistant, made on first use: one per person
+   * per assistant (a unique index holds that even against two tabs racing),
+   * and kept out of list(): the sidebar lists assistants on their own.
+   */
+  findThread(assistantId: string, userId: Scope): ChatRow | null {
+    const s = scope(userId);
+    return (this.db.prepare(`SELECT * FROM chats WHERE assistant_id = ? AND ${s.sql}`).get(assistantId, ...s.params) as ChatRow | undefined) ?? null;
+  }
+
+  threadFor(assistantId: string, title: string, userId: Scope): { chat: ChatRow; created: boolean } {
+    const found = this.findThread(assistantId, userId);
+    if (found) return { chat: found, created: false };
+    const id = randomUUID();
+    const now = Date.now();
+    const made = this.db.prepare(`INSERT OR IGNORE INTO chats (id, title, created_at, updated_at, user_id, kind, assistant_id) VALUES (?, ?, ?, ?, ?, 'assistant', ?)`)
+      .run(id, title, now, now, ownerOf(userId), assistantId).changes > 0;
+    if (!made) return { chat: this.findThread(assistantId, userId)!, created: false };
+    return { chat: this.byId(id)!, created: true };
+  }
+
+  /** Every thread with an assistant takes its new name: a thread is titled after its assistant. */
+  retitleThreads(assistantId: string, title: string): void {
+    this.db.prepare('UPDATE chats SET title = ? WHERE assistant_id = ?').run(title, assistantId);
+  }
+
+  /**
+   * An assistant is going: its threads become ordinary chats, and the
+   * check-ins that posted into them go, since they were the assistant's.
+   */
+  releaseThreads(assistantId: string): void {
+    const ids = this.db.prepare('SELECT id FROM chats WHERE assistant_id = ?').all(assistantId) as { id: string }[];
+    for (const { id } of ids) this.automations.deleteForChat(id, { source: AUTOMATION_SOURCE.ASSISTANT });
+    this.db.prepare('UPDATE chats SET kind = NULL, assistant_id = NULL WHERE assistant_id = ?').run(assistantId);
+  }
+
+  /** Every thread a person has, by assistant id. */
+  threads(userId: Scope): Map<string, ChatRow> {
+    const s = scope(userId);
+    const rows = this.db.prepare(`SELECT * FROM chats WHERE assistant_id IS NOT NULL AND ${s.sql}`).all(...s.params) as unknown as ChatRow[];
+    return new Map(rows.map((r) => [r.assistant_id!, r]));
   }
 
   /** Unscoped: the caller already holds a chat it got from a scoped path (a route, a run). */
@@ -513,6 +571,10 @@ export class ChatStore {
     try {
       this.create({ id, title: `${src.title} (fork)` }, userId);
       this.db.prepare('UPDATE chats SET parent_id = ?, fork_seq = ?, folder = ?, model = ? WHERE id = ?').run(chatId, throughSeq, src.folder, src.model, id);
+      // The files the model made go with their answers, as the fork's own: the
+      // notes that name them are rewritten to the copies, so the fork's cards
+      // outlive the original.
+      const outputs = this.outputs.copyTo(rows.flatMap((r) => (r.role === 'tool' ? parseOutputNotes(r.content).map((o) => o.id) : [])), chatId, id);
       // Tool rows point at artifacts by id; each gets its own copy in the fork.
       const artifacts = new Map<string, string | null>();
       for (const r of rows) {
@@ -521,8 +583,8 @@ export class ChatStore {
           if (!artifacts.has(r.artifact_id)) artifacts.set(r.artifact_id, this.messages.copyArtifact(r.artifact_id, chatId, id));
           artifactId = artifacts.get(r.artifact_id) ?? null;
         }
-        const content = r.role === 'user' && !withFiles && r.content != null ? splitAttachmentNotes(r.content).text : r.content;
-        this.messages.copyInto(id, r, { content, images: withFiles ? r.images_json : null, artifactId });
+        const content = r.role === 'user' && !withFiles && r.content != null ? splitAttachmentNotes(r.content).text : renameOutputNotes(r.content, outputs);
+        this.messages.copyInto(id, r, { content, images: withFiles ? r.images_json : null, artifactId, stubText: renameOutputNotes(r.stub_text, outputs) });
       }
       this.db.exec('COMMIT');
     } catch (err) { this.db.exec('ROLLBACK'); throw err; }

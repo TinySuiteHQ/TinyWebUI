@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
 import { effectiveConfig, findEntry, thinkingFor, usesTools } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
@@ -111,10 +112,26 @@ export function createRuns(app: RunsApp) {
   const announceQueue = (chatId: string) => runs.get(chatId)?.emit({ type: EVENT.QUEUE, items: store.chats.listQueued(chatId) });
 
   /**
+   * The assistant a chat is a thread with, resolved against the live config;
+   * null for an ordinary chat. A thread whose assistant is gone (deleted
+   * since) is an ordinary chat again; one from before assistant_id is Tiny's.
+   */
+  function assistantOf(chatId: string): ResolvedAssistant | null {
+    const row = store.chats.byId(chatId);
+    if (row?.kind !== ASSISTANT_KIND) return null;
+    const found = store.assistants.byId(row.assistant_id ?? TINY_ID);
+    return found ? resolveAssistant(found, app.cfg) : null;
+  }
+
+  /**
    * `lead` is a queued follow-up that starts this run: stored after baseCount
    * and sent as an event, so a live view and a reload each show it once.
    */
   function start({ chat, tools, onFinish, historyFromSeq = null, unattended = false, model = null, lead = null, instructions = null, thinking = null, role = null, titleFrom = null }: RunOptions): Run {
+    // An assistant answers with the model its definition (or the workspace's assistantModel) names, whatever was picked.
+    const persona = assistantOf(chat.id);
+    const picked = model;
+    if (persona?.model) model = persona.model;
     const run: Run = {
       events: [],
       subs: new Set(),
@@ -183,8 +200,10 @@ export function createRuns(app: RunsApp) {
 
     emit({ type: EVENT.CHAT, id: chat.id, title: chat.title });
     // The chat keeps the model its turn ran on, so a later pick elsewhere or a
-    // new default does not move it (modelFor reads it back).
-    if (model) store.chats.setModel(chat.id, model);
+    // new default does not move it (modelFor reads it back). An assistant's
+    // own model is its definition's, not the thread's: kept, it would outlive
+    // a change to the assistant.
+    if (picked && !persona?.model) store.chats.setModel(chat.id, picked);
     if (lead != null) {
       store.messages.add(chat.id, { role: 'user', content: lead });
       emit({ type: EVENT.USER, content: lead });
@@ -226,21 +245,35 @@ export function createRuns(app: RunsApp) {
         // The role's settings for this model are looked up by its catalog id, which is how the role editor names it.
         const entry = findEntry(app.cfg, model ?? app.cfg.model);
         const modelId = entry?.id ?? model ?? app.cfg.model;
-        const base = { ...effectiveConfig(app.cfg, model, roleSettingsFor(app.cfg, role, modelId)), thinkingLevel: think?.level ?? null, thinkingSend: think?.send };
+        const base = { ...effectiveConfig(app.cfg, model, roleSettingsFor(app.cfg, role, modelId)), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null };
         if (titleFrom?.trim() && base.autoTitle !== false) titling = nameChat(base, titleFrom);
         // Read now, not from the row the run started with: a chat moved into a
         // folder, or a folder's prompt edited, counts from the next turn on.
         // The folder's comes last, as the most specific of the three.
         const row = store.chats.byId(chat.id);
         const folderPrompt = row ? store.chats.folderPromptFor(row) : '';
+        // Read again, not from when the run was asked for: an edit saved meanwhile counts.
+        const assistant = assistantOf(chat.id);
+        // Turned off in settings: its threads stay, but nothing new runs in them.
+        if (assistant && app.cfg.assistantEnabled === false) throw new Error('Assistants are turned off in settings.');
         const cfg = { ...base, systemPrompt: [
           base.systemPrompt,
+          assistant?.prompt ?? '',
           instructions ? `The user's own instructions:\n${instructions}` : '',
           folderPrompt ? `This chat is in the user's folder "${row?.folder}". Instructions for the chats in it:\n${folderPrompt}` : ''
         ].filter(Boolean).join('\n\n') };
         // A model its admin set to no tools gets none, whatever the person's role allows.
-        const offered = usesTools(entry) ? tools : [];
-        await runChat({ cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser });
+        // react is an assistant thread's alone; an assistant gets only the tools it names.
+        const serverOf = (name: string) => app.hub.serverOf(name);
+        const offered = usesTools(entry)
+          ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT)) : [];
+        await runChat({
+          cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
+          assistant: assistant && {
+            policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
+            replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null
+          }
+        });
       } catch (err) {
         emit({ type: EVENT.ERROR, error: run.ac.signal.aborted ? 'Stopped.' : err.message });
       } finally {

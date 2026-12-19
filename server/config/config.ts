@@ -5,13 +5,14 @@ import { FILE_ONLY, mergeAccess, keyClass, validateConfig, type AccessConfig } f
 import { modelProblems, connectorProblems, labelFor, flattenCatalog, nestCatalog, hasEndpoint, defaultModel, REASONING_REPLAY, type Connector, type ModelEntry } from './models.ts';
 import { logger } from '../log.ts';
 import type { CacheMode, ExtraBody, ReasoningReplay, ThinkingLevel, ThinkingSend } from '../harness/types.ts';
-import { CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS, type CacheTtl, type ToolApproval } from '../../shared/settings.ts';
+import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS, hasAccounts, type CacheTtl, type ToolApproval } from '../../shared/settings.ts';
 import { applySecrets, extractSecrets, mergeSecrets, refProblems, takeSecrets, type Secrets } from './secrets.ts';
 import { serversIdentityProblems, type IdentitySpec } from '../access/mcp_identity.ts';
 import { serveProblems, type ServeSpec } from '../mcp_serve.ts';
-import { TINYCONTEXT, TINYSEARCH } from './bundled.ts';
+import { TINYCONTEXT, TINYSEARCH, SHOWN } from './bundled.ts';
 
-export type AuthMode = 'local' | 'multiuser' | 'trusted-header';
+export type { AuthMode } from '../../shared/settings.ts';
+import type { AuthMode } from '../../shared/settings.ts';
 export type { ToolApproval };
 export type RetrievalMode = 'auto' | 'lexical' | 'dense' | 'hybrid';
 
@@ -28,6 +29,10 @@ export interface RetrievalConfig {
   passageOverlap: number;
   chunkOverlap: number;
 }
+
+/** How an endpoint makes images (imageGeneration.api). */
+export const IMAGE_APIS = ['images', 'chat'] as const;
+export interface ImageGenerationConfig { model: string; connector: string; api: typeof IMAGE_APIS[number]; size: string }
 
 /**
  * A loaded configuration. Every key but `access` has a default in DEFAULTS
@@ -68,6 +73,13 @@ export interface Config {
   autoApproveTools: string[];
   expandCharBudget: number;
   disabledTools: string[];
+  assistantEnabled: boolean;
+  assistantModel: string;
+  assistantPrompt: string;
+  assistantReplyPass: boolean;
+  assistantNoEmDashes: boolean;
+  assistantScreenshots: boolean;
+  assistantCheckIn: string;
   authMode: AuthMode;
   authPassword: string;
   sessionSecret: string;
@@ -81,17 +93,31 @@ export interface Config {
   trustedEmailHeader: string;
   trustedNameHeader: string;
   trustedRoleHeader: string;
+  oidcIssuer: string;
+  oidcClientId: string;
+  oidcClientSecret: string;
+  oidcRedirectUri: string;
+  oidcScopes: string;
+  oidcProviderName: string;
+  oidcIdClaim: string;
+  oidcEmailClaim: string;
+  oidcNameClaim: string;
+  oidcGroupsClaim: string;
+  oidcRoleGroups: Record<string, string[]>;
+  oidcAllowedGroups: string[];
   logoutUrl: string;
   allowedOrigins: string[];
   allowedHosts: string[];
   autoMigrate: boolean;
   frozen: boolean;
   retrieval: RetrievalConfig;
+  imageGeneration: ImageGenerationConfig;
   access?: AccessConfig;
   // Per turn, never from a file: what the turn's model and the person chose
   // (thinkingFor in models.ts). Not in DEFAULTS, so a file that sets them is refused.
   thinkingLevel?: ThinkingLevel | null;
   thinkingSend?: ThinkingSend;
+  thinkingValue?: string | null;
 }
 
 /** An MCP server as mcp.json declares it: a command to spawn (stdio) or a URL (http). */
@@ -293,6 +319,31 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // is offered to the model; a server can still be reached by name, so this
   // is a per-tool block, not a substitute for disabling the whole server.
   disabledTools: [],
+  // Assistants: personas each person talks to in a messenger-style thread of
+  // their own (server/assistant/, the assistants table). Off hides them all
+  // from everyone and pauses their check-ins; the threads are kept.
+  assistantEnabled: true,
+  // The keys below are the workspace's defaults: an assistant follows each
+  // one wherever its own definition leaves that setting out.
+  // The model an assistant answers with: a catalog id, or '' for the model
+  // the person has picked, as in any chat.
+  assistantModel: '',
+  // Tiny's persona, added to the system prompt in its threads. '' uses the
+  // built-in one (DEFAULT_ASSISTANT_PROMPT in shared/assistant.ts). Other
+  // assistants carry their own prompt.
+  assistantPrompt: '',
+  // After a turn that worked (tools, a long draft), one more request without
+  // tools turns the report into a short text message. Off: the draft stands.
+  assistantReplyPass: true,
+  // An assistant's text never carries an em dash: one between words becomes a comma.
+  assistantNoEmDashes: true,
+  // Pictures of the page as an assistant browses, when the browser sends them
+  // (TinySearch with browser_screenshots on). Shown, never sent to the model.
+  assistantScreenshots: true,
+  // A new thread with Tiny gets a daily check-in at this time (HH:MM, in the
+  // person's timezone), as an ordinary automation. '' makes none. Other
+  // assistants set their own.
+  assistantCheckIn: '09:00',
   //   'local'          explicit local-only use without login
   //   'multiuser'      local accounts: first signup is admin; later signups
   //                    require an invitation from an admin
@@ -324,6 +375,34 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   trustedEmailHeader: 'x-tinysuite-email',
   trustedNameHeader: 'x-tinysuite-name',
   trustedRoleHeader: 'x-tinysuite-role',
+  // Level 'oidc': TinyWebUI signs people in itself against an OpenID Connect
+  // provider (Authentik, Keycloak, Authelia, Zitadel, ...): authorization
+  // code with PKCE, the ID token checked against the provider's keys. The
+  // id claim is the external id, as the identity header is behind a gateway,
+  // so bootstrapAdmins, access.users and newUsers work the same.
+  oidcIssuer: '',
+  oidcClientId: '',
+  // Optional: a public client signs in with PKCE alone. A secret, so kept in
+  // the secrets file or given as a ${NAME} reference.
+  oidcClientSecret: '',
+  // This app's callback as registered with the provider, ending in
+  // /api/auth/oidc/callback. Never guessed from a request's Host header.
+  oidcRedirectUri: '',
+  oidcScopes: 'openid email profile',
+  // The sign-in button's "Sign in with ..."; blank: "your provider".
+  oidcProviderName: '',
+  // Claims may be dotted paths (Keycloak's realm_access.roles).
+  oidcIdClaim: 'sub',
+  oidcEmailClaim: 'email',
+  oidcNameClaim: 'name',
+  oidcGroupsClaim: 'groups',
+  // Role -> the provider groups that give it; the first role listed that
+  // matches wins, and someone in none of them is a 'user'. When set, groups
+  // decide the role at every sign-in; when empty, roles are set here. A role
+  // pinned in access.users outranks both.
+  oidcRoleGroups: {},
+  // When set, only members of one of these groups may sign in at all.
+  oidcAllowedGroups: [],
   // Where "log out" sends the browser (e.g. the Access logout URL).
   logoutUrl: '',
   // Extra origins allowed to send state-changing requests (e.g. an admin
@@ -344,6 +423,17 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // the Docker image -- never by the server) and the onnxruntime-node +
   // @huggingface/tokenizers optional dependencies. 'auto' is hybrid when both
   // are there and lexical, with a warning, when they are not.
+  // generate_image: pictures the model makes, stored as outputs in the chat.
+  // Off while `model` is empty. `connector` names the endpoint (one of
+  // `connectors`; empty: the top-level baseUrl/apiKey). `api` is how that
+  // endpoint makes images: 'images' is the OpenAI-style /images/generations,
+  // 'chat' is chat completions with image output (OpenRouter and similar).
+  imageGeneration: {
+    model: '',                // the provider's image model id, e.g. 'gpt-image-1'; empty: off
+    connector: '',
+    api: 'images',            // images | chat
+    size: ''                  // e.g. '1024x1024'; empty: the provider's default
+  },
   retrieval: {
     mode: 'auto',             // auto | lexical | dense | hybrid
     model: 'fast',            // fast | balanced | quality (TinySearch's presets) | multilingual, or a name with modelDir
@@ -384,7 +474,9 @@ export function defaultMcpServers(authMode: AuthMode): McpServers {
     TINYSEARCH_MANAGEMENT: 'on',
     TINYSEARCH_CONFIG_PATH: data('tinysearch', 'tinysearch_config.json'),
     TINYSEARCH_MODELS_DIR: data('tinysearch', 'models'),
-    TINYSEARCH_ACTIVITY_DB: data('tinysearch', 'activity.db')
+    TINYSEARCH_ACTIVITY_DB: data('tinysearch', 'activity.db'),
+    // Screenshots and site icons, for the page and never the model (bundled.ts).
+    ...SHOWN
   };
   const contextEnv = {
     TINYCONTEXT_MANAGEMENT: 'on',
@@ -507,13 +599,14 @@ export function createConfigSource(opts: ConfigOptions = {}) {
     // $TINYWEBUI_RETRIEVAL_MODE=lexical is the no-config way to opt out of hybrid.
     const envRetrieval = process.env.TINYWEBUI_RETRIEVAL_MODE ? { mode: process.env.TINYWEBUI_RETRIEVAL_MODE as RetrievalMode } : {};
     cfg.retrieval = { ...DEFAULTS.retrieval, ...(fromFile.retrieval || {}), ...envRetrieval, ...(code.retrieval || {}) };
+    cfg.imageGeneration = { ...DEFAULTS.imageGeneration, ...(fromFile.imageGeneration || {}), ...(code.imageGeneration || {}) };
     // A mistyped authMode must fail validation rather than disable login.
     if (typeof cfg.baseUrl === 'string') cfg.baseUrl = cfg.baseUrl.replace(/\/+$/, '');
     Object.assign(cfg, flattenCatalog(cfg));
     cfg.model = defaultModel(cfg);
     // A session secret is required the moment auth is on; generate and persist
     // one rather than signing cookies with an empty key.
-    if (['multiuser', 'trusted-header'].includes(cfg.authMode) && !cfg.sessionSecret && persistSecret) {
+    if (hasAccounts(cfg.authMode) && !cfg.sessionSecret && persistSecret) {
       cfg.sessionSecret = randomBytes(32).toString('hex');
       try {
         writeSecrets({ ...readSecrets(), sessionSecret: cfg.sessionSecret });
@@ -650,7 +743,7 @@ export class ConfigError extends Error {}
 // Keys that are not in DEFAULTS but are still settings.
 const EXTRA_KEYS = new Set(['access']);
 const ENUMS: Record<string, readonly unknown[]> = {
-  authMode: ['local', 'multiuser', 'trusted-header'],
+  authMode: [...AUTH_MODES],
   cacheTtl: CACHE_TTLS,
   cacheMode: CACHE_MODES,
   reasoningReplay: REASONING_REPLAY,
@@ -664,6 +757,21 @@ const kind = (v: unknown) => (v === null ? 'null' : Array.isArray(v) ? 'array' :
  * validateConfig(). Startup, reload, save and `tinywebui validate` all refuse
  * a config with any.
  */
+function imageGenerationProblems(g: any, cfg: Record<string, any>): string[] {
+  if (!g || typeof g !== 'object' || Array.isArray(g)) return ['imageGeneration must be an object'];
+  const out: string[] = [];
+  for (const k of Object.keys(g)) if (!(k in DEFAULTS.imageGeneration)) out.push(`unknown setting "imageGeneration.${k}"`);
+  for (const k of ['model', 'connector', 'size']) {
+    if (g[k] !== undefined && typeof g[k] !== 'string') out.push(`imageGeneration.${k} must be a string`);
+  }
+  if (g.api !== undefined && !IMAGE_APIS.includes(g.api)) out.push(`imageGeneration.api must be one of ${IMAGE_APIS.join(', ')}`);
+  if (g.size && !/^\d{2,5}x\d{2,5}$/.test(g.size)) out.push('imageGeneration.size must look like 1024x1024');
+  if (g.connector && Array.isArray(cfg.connectors) && !cfg.connectors.some((c: any) => c?.id === g.connector)) {
+    out.push(`imageGeneration.connector "${g.connector}" is not one of the connectors`);
+  }
+  return out;
+}
+
 function retrievalProblems(r: any): string[] {
   if (!r || typeof r !== 'object' || Array.isArray(r)) return ['retrieval must be an object'];
   const out: string[] = [];
@@ -702,6 +810,10 @@ export function configProblems(raw: Record<string, any>): string[] {
       problems.push(...retrievalProblems(value));
       continue;
     }
+    if (key === 'imageGeneration') {
+      problems.push(...imageGenerationProblems(value, cfg));
+      continue;
+    }
     if (key === 'frozen' || key === 'autoMigrate') {
       if (typeof value !== 'boolean') problems.push(`${key} must be true or false`);
       continue;
@@ -709,6 +821,11 @@ export function configProblems(raw: Record<string, any>): string[] {
     if (!(key in DEFAULTS)) continue;
     if (key === 'compactionMaxTokens') {
       if (!(Number.isInteger(value) && value >= 256)) problems.push('compactionMaxTokens must be a whole number >= 256');
+      continue;
+    }
+    if (key === 'sessionTtlDays') {
+      // The cookie's Max-Age is whole seconds of this, so a fraction of a day is fine; none or less is not.
+      if (!(typeof value === 'number' && value > 0 && value <= 3650)) problems.push('sessionTtlDays must be a number of days above 0 and at most 3650');
       continue;
     }
     if (key === 'askUserTimeoutSeconds') {
@@ -732,6 +849,8 @@ export const WRITABLE = new Set([
   'cacheTtl', 'cacheMode', 'compactThreshold', 'keepTurns', 'maxInlineChars',
   'compactMinSaved', 'maxTurnChars', 'maxHistoryTokens', 'timezone', 'theme',
   'toolApproval', 'confirmTools', 'autoApproveTools', 'disabledTools',
+  'assistantEnabled', 'assistantModel', 'assistantPrompt', 'assistantReplyPass', 'assistantNoEmDashes',
+  'assistantScreenshots', 'assistantCheckIn',
   // The deployment's endpoints and catalog: only the sole user or an admin may
   // send these (see SECRET_PATCH_KEYS in policy.js); keys are write-only.
   'baseUrl', 'apiKey', 'models', 'connectors',

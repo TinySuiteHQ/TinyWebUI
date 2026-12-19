@@ -40,6 +40,9 @@ function automationView(r: unknown): AutomationView {
 
 export type Automation = ReturnType<typeof automationView>;
 
+/** Who made an automation: the person (the page, an import), the model (manage_automation), or an assistant's daily check-in. */
+export const AUTOMATION_SOURCE = Object.freeze({ USER: 'user', MODEL: 'model', ASSISTANT: 'assistant' } as const);
+
 export class AutomationStore {
   db: DatabaseSync;
 
@@ -77,7 +80,7 @@ export class AutomationStore {
     this.db.prepare(`INSERT INTO automations
       (id,user_id,chat_id,name,prompt,cron,timezone,enabled,next_run_at,source,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(id,ownerOf(userId),data.chatId,data.name,data.prompt,data.cron,data.timezone,
-      data.enabled === false ? 0 : 1,data.nextRunAt,data.source || 'user',now,now);
+      data.enabled === false ? 0 : 1,data.nextRunAt,data.source || AUTOMATION_SOURCE.USER,now,now);
     return this.get(id,userId);
   }
 
@@ -100,9 +103,10 @@ export class AutomationStore {
     return this.db.prepare(`DELETE FROM automations WHERE id=? AND ${s.sql}`).run(id, ...s.params).changes > 0;
   }
 
-  /** Drops every automation that posts into a chat (the chat is going). */
-  deleteForChat(chatId: string): void {
-    this.db.prepare('DELETE FROM automations WHERE chat_id = ?').run(chatId);
+  /** Drops every automation that posts into a chat (the chat is going), or only those from `source`. */
+  deleteForChat(chatId: string, { source = null }: { source?: string | null } = {}): void {
+    if (source == null) this.db.prepare('DELETE FROM automations WHERE chat_id = ?').run(chatId);
+    else this.db.prepare('DELETE FROM automations WHERE chat_id = ? AND source = ?').run(chatId, source);
   }
 
   /** When the next enabled automation is due, or null when none is. */

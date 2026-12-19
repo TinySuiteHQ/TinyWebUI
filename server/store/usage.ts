@@ -179,8 +179,9 @@ export class UsageStore {
 
     const byDay = new Map<string, DayRollup>();
     for (const row of rows) {
-      let u;
-      try { u = JSON.parse(row.usage_json); } catch { continue; }
+      // Loose on purpose, as below: the provider's report, read field by field.
+      const u: any = parseColumn(row.usage_json, 'object');
+      if (!u) continue;
       const inTok = inputTokens(u) ?? 0;
       const outTok = outputTokens(u) ?? 0;
       const cached = cacheReads(u) ?? 0;
@@ -244,8 +245,8 @@ export class UsageStore {
       if (row.chat_id !== chatId) { finishAnswer(); chatId = row.chat_id; answer = null; prevRound = null; }
       if (row.role === 'user') { finishAnswer(); answer = { rounds:0, usageRounds:0, pricedRounds:0, cost:0, tokens:0, complete:false }; continue; }
       if (row.role !== 'assistant') continue;
-      let usage: any = null;
-      try { if (row.usage_json) usage = JSON.parse(row.usage_json); } catch { /* ignore malformed historic usage */ }
+      // Loose on purpose: usage is whatever the provider reported, read field by field below.
+      const usage: any = parseColumn(row.usage_json, 'object') ?? null;
       const model = row.model || usage?.model || 'unknown';
       addTarget(targets, model, usage?.provider);
       if (!matches(filter, model, usage?.provider)) {
@@ -260,9 +261,8 @@ export class UsageStore {
       const m = models.get(model)!;
       m.rounds++;
       if (row.tool_calls_json) {
-        let calls: any[] | null = null;
-        try { calls = JSON.parse(row.tool_calls_json); } catch { /* ignore malformed historic tool_calls */ }
-        for (const call of calls || []) {
+        const calls: any[] = parseColumn(row.tool_calls_json, 'array') ?? [];
+        for (const call of calls) {
           const name = call?.function?.name;
           if (!name) continue;
           summary.toolCalls++;
@@ -318,8 +318,8 @@ export class UsageStore {
     const aux = { requests: 0, pricedRequests: 0, cost: 0 };
     for (const row of this.db.prepare(`SELECT a.model, a.usage_json FROM aux_usage a
       JOIN chats c ON c.id=a.chat_id WHERE ${s.sql}`).all(...s.params) as { model: string | null; usage_json: string }[]) {
-      let usage: any = null;
-      try { usage = JSON.parse(row.usage_json); } catch { continue; }
+      const usage: any = parseColumn(row.usage_json, 'object');
+      if (!usage) continue;
       const model = row.model || usage.model || 'unknown';
       addTarget(targets, model, usage.provider);
       if (!matches(filter, model, usage.provider)) continue;

@@ -62,7 +62,8 @@ export type ModelDraft = {
   key: string, id: string, label: string, description: string, model: string, connector: string,
   enabled: boolean, images: boolean, tools: boolean,
   overrides: Record<string, string>,
-  thinking: { level: string, send: string, picks: string[] }
+  /** values: the word each level is sent as, '' for its own name. */
+  thinking: { level: string, send: string, picks: string[], values: Record<string, string> }
 };
 
 /** The form fields, kept as the strings their inputs hold until a patch is built. */
@@ -100,7 +101,7 @@ export function modelDraft(m: Partial<ModelEntryView> = {}): ModelDraft {
     overrides,
     // A model without thinking settings starts with Default ticked, so offering
     // a level keeps it; a saved fixed level (no choices) stays fixed.
-    thinking: { level: t?.default || 'provider', send: t?.send || 'auto', picks: t ? [...(t.choices || [])] : ['provider'] }
+    thinking: { level: t?.default || 'provider', send: t?.send || 'auto', picks: t ? [...(t.choices || [])] : ['provider'], values: { ...t?.values } }
   };
 }
 
@@ -129,7 +130,14 @@ export function fromConfig(cfg: ConfigReply): Draft {
     expandCharBudget: str(cfg.expandCharBudget, '8000'),
     cache: String(cfg.cache !== false),
     reasoningReplay: str(cfg.reasoningReplay, 'auto'),
-    extraBody: Object.keys(cfg.extraBody || {}).length ? JSON.stringify(cfg.extraBody, null, 2) : ''
+    extraBody: Object.keys(cfg.extraBody || {}).length ? JSON.stringify(cfg.extraBody, null, 2) : '',
+    assistantEnabled: String(cfg.assistantEnabled !== false),
+    assistantModel: str(cfg.assistantModel),
+    assistantPrompt: str(cfg.assistantPrompt),
+    assistantReplyPass: String(cfg.assistantReplyPass !== false),
+    assistantNoEmDashes: String(cfg.assistantNoEmDashes !== false),
+    assistantScreenshots: String(cfg.assistantScreenshots !== false),
+    assistantCheckIn: str(cfg.assistantCheckIn, '09:00')
   };
   return {
     form,
@@ -157,11 +165,25 @@ function readConnector(c: ConnectorDraft) {
 /** The levels a model offers: every ticked one, and its default always. */
 export const pickedLevels = (t: ModelDraft['thinking']) => LEVELS.map(([v]) => v).filter((v) => t.picks.includes(v) || v === t.level);
 
+/** Whether a level is sent as a word, so a model may name its own. */
+export const sendsWords = (send: string) => !SETTING.WORDLESS_SENDS.includes(send);
+export const ownWord = SETTING.levelWord;
+
 function readThinking(t: ModelDraft['thinking']) {
   const choices = pickedLevels(t);
   // Only the provider's default: nothing to pick or send, so no settings at all.
   if (choices.every((v) => v === 'provider')) return undefined;
-  return { default: t.level, ...(choices.length > 1 ? { choices } : {}), ...(t.send !== 'auto' ? { send: t.send } : {}) };
+  // Only for the levels it offers, and only a word that differs from the level's own.
+  const values = Object.fromEntries(choices.flatMap((v) => {
+    const word = (t.values[v] || '').trim();
+    if (!word || word === ownWord(v) || !sendsWords(t.send)) return [];
+    if (!SETTING.THINKING_WORD.test(word)) throw new Error(`what "${v}" sends must be one word of letters, digits, - or _ (at most 40)`);
+    return [[v, word]];
+  }));
+  return {
+    default: t.level, ...(choices.length > 1 ? { choices } : {}), ...(t.send !== 'auto' ? { send: t.send } : {}),
+    ...(Object.keys(values).length ? { values } : {})
+  };
 }
 
 function readModel(m: ModelDraft) {
@@ -232,6 +254,15 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
       cache: f.cache === 'true',
       reasoningReplay: f.reasoningReplay,
       extraBody: (f.extraBody || '').trim() ? JSON.parse(f.extraBody || "{}") : {},
+      // Tiny assistant (panels/tiny): the workspace's, so an admin's like the catalog.
+      assistantEnabled: f.assistantEnabled === 'true',
+      assistantModel: (f.assistantModel || '').trim(),
+      // Kept as typed, like systemPrompt; only blank means the built-in.
+      assistantPrompt: (f.assistantPrompt || '').trim() ? f.assistantPrompt : '',
+      assistantReplyPass: f.assistantReplyPass === 'true',
+      assistantNoEmDashes: f.assistantNoEmDashes === 'true',
+      assistantScreenshots: f.assistantScreenshots === 'true',
+      assistantCheckIn: (f.assistantCheckIn || '').trim(),
       ...catalog
     });
   }

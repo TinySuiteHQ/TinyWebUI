@@ -1,14 +1,21 @@
 import { json, readJson } from '../http.ts';
 import { isClosed, findEntry, labelFor, thinkingView, takesImages, usesTools } from '../config/models.ts';
-import { modelsFor, customizeFor, fingerprint, passwordProblem, resolveAccess, MIN_PASSWORD_LENGTH } from '../access/policy.ts';
+import type { ServerResponse } from 'node:http';
+import { modelsFor, customizeFor, fingerprint, passwordProblem, resolveAccess, DEFAULT_ROLE, MIN_PASSWORD_LENGTH } from '../access/policy.ts';
 import {
-  hashPassword, hashToken, verifyPassword, createSession, destroySession, sessionToken, sessionCookie, clearCookie, isSecureRequest
+  hashPassword, hashToken, verifyPassword, createSession, destroySession, sessionToken, sessionCookie, clearCookie, isSecureRequest, provisionExternalUser
 } from '../access/auth.ts';
+import { createOidc, OidcError } from '../access/oidc.ts';
+import { groupsAllowed, identityOf, roleFromGroups } from '../access/oidc_config.ts';
+import { logger } from '../log.ts';
+import { OIDC_CALLBACK_PATH, OIDC_START_PATH, SIGNIN_PARAM, type SigninFailure } from '../../shared/signin.ts';
 import { audit } from '../audit.ts';
 import { OWNER_ID } from '../access/auth_gate.ts';
 import { normalizeEmail, validEmail } from '../access/email.ts';
 import { FEATURE } from '../../shared/features.ts';
+import { ownSessions } from '../../shared/settings.ts';
 import type { Route, RouteDeps } from './types.ts';
+import type { MeReply } from '../../shared/api.ts';
 
 // Failed logins per client address: 5 misses locks that address out for 15 minutes.
 const LOGIN_MAX = 5;
@@ -20,6 +27,19 @@ const REQUEST_MAX = 5;
 const REQUEST_WINDOW_MS = 60 * 60_000;
 const MAX_WAITING = 50;
 const NOTE_MAX = 500;
+
+const log = logger('auth');
+
+/** Sends the browser on; a sign-in's redirects are never cached. */
+function redirect(res: ServerResponse, location: string, cookies: string[] = []): void {
+  if (cookies.length) res.setHeader('set-cookie', cookies);
+  res.writeHead(302, { location, 'cache-control': 'no-store' });
+  res.end();
+}
+const signinFailed = (res: ServerResponse, reason: SigninFailure, cookies: string[] = []) =>
+  redirect(res, `/?${SIGNIN_PARAM}=${reason}`, cookies);
+
+const exactPath = (path: string) => new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`);
 
 function localAccount(body: Record<string, any>): { error: string } | { error?: undefined; email: string; password: string } {
   const email = normalizeEmail(body.email);
@@ -33,6 +53,8 @@ function localAccount(body: Record<string, any>): { error: string } | { error?: 
 export function authRoutes({ config, modelFor, multiUser, source, store, version }: Pick<RouteDeps, 'config' | 'modelFor' | 'multiUser' | 'source' | 'store' | 'version'>): Route[] {
   const loginFailures = new Map();
   const requestCounts = new Map<string, { first: number; count: number }>();
+  // Reads the settings at each call, so a reload of the client's settings counts.
+  const oidc = createOidc(() => config());
   // Whether the sign-in page offers "Request access": an installation with an administrator, and not switched off.
   const requestsOpen = (cfg: ReturnType<typeof config>) =>
     cfg.authMode === 'multiuser' && store.users.localCount() > 0 && resolveAccess(cfg).allowRequests;
@@ -53,6 +75,8 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
         // The sign-in page offers "Request access".
         canRequest: !auth.user && requestsOpen(cfg),
         logoutUrl: cfg.logoutUrl || '',
+        // What the sign-in button names ("Sign in with ..."); empty unless authMode is 'oidc'.
+        oidcProvider: cfg.authMode === 'oidc' ? cfg.oidcProviderName || 'single sign-on' : '',
         isAdmin: Boolean(auth.isAdmin),
         // What this person may personalise, and their saved instructions (multi-user only).
         customize: multiUser() && auth.user && signedIn ? customizeFor(cfg, auth.role) : [],
@@ -73,7 +97,7 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
         hasPassword: signedIn && cfg.authMode === 'multiuser' && Boolean(auth.user?.password_hash),
         // The one password rule, so every form can say it before the server has to.
         passwordMin: MIN_PASSWORD_LENGTH
-      });
+      } satisfies MeReply);
     } },
 
     { method: 'POST', path: /^\/api\/auth\/login$/, feature: null, handle: async ({ req, res }) => {
@@ -182,15 +206,69 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       return json(res, 201, { ok: true });
     } },
 
-    { method: 'POST', path: /^\/api\/auth\/logout$/, feature: null, handle: ({ req, res }) => {
+    { method: 'POST', path: /^\/api\/auth\/logout$/, feature: null, handle: async ({ req, res }) => {
       const cfg = config();
       // The gateway owns the session; the client is sent to its logout page.
       if (cfg.authMode === 'trusted-header') return json(res, 200, { redirect: cfg.logoutUrl || null });
-      if (cfg.authMode !== 'multiuser') return json(res, 404, { error: 'not found' });
+      if (!ownSessions(cfg.authMode)) return json(res, 404, { error: 'not found' });
       const token = sessionToken(req, cfg);
       if (token) destroySession(store, token);
       res.setHeader('set-cookie', clearCookie({ secure: isSecureRequest(req, cfg.trustedProxyCidrs) }));
+      // Signed out here; with a provider, its own sign-out next (logoutUrl, if set, wins), so the next
+      // sign-in asks again instead of passing straight through.
+      if (cfg.authMode === 'oidc') return json(res, 200, { ok: true, redirect: cfg.logoutUrl || await oidc.logoutUrl() });
       return json(res, 200, { ok: true });
+    } },
+
+    // OpenID Connect: the sign-in button's link, which sends the browser to the provider.
+    { method: 'GET', path: exactPath(OIDC_START_PATH), feature: null, handle: async ({ req, res }) => {
+      const cfg = config();
+      if (cfg.authMode !== 'oidc') return json(res, 404, { error: 'not found' });
+      try {
+        const { location, setCookie } = await oidc.start({ secure: isSecureRequest(req, cfg.trustedProxyCidrs) });
+        return redirect(res, location, [setCookie]);
+      } catch (err) {
+        log.warn(`sign-in could not start: ${(err as Error).message}`);
+        return signinFailed(res, err instanceof OidcError ? err.reason : 'provider');
+      }
+    } },
+
+    // ...and where the provider sends it back: checked through to a person here and a session of their own.
+    { method: 'GET', path: exactPath(OIDC_CALLBACK_PATH), feature: null, handle: async ({ req, res, url }) => {
+      const cfg = config();
+      if (cfg.authMode !== 'oidc') return json(res, 404, { error: 'not found' });
+      const secure = isSecureRequest(req, cfg.trustedProxyCidrs);
+      const done = [oidc.clearState({ secure })];
+      let claims: Record<string, unknown>;
+      try { ({ claims } = await oidc.callback(req, url.searchParams)); }
+      catch (err) {
+        const reason = err instanceof OidcError ? err.reason : 'provider';
+        log.warn(`sign-in refused: ${(err as Error).message}`);
+        audit('auth.rejected', { reason: `oidc_${reason}`, detail: (err as Error).message });
+        return signinFailed(res, reason, done);
+      }
+      const who = identityOf(claims, cfg);
+      if (!who) {
+        log.warn(`sign-in refused: the ID token has no ${cfg.oidcIdClaim} claim`);
+        audit('auth.rejected', { reason: 'oidc_missing_identity' });
+        return signinFailed(res, 'failed', done);
+      }
+      if (!groupsAllowed(who.groups, cfg.oidcAllowedGroups)) {
+        audit('auth.rejected', { reason: 'oidc_group', externalId: who.externalId });
+        return signinFailed(res, 'denied', done);
+      }
+      const user = provisionExternalUser(store, cfg, {
+        externalId: who.externalId, email: who.email, name: who.name,
+        role: roleFromGroups(who.groups, cfg.oidcRoleGroups, DEFAULT_ROLE), by: 'oidc'
+      });
+      if (user.status === 'disabled') {
+        audit('auth.rejected', { reason: 'disabled', userId: user.id });
+        return signinFailed(res, 'disabled', done);
+      }
+      // A pending account signs in to the waiting room, as a local one does.
+      const token = createSession(store, user.id, cfg.sessionTtlDays);
+      audit('auth.login', { userId: user.id, via: 'oidc' });
+      return redirect(res, '/', [...done, sessionCookie(token, cfg.sessionSecret, { secure, ttlDays: cfg.sessionTtlDays })]);
     } },
 
     // Changing your own password: the current one first, then the same rule as

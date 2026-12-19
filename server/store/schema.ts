@@ -1,5 +1,6 @@
 /* The database shape: tables, triggers, the schema version, and the migrations that reach it. */
 import type { DatabaseSync } from 'node:sqlite';
+import { ASSISTANT_NAME, TINY_ID } from '../../shared/assistant.ts';
 
 export const SCHEMA = `
 -- Optional auth/RBAC (config authMode 'multiuser'). Unused and
@@ -70,6 +71,21 @@ CREATE TABLE IF NOT EXISTS chats (
   boundary_seq INTEGER NOT NULL DEFAULT -1,
   folder       TEXT,
   tags_json    TEXT NOT NULL DEFAULT '[]'
+);
+
+-- Assistants: personas a person talks to in a messenger thread of their own
+-- (server/assistant/). user_id is who made it; shared = 1 shows it to everyone
+-- (made by someone who may change the workspace). builtin names a row the app
+-- itself keeps ('tiny'), which can be edited but not deleted. def_json is the
+-- definition (AssistantDef in shared/assistant.ts), checked before it is stored.
+CREATE TABLE IF NOT EXISTS assistants (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT,
+  shared     INTEGER NOT NULL DEFAULT 0,
+  builtin    TEXT,
+  def_json   TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
 );
 
 -- Requests made on a chat's behalf that are not turns of it (an LLM
@@ -207,6 +223,22 @@ CREATE TABLE IF NOT EXISTS artifacts (
   char_len   INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
+
+-- Files the model made in a chat (create_file, generate_image): the bytes
+-- themselves, since an output has no source anywhere else. Owned through the
+-- chat, like attached images, and gone with it. Listing queries name their
+-- columns, never o.*, so a list never drags the bytes along.
+CREATE TABLE IF NOT EXISTS outputs (
+  id         TEXT PRIMARY KEY,
+  chat_id    TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,
+  filename   TEXT NOT NULL,
+  mime       TEXT NOT NULL,
+  size       INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  data       BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS outputs_chat ON outputs(chat_id, created_at);
 
 -- Attached documents. Full text is kept whole here, like artifacts.content.
 --
@@ -363,7 +395,7 @@ const SUPERSEDE_CLEANUP = `
  * database. Stored in SQLite's user_version, so deployments can see where a
  * file stands and run migrations deliberately (`tinywebui migrate`).
  */
-export const SCHEMA_VERSION = 19;
+export const SCHEMA_VERSION = 22;
 
 /**
  * Adds a column if it isn't already there. `CREATE TABLE IF NOT EXISTS` is a
@@ -449,6 +481,24 @@ export function migrate(db: DatabaseSync, { fresh }: { fresh: boolean }): void {
   // catalog), so a pick in one chat, or a new default, never moves another.
   // NULL until its first turn: chats from before this was kept are pinned then.
   ensureColumn(db, 'chats', 'model', 'TEXT');
+  // What a chat is for: NULL for an ordinary chat, 'assistant' for the one
+  // per person that is their assistant (server/assistant/assistant.ts).
+  ensureColumn(db, 'chats', 'kind', 'TEXT');
+  // Schema 20 allowed one assistant chat per person; there are many
+  // assistants now, each with one thread per person (assistant_id).
+  db.exec('DROP INDEX IF EXISTS chats_one_assistant');
+  ensureColumn(db, 'chats', 'assistant_id', 'TEXT');
+  // Tiny, the built-in assistant: a shared row every install has, whose
+  // empty fields fall back to the workspace's assistant* settings.
+  db.prepare(`INSERT OR IGNORE INTO assistants (id, user_id, shared, builtin, def_json, created_at, updated_at)
+    VALUES (?, NULL, 1, ?, ?, ?, ?)`).run(TINY_ID, TINY_ID, JSON.stringify({ name: ASSISTANT_NAME, avatar: { kind: 'tiny', color: 'slate' } }), 0, 0);
+  // Schema 20's assistant chats were all Tiny's.
+  db.prepare("UPDATE chats SET assistant_id = ? WHERE kind = 'assistant' AND assistant_id IS NULL").run(TINY_ID);
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS chats_one_thread ON chats(coalesce(user_id, ''), assistant_id) WHERE assistant_id IS NOT NULL");
+  // Reactions on a user message and on the answer to it, as JSON
+  // { assistant?: emoji, user?: emoji }: `assistant` is the assistant's on
+  // this message, `user` is the person's on the answer it got. NULL: none.
+  ensureColumn(db, 'messages', 'reactions_json', 'TEXT');
   // A folder's own instructions, added to the system prompt of every turn in
   // its chats; '' for none.
   ensureColumn(db, 'folders', 'prompt', "TEXT NOT NULL DEFAULT ''");
@@ -491,6 +541,14 @@ export function migrate(db: DatabaseSync, { fresh }: { fresh: boolean }): void {
     key     TEXT NOT NULL,
     value   TEXT,
     PRIMARY KEY (user_id, key)
+  )`);
+  // Site icons a search server sent (store/site_icons.ts): a cache of public
+  // pictures, so it is made here, on every open, rather than by a migration.
+  db.exec(`CREATE TABLE IF NOT EXISTS site_icons (
+    host       TEXT PRIMARY KEY,
+    mime       TEXT NOT NULL,
+    data       BLOB NOT NULL,
+    updated_at INTEGER NOT NULL
   )`);
   // `messages` may already exist from before these columns did --
   // CREATE TABLE IF NOT EXISTS above is a no-op against a live table, so

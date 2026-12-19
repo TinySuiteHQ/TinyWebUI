@@ -2,6 +2,7 @@ import { CronExpressionParser } from 'cron-parser';
 import type { Automation, AutomationPatch } from '../store/automations.ts';
 import type { Scope } from '../store/scope.ts';
 import type { ToolArgs, ToolContext, ToolDef } from '../tools/types.ts';
+import { AUTOMATION_SOURCE } from '../store/automations.ts';
 
 /** Starts a run now, or queues it behind the chat's current one (scheduler.trigger). */
 export type TriggerAutomation = (automation: Automation, userId: Scope) => Promise<{ runId: string; status: string; chatId: string }>;
@@ -99,7 +100,7 @@ export async function manageAutomation(args: ToolArgs, { store, chatId, triggerA
     if (!chat) throw new Error('automation creation requires a current chat');
     const fields = cleanFields(args, { requireAll: true });
     // requireAll: cleanFields has filled every field create needs, or thrown.
-    const row = store.automations.create({ ...fields as Required<Pick<typeof fields, 'name' | 'prompt' | 'cron' | 'timezone' | 'nextRunAt'>>, chatId, source: 'model' }, userId);
+    const row = store.automations.create({ ...fields as Required<Pick<typeof fields, 'name' | 'prompt' | 'cron' | 'timezone' | 'nextRunAt'>>, chatId, source: AUTOMATION_SOURCE.MODEL }, userId);
     return JSON.stringify(row);
   }
   if (!args?.id) throw new Error('id is required');

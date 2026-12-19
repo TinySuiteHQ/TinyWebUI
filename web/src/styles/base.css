@@ -3,6 +3,8 @@
   --muted: #555e72; --faint: #6b7385; --accent: #2f55cc; --tool: #0f6e66; --err: #b3261e;
   --raise: #ffffff; /* the one surface that sits above the page: the composer, dialogs */
   --accent-soft: color-mix(in srgb, var(--accent) 10%, transparent);
+  /* Tiny, the assistant: TinyWebUI's brand slate (tinysuite-site, pastel-slate). */
+  --tiny: #8c94a3;
   --bg-soft: var(--panel);
   --mono: ui-monospace, "Cascadia Code", SFMono-Regular, Menlo, monospace;
   --sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
@@ -844,6 +846,7 @@ button.usage-bar-row:active:not(:disabled) { transform: none; }
   background: var(--accent); margin-left: .375rem;
 }
 .chat-item.has-unread .t { color: var(--fg); font-weight: 600; }
+.nav-item .nav-unread { width: .4375rem; height: .4375rem; flex: none; border-radius: 50%; background: var(--accent); margin-left: auto; }
 
 /* Send doubles as stop while a turn runs. */
 .composer-send.stop, .composer-send.stop:hover { background: none; color: var(--err); border-color: var(--err); }

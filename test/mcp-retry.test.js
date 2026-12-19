@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { McpHub } from '../server/mcp.ts';
 import { startMcpHttpServer } from './mcp-http-fixture.js';
 
-const local = { type: 'function', function: { name: 'local_tool', description: '', parameters: { type: 'object', properties: {} } } };
+const local = { type: 'function', function: { name: 'expand_context', description: '', parameters: { type: 'object', properties: {} } } };
 
 /** A port that was just in use and now has nothing listening. */
 async function downServer() {
@@ -47,7 +47,7 @@ test('an unreachable server says why, and is tried again until it comes up', asy
   assert.equal(up.status, 'ok');
   assert.equal(up.retry, null);
   // In front of the built-ins, where it would have been had it been up from the start.
-  assert.deepEqual(hub.tools.map((t) => t.function.name), ['remote__whoami', 'local_tool']);
+  assert.deepEqual(hub.tools.map((t) => t.function.name), ['remote__whoami', 'expand_context']);
   assert.equal(await hub.call('remote__whoami', {}, {}), 'identity=null');
 });
 

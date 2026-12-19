@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { PRESETS, resolveModel, findOnnxFile, sha256File, resolveRetrieval, defaultModelsDir } from './retrieval/embedding.ts';
 import { createConfigSource, DEFAULTS, WRITABLE, configProblems, type ConfigOptions, type McpServers } from './config/config.ts';
 import { REASONING_REPLAY, LEGACY_TAGS, THINKING_CHOICES, THINKING_SEND } from './config/models.ts';
-import { CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS } from '../shared/settings.ts';
+import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, THINKING_WORD, TOOL_APPROVALS, hasAccounts } from '../shared/settings.ts';
 import {
   validateConfig, fingerprint, featuresFor, modelsFor, resolveAccess, keyClass, passwordProblem,
   FEATURES, BUILTIN_ROLES, ROLE_NAME, roleNames, STATUSES, FILE_ONLY, SECRET_KEYS, CUSTOMIZABLE
@@ -17,6 +17,8 @@ import { serveProblems } from './mcp_serve.ts';
 import { hashPassword } from './access/auth.ts';
 import { normalizeEmail } from './access/email.ts';
 import { audit } from './audit.ts';
+import { fromFile, toFile, accessProblems } from './assistant/definition.ts';
+import type { AssistantDef } from '../shared/assistant.ts';
 import type { UserRole, UserStatus } from './store/users.ts';
 import type { ReadableStream } from 'node:stream/web';
 
@@ -172,10 +174,10 @@ const commands: Record<string, Command> = {
       fingerprint: fingerprint(cfg, servers),
       files: { config: source.path(), secrets: source.secretsPath(), mcp: source.mcpPath() || '(in code)' },
       authMode: cfg.authMode,
-      roles: ['multiuser', 'trusted-header'].includes(cfg.authMode)
+      roles: hasAccounts(cfg.authMode)
         ? Object.fromEntries(roleNames(cfg).map((r) => [r, roleFor(r)]))
         : { you: roleFor(null) },
-      access: ['multiuser', 'trusted-header'].includes(cfg.authMode)
+      access: hasAccounts(cfg.authMode)
         ? { bootstrapAdmins: access.bootstrapAdmins, newUsers: access.newUsers, users: access.users }
         : undefined,
       mcpServers: { locked: source.mcpLocked, servers: redactServers(servers) },
@@ -245,7 +247,7 @@ const commands: Record<string, Command> = {
     if (sub === 'password') {
       const email = normalizeEmail(externalId);
       if (!email) { process.stderr.write('usage: tinywebui users password <email> [--stdin]\n'); return 1; }
-      if (cfg.authMode !== 'multiuser') { process.stderr.write(`error: authMode is ${cfg.authMode}; passwords belong to the sign-in gateway, not TinyWebUI\n`); return 1; }
+      if (cfg.authMode !== 'multiuser') { process.stderr.write(`error: authMode is ${cfg.authMode}; passwords belong to the sign-in provider or gateway, not TinyWebUI\n`); return 1; }
       const dbFile = source.dbPath(cfg);
       if (dbFile === ':memory:' || !existsSync(dbFile)) { process.stderr.write(`error: no database at ${dbFile}\n`); return 1; }
       let password: string;
@@ -276,6 +278,70 @@ const commands: Record<string, Command> = {
     }
     process.stderr.write(`error: unknown users command "${sub}" (list, set, password)\n`);
     return 1;
+  },
+
+  /**
+   * assistants list
+   *   Every assistant: id, name, whose it is, and whether it is shared.
+   * assistants create <file> [--shared | --for <email>]
+   *   Makes one from an assistant file (what the page's Export writes, or a
+   *   bare definition): shared with everyone, or one person's own. A no-login
+   *   install's are the one person's.
+   * assistants export <id>
+   *   Prints its file, to keep or to create again elsewhere.
+   * assistants delete <id>
+   *   Deletes one (never the built-in); its threads stay as ordinary chats.
+   */
+  assistants(args, opts) {
+    const [sub, target] = args;
+    const { source, cfg } = loadAll(opts);
+    const dbFile = source.dbPath(cfg);
+    if (dbFile === ':memory:') { process.stderr.write('error: an in-memory database keeps no assistants\n'); return 1; }
+    const store = new Store(dbFile);
+    try {
+      if (sub === 'list' || !sub) {
+        out(store.assistants.all().map((a) => ({
+          id: a.id, name: a.def.name, shared: a.shared, builtin: a.builtin ?? undefined,
+          owner: a.userId ? (store.users.get(a.userId)?.email ?? a.userId) : null
+        })));
+        return 0;
+      }
+      if (sub === 'create') {
+        if (!target) { process.stderr.write('usage: tinywebui assistants create <file> [--shared | --for <email>]\n'); return 1; }
+        let raw: unknown;
+        try { raw = JSON.parse(readFileSync(target, 'utf8')); }
+        catch (err) { process.stderr.write(`error: ${target}: ${err.message}\n`); return 1; }
+        const shared = args.includes('--shared');
+        const email = flag(args, 'for');
+        const multi = cfg.authMode !== 'local';
+        if (shared && email) { process.stderr.write('error: --shared and --for are one or the other\n'); return 1; }
+        let owner: string | null = null;
+        if (email) {
+          const user = store.users.byEmail(normalizeEmail(email) || email);
+          if (!user) { process.stderr.write(`error: no account with the email ${email}\n`); return 1; }
+          owner = user.id;
+        } else if (multi && !shared) { process.stderr.write('error: say whose it is: --shared for everyone, or --for <email>\n'); return 1; }
+        const { def, problems } = fromFile(raw);
+        problems.push(...accessProblems(def, { cfg, role: owner ? store.users.get(owner)?.role : null, canShare: true, shared: shared || !owner }));
+        if (problems.length) { for (const p of problems) process.stderr.write(`error: ${p}\n`); return 1; }
+        const made = store.assistants.create(def as AssistantDef, { shared }, owner);
+        audit('assistant.create', { by: 'cli', id: made.id, name: made.def.name, shared });
+        out({ id: made.id, name: made.def.name, shared });
+        return 0;
+      }
+      if (sub === 'export' || sub === 'delete') {
+        const found = target ? store.assistants.byId(target) : null;
+        if (!found) { process.stderr.write(`error: no assistant with id "${target ?? ''}" (see assistants list)\n`); return 1; }
+        if (sub === 'export') { out(toFile(found.def)); return 0; }
+        if (found.builtin) { process.stderr.write(`error: ${found.def.name} is built in; set assistantEnabled to false to turn assistants off\n`); return 1; }
+        store.assistants.delete(found.id);
+        audit('assistant.delete', { by: 'cli', id: found.id, name: found.def.name });
+        out(`deleted ${found.def.name}; its threads stay as ordinary chats`);
+        return 0;
+      }
+      process.stderr.write(`error: unknown assistants command "${sub}" (list, create, export, delete)\n`);
+      return 1;
+    } finally { store.close(); }
   },
 
   schema() {
@@ -463,7 +529,7 @@ export function configSchema() {
       'x-change': FILE_ONLY.has(k) ? 'file-only' : WRITABLE.has(k) ? 'editable (UI writes it back here)' : 'file-only'
     };
   }
-  properties.authMode = { enum: ['local', 'multiuser', 'trusted-header'], 'x-change': 'file-only' };
+  properties.authMode = { enum: [...AUTH_MODES], 'x-change': 'file-only' };
   properties.toolApproval = { enum: TOOL_APPROVALS, 'x-change': 'editable (UI writes it back here)' };
   properties.trustedProxyCidrs = { type: 'array', items: { type: 'string' }, 'x-change': 'file-only' };
   const featureList = { oneOf: [{ const: '*' }, { type: 'array', items: { enum: FEATURES }, uniqueItems: true }] };
@@ -539,7 +605,12 @@ export function configSchema() {
         properties: {
           default: { enum: THINKING_CHOICES, description: "provider: send nothing, so the provider's own default applies (the default)" },
           choices: { type: 'array', items: { enum: THINKING_CHOICES }, uniqueItems: true },
-          send: { enum: THINKING_SEND, description: 'auto: guessed from the endpoint' }
+          send: { enum: THINKING_SEND, description: 'auto: guessed from the endpoint' },
+          values: {
+            type: 'object', additionalProperties: false,
+            description: 'The word sent for a level in place of its own name, as is (e.g. { "off": "disabled" } for DeepSeek).',
+            properties: Object.fromEntries(THINKING_LEVELS.map((l) => [l, { type: 'string', pattern: THINKING_WORD.source }]))
+          }
         }
       },
       extraBody: { type: 'object', description: 'Merged over the global extraBody.' }

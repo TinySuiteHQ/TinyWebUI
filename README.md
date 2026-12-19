@@ -40,14 +40,16 @@ It comes pre-loaded with two TinySuite MCP servers, so a new install can already
 
 ## Highlights
 
-- **Durable conversations.** Edit, retry, rewind, fork, full-text search, and folders with instructions of their own (a chat in a folder also searches only that folder's chats). A running turn belongs to the server, so you can reload and come back to it.
+- **Durable conversations.** Edit, retry, rewind, fork, full-text search, and folders with instructions of their own (a chat in a folder also searches only that folder's chats). Each chat keeps its own model. A running turn belongs to the server, so you can reload and come back to it.
+- **Assistants.** Personas you talk to in a messenger thread each, with their own prompt, tools, approval rule and memory. Tiny is built in, browses the web for you, and checks in once a day only when it has something worth saying. Make your own on the page, from a file, or by asking.
+- **Files and images from the model.** It writes reports, tables, pages and code as files you open and download, and generates images when an image model is configured. A reply that used web pages lists them with their sites' icons.
 - **Steer a turn while it runs.** Press Enter to reach the model at the next safe point, or Alt+Enter to hold a follow-up.
 - **MCP over stdio, Streamable HTTP or SSE.** Calls that can change something wait for your approval.
-- **Attachments.** Text and source files, PDFs, DOCX and images.
+- **Attachments.** Text and source files, PDFs, DOCX and images, phone photos included (HEIC too). An image goes to the model as the picture alone: turned the right way up, scaled to what a model reads, and stripped of its metadata (where it was taken, the camera, the times) before it leaves the browser, and again on the server.
 - **Hybrid local search** (BM25 plus a small on-device embedding model) over documents and past chats.
 - **Long chats that stay affordable.** Cache-friendly prefixes, one-time compaction of large tool results, and per-round token statistics.
 - **Automations.** Cron-scheduled prompts that run in a chat of your choice.
-- **Private by default.** The first account becomes the administrator; later local accounts come from a single-use invitation, or, with `access.allowRequests: true` (off by default), ask from the sign-in page and wait for an admin to approve them. Teams can alternatively put SSO in front.
+- **Private by default.** The first account becomes the administrator; later local accounts come from a single-use invitation, or, with `access.allowRequests: true` (off by default), ask from the sign-in page and wait for an admin to approve them. Teams can alternatively sign in with an OpenID Connect provider (Keycloak, Authentik, Entra ID, Google, ...) or put an SSO gateway in front ([docs/deploy.md](docs/deploy.md#7-without-a-gateway-openid-connect)).
 - **Managed from files.** Version-controlled config that hot-reloads, refuses typos and has a fingerprint you can check against a running instance.
 - **Themes.** Fall Fairy and Cyber Grid are included. See [theme authoring](web/public/themes/README.md) to write your own.
 

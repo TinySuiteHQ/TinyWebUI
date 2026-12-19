@@ -5,11 +5,77 @@
  * showing as a blank on the page at runtime.
  *
  * The page asks for a reply by its type: `api.get<ToolsReply>('/api/tools')`.
- * Not every reply is here yet: the rest (chats, sign-in, files, themes) are
+ * Not every reply is here yet: the rest (chats, the sign-in forms, files, themes) are
  * still read as loose JSON, api.ts's default, and move here as their area is
  * next touched.
  */
-import type { CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingSend, ToolApproval } from './settings.ts';
+import type { AssistantAvatar, AssistantDef } from './assistant.ts';
+import type { AuthMode, CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingLevel, ThinkingSend, ToolApproval } from './settings.ts';
+
+/* ---------- who is asking: GET /api/auth/me ---------- */
+
+/**
+ * Who is asking and what the page may offer them. Someone waiting or turned
+ * away gets who they are and nothing about the app. With `?chat=`, the model
+ * fields answer for that chat, which keeps its own model.
+ */
+export interface MeReply {
+  authMode: AuthMode;
+  /** A fresh multiuser installation: the sign-in page creates the administrator. */
+  needsSetup: boolean;
+  /** The sign-in page offers "Request access". */
+  canRequest: boolean;
+  logoutUrl: string;
+  /** What the sign-in button names ("Sign in with ..."); empty unless authMode is 'oidc'. */
+  oidcProvider: string;
+  isAdmin: boolean;
+  /** What this person may personalise, and their saved instructions (with accounts only). */
+  customize: string[];
+  instructions: string;
+  features: string[];
+  models: string[] | '*';
+  model: string | null;
+  modelLabel: string | null;
+  /** What the admin left on for this model; both default to on. */
+  modelImages: boolean;
+  modelTools: boolean;
+  /** The levels this model lets a person pick, and its default; null when it leaves thinking to the provider. */
+  thinking: { default: ThinkingChoice, choices: ThinkingChoice[] } | null;
+  user: { id: string, email: string | null, name: string | null, role: string, status: UserStatusView } | null;
+  /** A local account with a password of its own to change. */
+  hasPassword: boolean;
+  /** The one password rule, so every form can say it before the server has to. */
+  passwordMin: number;
+}
+
+/* ---------- the Files page and the library: GET /api/images, GET /api/outputs ---------- */
+
+/** An image someone attached to a chat; its bytes are /api/images/:messageId/:index. */
+export interface ImageSummary {
+  messageId: number;
+  index: number;
+  chatId: string;
+  chatTitle: string;
+  filename: string | null;
+  mime: string;
+  created_at: number | null;
+}
+export interface ImagesReply { images: ImageSummary[] }
+
+/** What the model made: a file (create_file) or an image (generate_image). */
+export type OutputKind = 'file' | 'image';
+/** One output, without its bytes (/api/outputs/:id). */
+export interface OutputSummary {
+  id: string;
+  chatId: string;
+  chatTitle: string;
+  kind: OutputKind;
+  filename: string;
+  mime: string;
+  size: number;
+  created_at: number;
+}
+export interface OutputsReply { outputs: OutputSummary[] }
 
 /* ---------- tools: GET /api/tools, and every route that answers with it ---------- */
 
@@ -93,7 +159,7 @@ export interface ModelEntryView {
   cacheTtl?: CacheTtl;
   extraBody?: Record<string, unknown>;
   reasoningReplay?: ReasoningReplay;
-  thinking?: { default?: ThinkingChoice, choices?: ThinkingChoice[], send?: ThinkingSend };
+  thinking?: { default?: ThinkingChoice, choices?: ThinkingChoice[], send?: ThinkingSend, values?: Partial<Record<ThinkingLevel, string>> };
 }
 
 /** An endpoint other than the default one; its key is write-only, so only whether one is set. */
@@ -111,6 +177,53 @@ export interface ConnectorView {
  * server.ts): an admin gets all of it, anyone else the same without the keys,
  * endpoints and trust settings, so every field is optional.
  */
+/* ---------- assistants: /api/assistants ---------- */
+
+/** One assistant as the sidebar lists it, with this person's thread's state. */
+export interface AssistantListing {
+  id: string;
+  name: string;
+  description?: string;
+  avatar: AssistantAvatar;
+  /** Everyone sees it (made by someone who may change the workspace). */
+  shared: boolean;
+  /** The app's own (Tiny): editable, never deleted. */
+  builtin: boolean;
+  editable: boolean;
+  deletable: boolean;
+  /** The model it always answers with, or null for the composer's pick. */
+  model: string | null;
+  /** This person's thread with it, once they have opened it. */
+  chatId: string | null;
+  unread: boolean;
+  running: boolean;
+  /** The newest message in the thread, quoted to one line. */
+  last: { text: string; at: number | null; from: 'you' | 'assistant' } | null;
+  /** When the thread last changed, for the list's order. */
+  activeAt: number | null;
+}
+
+/** GET /api/assistants. */
+export interface AssistantsReply {
+  /** Assistants are on for this workspace (assistantEnabled); off, the list is empty and the sidebar entry is gone. */
+  enabled: boolean;
+  /** This person may make shared assistants and edit them. */
+  canShare: boolean;
+  assistants: AssistantListing[];
+}
+
+/** GET, POST and PATCH /api/assistants/:id: the listing and the whole definition. */
+export interface AssistantDetailReply extends AssistantListing {
+  def: AssistantDef;
+}
+
+/** GET /api/assistants/tools: what an assistant may be given, out of what this person may use. */
+export interface AssistantToolsReply {
+  /** perPerson: the server keeps data per person (memory), so an assistant with its own memory is kept apart there. */
+  servers: { name: string; perPerson: boolean; tools: { name: string; description?: string }[] }[];
+  builtins: { name: string; description?: string }[];
+}
+
 export interface ConfigReply {
   model?: string;
   modelLabel?: string;
@@ -140,6 +253,13 @@ export interface ConfigReply {
   maxHistoryTokens?: number;
   llmCompaction?: boolean;
   autoTitle?: boolean;
+  assistantEnabled?: boolean;
+  assistantModel?: string;
+  assistantPrompt?: string;
+  assistantReplyPass?: boolean;
+  assistantNoEmDashes?: boolean;
+  assistantScreenshots?: boolean;
+  assistantCheckIn?: string;
   compactionMaxTokens?: number;
   expandCharBudget?: number;
   timezone?: string;

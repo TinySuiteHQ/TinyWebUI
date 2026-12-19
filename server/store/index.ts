@@ -12,6 +12,9 @@ import { TurnStore } from './turns.ts';
 import { SearchStore } from './search.ts';
 import { UserStore } from './users.ts';
 import { ThemeStore } from './themes.ts';
+import { OutputStore } from './outputs.ts';
+import { AssistantStore } from './assistants.ts';
+import { SiteIconStore } from './site_icons.ts';
 
 export { SCHEMA_VERSION } from './schema.ts';
 export { ALL_USERS } from './scope.ts';
@@ -69,6 +72,9 @@ export class Store {
   search: SearchStore;
   users: UserStore;
   themes: ThemeStore;
+  outputs: OutputStore;
+  assistants: AssistantStore;
+  siteIcons: SiteIconStore;
 
   /**
    * `migrate: false` refuses to touch an existing database that is behind
@@ -99,12 +105,15 @@ export class Store {
     this.messages = new MessageStore(db);
     this.automations = new AutomationStore(db);
     this.documents = new DocumentStore(db, { embeddings: this.embeddings });
-    this.chats = new ChatStore(db, { messages: this.messages, automations: this.automations, documents: this.documents, embeddings: this.embeddings });
+    this.outputs = new OutputStore(db);
+    this.chats = new ChatStore(db, { messages: this.messages, automations: this.automations, documents: this.documents, embeddings: this.embeddings, outputs: this.outputs });
     this.turns = new TurnStore(db, { chats: this.chats });
     this.usage = new UsageStore(db);
     this.search = new SearchStore(db);
     this.users = new UserStore(db);
     this.themes = new ThemeStore(db);
+    this.assistants = new AssistantStore(db, { chats: this.chats });
+    this.siteIcons = new SiteIconStore(db);
   }
 
   schemaVersion(): number {
@@ -119,9 +128,20 @@ export class Store {
       this.documents.claimUnowned(userId);
       this.messages.claimUnownedArtifacts(userId);
       this.automations.claimUnowned(userId);
+      this.assistants.claimUnowned(userId);
       if (removeUserId) this.users.removePasswordless(removeUserId);
       this.db.exec('COMMIT');
     } catch (err) { this.db.exec('ROLLBACK'); throw err; }
+  }
+
+  /** Whether a one-time pass (named in the meta table) has run on this database. */
+  hasRun(pass: string): boolean {
+    return this.db.prepare('SELECT 1 FROM meta WHERE key = ?').get(pass) !== undefined;
+  }
+
+  /** Records that a one-time pass has run, so it never runs again. */
+  markRun(pass: string): void {
+    this.db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run(pass, String(Date.now()));
   }
 
   /** Cheap liveness probe of the database, for /readyz. */

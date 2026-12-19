@@ -10,13 +10,15 @@ import { logger } from './log.ts';
 import { expandRefs } from './config/refs.ts';
 // Types only from config.ts: loading it here would fix its file paths before a caller sets them.
 import type { McpServerSpec, McpServers } from './config/config.ts';
-import { isBundled } from './config/bundled.ts';
+import { isBundled, isBundledSearch, withCurrentFloor } from './config/bundled.ts';
 import type { ToolDef } from './harness/types.ts';
 import type { ToolArgs, ToolContext, ToolHandler } from './tools/types.ts';
 import type { McpServerStatus } from '../shared/api.ts';
 import { DISCOVERY_PRINCIPAL, identityProblems, type IdentityClaim } from './access/mcp_identity.ts';
 import { MANIFEST_MIME } from './management.ts';
 import { launchServed, serveProblems, type Served, type ServeSpec } from './mcp_serve.ts';
+import { siteIconsIn } from './files/site_icons.ts';
+import type { SiteIcon } from './store/site_icons.ts';
 
 /** true, false, or decided per call from the arguments. */
 type Flag = boolean | ((args: ToolArgs) => unknown);
@@ -30,7 +32,8 @@ const MAX_NAME = 64;
 
 // Built-in tools registered after connect(). An MCP tool that flattened onto
 // one of these would be shadowed by the local handler without a word.
-const RESERVED = new Set(['expand_context', 'read_document', 'manage_automation', 'ask_user', 'manage_tasks', 'search_chats', 'manage_mcp']);
+const RESERVED = new Set(['expand_context', 'read_document', 'manage_automation', 'ask_user', 'manage_tasks', 'search_chats', 'manage_mcp',
+  'create_file', 'generate_image', 'react', 'manage_assistant']);
 
 const expandAll = (obj: Record<string, string> | undefined, env: NodeJS.ProcessEnv = process.env): Record<string, string> | undefined =>
   obj && Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, expandRefs(v, env)]));
@@ -187,6 +190,26 @@ function describe(err: Error): string {
   return why && !err.message.includes(why) ? `${err.message} (${why})` : err.message;
 }
 
+/** A content block flattened to text: a tool message can carry nothing else. */
+function part(c: any): string {
+  if (c.type === 'text') return c.text;
+  if (c.type === 'resource') return c.resource?.text ?? JSON.stringify(c.resource);
+  // Non-text output is named rather than silently reduced to a bare type the model can't read.
+  return `[${c.type}${c.mimeType ? ` ${c.mimeType}` : ''} omitted: tool results can only carry text]`;
+}
+
+/** What a per-person server is told for one of the person's assistants that keeps a memory of its own. */
+export const personaPrincipal = (person: string, assistantId: string) => `${person}#assistant:${assistantId}`;
+
+/** MCP's audience annotation names the person and not the model. */
+const userOnly = (audience: unknown) => Array.isArray(audience) && audience.includes('user') && !audience.includes('assistant');
+
+/** The pictures a page may show, at a size worth streaming (a few hundred KB, not a full-page capture). */
+const SHOWABLE = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const IMAGE_MAX_BASE64 = 1_500_000;
+const isShowableImage = (c: any) => SHOWABLE.has(c.mimeType) && typeof c.data === 'string'
+  && c.data.length <= IMAGE_MAX_BASE64 && /^[A-Za-z0-9+/]+={0,2}$/.test(c.data);
+
 /**
  * Connects every configured MCP server and exposes their tools as one flat,
  * stably ordered list of OpenAI-style function tools.
@@ -199,6 +222,7 @@ function describe(err: Error): string {
  */
 export class McpHub {
   servers: McpServers;
+  onSiteIcons: ((icons: Record<string, SiteIcon>) => void) | null;
   closing: boolean;
   clients: Map<string, Client>;
   tools: ToolDef[];
@@ -234,9 +258,13 @@ export class McpHub {
    * can keep its data beside TinyWebUI's. `secret(server, name)` returns a
    * served server's stored secret, generating it on first use (mcp_serve.ts).
    */
-  constructor(servers: McpServers = {}, { principal = () => null, dataDir = null, secret }:
-    { principal?: Principal; dataDir?: string | null; secret?: (server: string, name: string) => string } = {}) {
-    this.servers = servers;
+  constructor(servers: McpServers = {}, { principal = () => null, dataDir = null, secret, onSiteIcons = null }:
+    { principal?: Principal; dataDir?: string | null; secret?: (server: string, name: string) => string;
+      onSiteIcons?: ((icons: Record<string, SiteIcon>) => void) | null } = {}) {
+    // Where the site icons a result carries go (server/files/site_icons.ts).
+    this.onSiteIcons = onSiteIcons;
+    // Launched with the current version floors: see withCurrentFloor.
+    this.servers = Object.fromEntries(Object.entries(servers).map(([name, spec]) => [name, withCurrentFloor(spec)]));
     this.principal = principal;
     this.dataDir = dataDir;
     this.secret = secret ?? ((server, name) => { throw new Error(`${server} needs a stored secret (${name}), and this hub has nowhere to keep one`); });
@@ -289,6 +317,9 @@ export class McpHub {
    */
   registerLocal(def: ToolDef, handler: ToolHandler, { readOnly = false, idempotent = readOnly === true, executionMode = null, gated = false }:
     { readOnly?: Flag; idempotent?: boolean; executionMode?: ExecutionMode | null; gated?: Flag } = {}): this {
+    // Servers connect first, and their tools are named around RESERVED; a built-in
+    // missing from it could share a name with one of theirs. Fails at startup, not in a chat.
+    if (!RESERVED.has(def.function.name)) throw new Error(`built-in tool "${def.function.name}" is missing from RESERVED in server/mcp.ts`);
     this.locals.set(def.function.name, handler);
     if (gated) this.gated.set(def.function.name, gated);
     if (executionMode) this.modes.set(def.function.name, executionMode);
@@ -569,7 +600,7 @@ export class McpHub {
    * first use, one open per user however many calls arrive together.
    * Throws when a bound server has no one to act for.
    */
-  async clientFor(server: string, userId: string | null | undefined): Promise<Client> {
+  async clientFor(server: string, userId: string | null | undefined, persona: string | null = null): Promise<Client> {
     const spec = this.servers[server];
     if (!spec?.identity) {
       if (this.dead.has(server)) return this.reconnect(server);
@@ -578,7 +609,10 @@ export class McpHub {
       return client;
     }
     if (!this.clients.has(server) && !this.dead.has(server)) throw new Error(`server "${server}" is not connected`);
-    const value = this.principal(userId, spec.identity.claim || 'id');
+    const person = this.principal(userId, spec.identity.claim || 'id');
+    // An assistant with memory of its own is a separate identity of the same
+    // person: the server keeps its data apart, and it gets its own connection.
+    const value = person && persona ? personaPrincipal(person, persona) : person;
     if (!value) throw new Error(`"${server}" keeps data per user and this call has no signed-in user to act for, so it was not sent`);
     let pool = this.pools.get(server);
     if (!pool) this.pools.set(server, pool = new Map());
@@ -805,6 +839,11 @@ export class McpHub {
     return this.locals.has(flatName);
   }
 
+  /** The server a tool comes from, or null for a built-in (or an unknown name). */
+  serverOf(flatName: string): string | null {
+    return this.routes.get(flatName)?.server ?? null;
+  }
+
   /** True when this call is to a local tool that must ask, whatever the approval mode. */
   isGated(flatName: string, args?: ToolArgs): boolean {
     const v = this.gated.get(flatName);
@@ -831,7 +870,8 @@ export class McpHub {
     }
     const route = this.routes.get(flatName);
     if (!route) return `Error: unknown tool "${flatName}"`;
-    if (this.isBound(route.server)) return this.callBound(route, flatName, args, ctx?.userId);
+    const onImage = ctx?.onImage ?? null;
+    if (this.isBound(route.server)) return this.callBound(route, flatName, args, ctx?.userId, onImage, ctx?.persona ?? null);
     let client = this.clients.get(route.server)!;
     // Known dead before the call: reconnecting first is always safe, since
     // nothing has been sent yet.
@@ -840,7 +880,7 @@ export class McpHub {
       catch (err) { return `Error calling ${flatName}: server "${route.server}" is down and did not restart (${err.message})`; }
     }
     try {
-      return await this.callOnce(client, route, flatName, args);
+      return await this.callOnce(client, route, flatName, args, onImage);
     } catch (err) {
       // Died during the call. Reconnect for whatever comes next, but only
       // repeat this call when doing it twice is harmless -- a write may
@@ -853,18 +893,19 @@ export class McpHub {
         return `Error calling ${flatName}: server "${route.server}" restarted during this call (${err.message}).`
           + ' It may or may not have taken effect; check before repeating it.';
       }
-      try { return await this.callOnce(fresh, route, flatName, args); }
+      try { return await this.callOnce(fresh, route, flatName, args, onImage); }
       catch (again) { return `Error calling ${flatName}: ${again.message}`; }
     }
   }
 
   /** A call to a bound server, on the calling user's own connection. */
-  async callBound(route: { server: string; tool: string }, flatName: string, args: ToolArgs | undefined, userId: string | null | undefined): Promise<string> {
+  async callBound(route: { server: string; tool: string }, flatName: string, args: ToolArgs | undefined, userId: string | null | undefined,
+    onImage: ToolContext['onImage'] = null, persona: string | null = null): Promise<string> {
     let client: Client;
-    try { client = await this.clientFor(route.server, userId); }
+    try { client = await this.clientFor(route.server, userId, persona); }
     catch (err) { return `Error calling ${flatName}: ${err.message}`; }
     try {
-      return await this.callOnce(client, route, flatName, args);
+      return await this.callOnce(client, route, flatName, args, onImage);
     } catch (err) {
       // The server answered with an error: the connection is fine.
       if (err instanceof McpError) return `Error calling ${flatName}: ${err.message}`;
@@ -878,21 +919,33 @@ export class McpHub {
         return `Error calling ${flatName}: the connection to "${route.server}" closed during this call (${err.message}).`
           + ' It may or may not have taken effect; check before repeating it.';
       }
-      try { return await this.callOnce(await this.clientFor(route.server, userId), route, flatName, args); }
+      try { return await this.callOnce(await this.clientFor(route.server, userId, persona), route, flatName, args, onImage); }
       catch (again) { return `Error calling ${flatName}: ${again.message}`; }
     }
   }
 
-  /** One call, with the result flattened to the text a tool message can carry. */
-  async callOnce(client: Client, route: { server: string; tool: string }, flatName: string, args: ToolArgs | undefined): Promise<string> {
+  /**
+   * One call, with the result flattened to the text a tool message can carry.
+   * An image marked for the user alone goes to onImage, and is left out of the
+   * text: the model never pays for a picture it was not meant to see.
+   */
+  async callOnce(client: Client, route: { server: string; tool: string }, flatName: string, args: ToolArgs | undefined,
+    onImage: ToolContext['onImage'] = null): Promise<string> {
     const res = await client.callTool({ name: route.tool, arguments: args || {} });
+    // Icons go into a store every person's page reads, so only the bundled
+    // search server may fill it: any other could set any site's icon for everyone.
+    if (this.onSiteIcons && isBundledSearch(this.servers[route.server])) {
+      const icons = siteIconsIn(res._meta);
+      if (Object.keys(icons).length) this.onSiteIcons(icons);
+    }
     const text = ((res.content || []) as any[])
-      .map((c) => {
-        if (c.type === 'text') return c.text;
-        if (c.type === 'resource') return c.resource?.text ?? JSON.stringify(c.resource);
-        // A tool message can only carry text, so non-text output is named
-        // rather than silently reduced to a bare type the model can't read.
-        return `[${c.type}${c.mimeType ? ` ${c.mimeType}` : ''} omitted: tool results can only carry text]`;
+      .flatMap((c) => {
+        const forUserOnly = c.type === 'image' && userOnly(c.annotations?.audience);
+        if (forUserOnly) {
+          if (onImage && isShowableImage(c)) onImage({ mime: c.mimeType, data: c.data });
+          return [];
+        }
+        return [part(c)];
       })
       .join('\n');
     return res.isError ? `Error: ${text}` : text || '(no output)';

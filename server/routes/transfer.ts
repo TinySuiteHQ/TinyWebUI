@@ -8,6 +8,7 @@ import { customizeFor } from '../access/policy.ts';
 import { CORPUS } from '../store/index.ts';
 import { FEATURE } from '../../shared/features.ts';
 import { BackupError, buildBackup, importBackup } from '../transfer/backup.ts';
+import { accessProblems } from '../assistant/definition.ts';
 import { chatMarkdown } from '../transfer/markdown.ts';
 import { builtInIds, THEME_ID } from './themes.ts';
 import { logger } from '../log.ts';
@@ -75,6 +76,7 @@ export function transferRoutes({ config, multiUser, retrieval, store, version }:
           folders: auth.features.has(FEATURE.FOLDERS),
           automations: auth.features.has(FEATURE.AUTOMATIONS),
           instructions: customize.includes('instructions'),
+          assistantProblems: (def) => accessProblems(def, { cfg: config(), role: auth.role, canShare: auth.features.has(FEATURE.SETTINGS), shared: false }),
           themeAllowed: account
             ? (theme) => customize.includes('theme') && (theme === '' || (THEME_ID.test(theme) && (builtInIds().has(theme) || Boolean(store.themes.get(theme, account)))))
             : null

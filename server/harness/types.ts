@@ -103,6 +103,8 @@ export interface ProviderConfig {
   /** This turn's thinking level; null or absent sends nothing, leaving it to the provider. */
   thinkingLevel?: ThinkingLevel | null;
   thinkingSend?: ThinkingSend;
+  /** The word sent for this turn's level in place of its own name (a model's thinking.values), as is. */
+  thinkingValue?: string | null;
   temperature?: number | null;
   maxTokens?: number | null;
   compactionMaxTokens?: number;

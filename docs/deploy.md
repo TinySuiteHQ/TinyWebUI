@@ -157,3 +157,34 @@ The fingerprint matches step 2. It covers every setting and MCP server; secret v
 - **Stop:** `SIGTERM` (what `docker compose stop` sends) closes MCP connections and the database cleanly.
 
 Same config, same image and same data volume produce the same control-plane state after every restart. Admin decisions live in the data volume's config file, and everything else is in the committed files.
+
+## 7. Without a gateway: OpenID Connect
+
+TinyWebUI can sign people in with an OpenID Connect provider itself (Keycloak, Authentik, Authelia, Microsoft Entra ID, Google, Okta, ...), so no gateway is needed. Register TinyWebUI with the provider as a confidential web client whose redirect URI is `https://<your host>/api/auth/oidc/callback`, then:
+
+```js
+export default {
+  config: {
+    authMode: 'oidc',
+    oidcIssuer: 'https://id.example.com/realms/team',      // discovery is read from <issuer>/.well-known/openid-configuration
+    oidcClientId: 'tinywebui',
+    oidcClientSecret: process.env.OIDC_CLIENT_SECRET,       // a secret: from the environment or tinywebui.secrets.json
+    oidcRedirectUri: 'https://chat.example.com/api/auth/oidc/callback',
+    oidcProviderName: 'Team login',                         // the sign-in button reads "Sign in with Team login"
+
+    // Optional: who may sign in, and the role each group gives.
+    oidcAllowedGroups: ['staff'],
+    oidcRoleGroups: { admin: ['tinywebui-admins'], reviewer: ['qa'] },
+
+    access: { bootstrapAdmins: ['<the subject of the first admin>'] },
+    // ... models, roles and the rest as above
+  }
+};
+```
+
+- **Who someone is** is the ID token's `sub` (`oidcIdClaim` picks another claim). Their email and name come from `email` and `name` (`oidcEmailClaim`, `oidcNameClaim`). An email the provider marks unverified is left out, and an email another account already holds is never merged into it. `bootstrapAdmins` and `access.users` name people by that id, as with a gateway.
+- **Groups** are read from `groups` (`oidcGroupsClaim`, which also takes a dotted path such as `realm_access.roles`). Claims missing from the ID token are read from the provider's userinfo endpoint. With `oidcRoleGroups` set, groups decide the role at every sign-in: the first role listed whose groups someone is in, and `user` when they are in none. So someone taken out of the admins' group stops being an admin at their next sign-in. With it empty, roles are set in Settings → People & roles. A role pinned in `access.users` or `bootstrapAdmins` outranks both.
+- **New people** wait for approval (`access.newUsers: 'pending'`, the default) unless it says `approved`.
+- **Signing out** ends the session here and then the provider's, if it publishes an `end_session_endpoint`. `logoutUrl` sends people somewhere else instead. Register `https://<your host>/` as a post-logout redirect URI with the provider.
+- **The checks:** sign-in uses the authorization code flow with PKCE, a state and a nonce. The ID token must be signed with the provider's published keys (RSA, ECDSA or EdDSA; never `none` or a shared secret), and its issuer, audience and expiry must match. `oidcIssuer` and `oidcRedirectUri` must be `https`, except on `localhost`. `validate` reports any setting that is missing or malformed.
+- **Behind a reverse proxy** that terminates TLS, list it in `trustedProxyCidrs` so cookies are marked `Secure`.

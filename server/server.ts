@@ -9,7 +9,7 @@ import { McpHub, missingCommand, type Principal } from './mcp.ts';
 import { serversIdentityProblems, claimValue, LOCAL_PRINCIPAL } from './access/mcp_identity.ts';
 import { isClosed, findEntry, effectiveConfig } from './config/models.ts';
 import { Store, SCHEMA_VERSION } from './store/index.ts';
-import { fingerprint, featuresFor, modelsFor, customizeFor, roleSettingsFor } from './access/policy.ts';
+import { fingerprint, featuresFor, modelsFor, customizeFor, roleSettingsFor, SECRET_KEYS } from './access/policy.ts';
 import { applyAccessPolicy } from './access/auth.ts';
 import { audit } from './audit.ts';
 import { logger } from './log.ts';
@@ -22,6 +22,12 @@ import { chatSearchToolDef, callSearchChats } from './tools/chat_search_tool.ts'
 import { taskToolDef, callManageTasks } from './tools/task_tool.ts';
 import { mcpToolDef, callManageMcp, MANAGE_MCP, type McpEditor } from './tools/mcp_tool.ts';
 import { automationToolDef, manageAutomation } from './automations/automation.ts';
+import { createFileToolDef, callCreateFile, generateImageToolDef, callGenerateImage, generateImage, GENERATE_IMAGE } from './tools/output_tool.ts';
+import { imageGenerationOn } from './files/image_generation.ts';
+import { rasterType } from './files/image_type.ts';
+import { stripMetadata } from './files/image_metadata.ts';
+import { reactToolDef, callReact } from './assistant/assistant.ts';
+import { assistantToolDef, callManageAssistant } from './assistant/assistant_tool.ts';
 import { overrideFor } from './config/approval.ts';
 import { Retrieval } from './retrieval/retrieval.ts';
 import { loadEmbedder, resolveRetrieval, defaultModelsDir, type Embedder } from './retrieval/embedding.ts';
@@ -39,6 +45,9 @@ import { libraryRoutes } from './routes/library.ts';
 import { automationRoutes } from './routes/automations.ts';
 import { documentRoutes } from './routes/documents.ts';
 import { imageRoutes } from './routes/images.ts';
+import { faviconRoutes } from './routes/favicons.ts';
+import { outputRoutes } from './routes/outputs.ts';
+import { assistantRoutes } from './routes/assistant.ts';
 import { chatRoutes } from './routes/chats.ts';
 import { adminRoutes } from './routes/admin.ts';
 import { integrationsRoutes } from './routes/integrations.ts';
@@ -46,6 +55,7 @@ import { themeRoutes } from './routes/themes.ts';
 import { transferRoutes } from './routes/transfer.ts';
 import { EVENT } from '../shared/events.ts';
 import { FEATURE } from '../shared/features.ts';
+import { externalIdentity, hasAccounts } from '../shared/settings.ts';
 
 const log = logger('server');
 
@@ -114,7 +124,7 @@ function routeTable(app: App): Route[] {
   };
   return [
     ...authRoutes(deps), ...settingsRoutes(deps), ...mcpRoutes(deps), ...libraryRoutes(deps),
-    ...automationRoutes(deps), ...documentRoutes(deps), ...imageRoutes(deps), ...chatRoutes(deps), ...adminRoutes(deps),
+    ...automationRoutes(deps), ...documentRoutes(deps), ...imageRoutes(deps), ...faviconRoutes(deps), ...outputRoutes(deps), ...assistantRoutes(deps), ...chatRoutes(deps), ...adminRoutes(deps),
     ...integrationsRoutes(deps), ...themeRoutes(deps), ...transferRoutes(deps)
   ];
 }
@@ -122,11 +132,13 @@ function routeTable(app: App): Route[] {
 // Handlers only read their dependencies when called, so a stub lists the table.
 export const API_ROUTES = routeTable({} as App).map((r) => [r.method, r.path, r.feature]);
 
-// Fields a non-admin never sees: credentials, and where the deployment's
-// trust boundary sits.
-const ADMIN_ONLY_FIELDS = /^(apiKey|keyHint|connectors|authPassword|sessionSecret|google|baseUrl|trusted|adminEmails|models$)/;
+// Fields a non-admin never sees: credentials (every SECRET_KEYS key, whatever
+// its name), and where the deployment's trust boundary sits.
+const ADMIN_ONLY_FIELDS = /^(apiKey|keyHint|connectors|authPassword|sessionSecret|google|oidc|baseUrl|trusted|adminEmails|models$)/;
 
 const LOOPBACK_BINDS = ['127.0.0.1', '::1', 'localhost'];
+/** The meta-table name of the one-time pass that strips stored images' metadata. */
+const PASS_IMAGE_METADATA = 'image-metadata-stripped';
 
 /**
  * Starts an instance. Everything but port/host is optional and passed to
@@ -148,7 +160,17 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
   if (store.migratedFrom !== null && store.migratedFrom < SCHEMA_VERSION) {
     log.info(`migrated database from schema ${store.migratedFrom} to ${SCHEMA_VERSION}`);
   }
-  if (initial.authMode === 'trusted-header') applyAccessPolicy(store, initial);
+  if (externalIdentity(initial.authMode)) applyAccessPolicy(store, initial);
+  // Images attached before uploads were stripped of their metadata still went
+  // to the model with it on every turn of their chat: cleaned once, here.
+  if (!store.hasRun(PASS_IMAGE_METADATA)) {
+    const cleaned = store.messages.rewriteImages(({ data }) => {
+      const type = rasterType(data);
+      return type ? stripMetadata(data, type) : null;
+    });
+    store.markRun(PASS_IMAGE_METADATA);
+    if (cleaned) log.info(`removed metadata from ${cleaned} stored image(s)`);
+  }
 
   // The embedding bundle loads now, so a problem with it stops startup with a
   // clear message instead of surfacing on the first search -- except under
@@ -217,7 +239,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       check: (spec) => missingCommand(spec)?.message ?? null
     },
 
-    multiUser: () => ['multiuser', 'trusted-header'].includes(app.cfg.authMode),
+    multiUser: () => hasAccounts(app.cfg.authMode),
 
     /**
      * The model a person's turns use. In a chat, the chat's own model (the one
@@ -261,7 +283,9 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
      * anyone whose role has no automations. */
     toolsFor: (features) => app.hub.activeTools(app.cfg.disabledTools)
       .filter((t) => features.has(FEATURE.AUTOMATIONS) || t.function.name !== 'manage_automation')
-      .filter((t) => features.has(FEATURE.MCP) || t.function.name !== MANAGE_MCP),
+      .filter((t) => features.has(FEATURE.MCP) || t.function.name !== MANAGE_MCP)
+      // Offered only while an image model is configured.
+      .filter((t) => imageGenerationOn(app.cfg) || t.function.name !== GENERATE_IMAGE),
 
     /** A stored owner's features: null (tiers 1-2) is the one person. */
     ownerFeatures: (userId) => featuresFor(app.cfg, userId ? store.users.get(userId)?.role : null),
@@ -273,7 +297,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       const mark = <T extends { name: string }>(t: T) => ({ ...t, approval: overrideFor(cfg, t.name) });
       return {
         // Built-ins never ask, so they carry no approval state to show.
-        internal: inv.internal,
+        internal: inv.internal.filter((t) => imageGenerationOn(cfg) || t.name !== GENERATE_IMAGE),
         servers: inv.servers.map((s) => ({ ...s, tools: s.tools.map(mark) })),
         disabledTools: cfg.disabledTools || [],
         toolApproval: cfg.toolApproval
@@ -284,7 +308,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       const pub = source.public(app.cfg) satisfies ConfigReply;
       if (auth.features.has(FEATURE.SETTINGS) && auth.isAdmin) return pub;
       // The same fields less the admin-only ones: a subset of a ConfigReply, whose fields are all optional.
-      const out = Object.fromEntries(Object.entries(pub).filter(([k]) => !ADMIN_ONLY_FIELDS.test(k))) as Partial<typeof pub>;
+      const out = Object.fromEntries(Object.entries(pub).filter(([k]) => !ADMIN_ONLY_FIELDS.test(k) && !SECRET_KEYS.has(k))) as Partial<typeof pub>;
       // Allowed to edit settings, but not to see where the deployment's keys point.
       if (auth.features.has(FEATURE.SETTINGS)) return out;
       return { ...out, readOnly: true };
@@ -332,7 +356,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     return userId ? claimValue(store.users.get(userId), claim) : null;
   };
   const connectHub = async (servers: McpServers) =>
-    (await new McpHub(servers, { principal, dataDir: source.dataDir(), secret: source.mcpSecret }).connect())
+    (await new McpHub(servers, { principal, dataDir: source.dataDir(), secret: source.mcpSecret, onSiteIcons: (icons) => store.siteIcons.put(icons) }).connect())
       .registerLocal(expandToolDef(), (args, ctx) => callExpand(args, { ...ctx, store }), { readOnly: true })
       .registerLocal(documentToolDef(), (args, ctx) => callReadDocument(args, { ...ctx, store, retrieval }), { readOnly: true })
       .registerLocal(chatSearchToolDef(), (args, ctx) => callSearchChats(args, { ...ctx, store, retrieval }), { readOnly: true })
@@ -342,6 +366,26 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       .registerLocal(taskToolDef(), (args, ctx) => callManageTasks(args, {
         ...ctx, store, onChange: () => runs.get(ctx.chatId)?.emit({ type: EVENT.TASKS, tasks: store.chats.visibleTasks(ctx.chatId) })
       }), { executionMode: 'sequential' })
+      // Outputs: files the model makes in the chat. They add to the chat and
+      // change nothing else, like a message, so they never wait for approval.
+      .registerLocal(createFileToolDef(), (args, ctx) => callCreateFile(args, { ...ctx, store }), { idempotent: false })
+      .registerLocal(generateImageToolDef(), (args, ctx) => callGenerateImage(args, {
+        ...ctx, store, generate: (prompt, opts) => generateImage(app.cfg, prompt, opts)
+      }), { idempotent: false })
+      // The assistant chat's reactions (runs.ts offers it only there).
+      .registerLocal(reactToolDef(), (args, ctx) => callReact(args, {
+        ...ctx, store, onReact: (seq, emoji) => runs.get(ctx.chatId)?.emit({ type: EVENT.REACTION, seq, by: 'assistant', emoji })
+      }), { idempotent: false })
+      // Makes and changes the person's own assistants: asks before anything but "list".
+      .registerLocal(assistantToolDef(), (args, ctx) => callManageAssistant(args, {
+        ...ctx, store, cfg: () => app.cfg, roleOf: (id) => (id ? store.users.get(id)?.role ?? null : null),
+        isRunning: (chatId) => runs.isRunning(chatId), automations: (id) => app.ownerFeatures(id).has(FEATURE.AUTOMATIONS),
+        rearm: () => app.scheduler.arm()
+      }), {
+        readOnly: (args) => args?.action === 'list',
+        gated: (args) => args?.action !== 'list',
+        executionMode: 'sequential'
+      })
       .registerLocal(automationToolDef(), (args, ctx) => {
         const out = manageAutomation(args, { ...ctx, store, triggerAutomation: scheduler.trigger });
         scheduler.arm();
@@ -476,7 +520,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     const mcpChanged = text !== mcpText;
     if (before === after && !mcpChanged) return true; // our own write, or a no-op save
     app.cfg = next;
-    if (next.authMode === 'trusted-header') applyAccessPolicy(store, next);
+    if (externalIdentity(next.authMode)) applyAccessPolicy(store, next);
     if (mcpChanged) await app.swapHub(servers);
     scheduler.arm();
     log.info(`reloaded (${reason}): policy ${after}`);

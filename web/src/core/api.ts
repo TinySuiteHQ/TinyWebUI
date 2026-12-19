@@ -5,8 +5,9 @@
  *
  * Streaming endpoints (/api/chat, /api/chats/:id/stream) are read as streams
  * and use fetch directly (core/sse.ts reads them). `blob` is for the few
- * binary reads (a stored image put back on the composer), `download` for
- * the exports that are saved as files.
+ * binary reads (a stored image put back on the composer), `text` for a file
+ * shown as text (one the model wrote), `download` for the exports that are
+ * saved as files.
  */
 
 export type ApiError = Error & { status?: number };
@@ -28,18 +29,23 @@ async function request<T>(method: string, url: string, body?: unknown, { signal 
 
 type Opts = { signal?: AbortSignal };
 
+/** A failed reply says why in JSON, whatever a successful one holds: thrown as the same ApiError as request()'s. */
+async function check(res: Response): Promise<Response> {
+  if (res.ok) return res;
+  const out = await res.json().catch(() => ({}));
+  throw Object.assign(new Error(out.error || String(res.status)), { status: res.status });
+}
+
 export const api = {
   get: <T = Json>(url: string, opts?: Opts) => request<T>('GET', url, undefined, opts),
   post: <T = Json>(url: string, body?: unknown, opts?: Opts) => request<T>('POST', url, body, opts),
   patch: <T = Json>(url: string, body?: unknown, opts?: Opts) => request<T>('PATCH', url, body, opts),
   del: <T = Json>(url: string, opts?: Opts) => request<T>('DELETE', url, undefined, opts),
   async blob(url: string, opts?: Opts): Promise<Blob> {
-    const res = await fetch(url, { signal: opts?.signal });
-    if (!res.ok) {
-      const out = await res.json().catch(() => ({}));
-      throw Object.assign(new Error(out.error || String(res.status)), { status: res.status });
-    }
-    return res.blob();
+    return (await check(await fetch(url, { signal: opts?.signal }))).blob();
+  },
+  async text(url: string, opts?: Opts): Promise<string> {
+    return (await check(await fetch(url, { signal: opts?.signal }))).text();
   },
   /**
    * Saves what a GET answers as a file, under the name the server gives it.
@@ -47,11 +53,7 @@ export const api = {
    * downloading the error's JSON.
    */
   async download(url: string, fallbackName: string): Promise<void> {
-    const res = await fetch(url);
-    if (!res.ok) {
-      const out = await res.json().catch(() => ({}));
-      throw Object.assign(new Error(out.error || String(res.status)), { status: res.status });
-    }
+    const res = await check(await fetch(url));
     const disposition = res.headers.get('content-disposition') || '';
     const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
     const name = star ? decodeURIComponent(star[1] as string) : fallbackName;

@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { FEATURE } from '../../shared/features.ts';
 import { ROLE_MODEL_SETTINGS, ROLE_SETTINGS, TOOL_APPROVALS, type RoleModelSettingKey, type ToolApproval } from '../../shared/settings.ts';
 import type { UserRole, UserStatus } from '../store/users.ts';
+import { hasAccounts } from '../../shared/settings.ts';
+import { oidcProblems } from './oidc_config.ts';
 
 /**
  * Access policy: who can use which parts of TinyWebUI, declared in files.
@@ -32,7 +34,9 @@ export const FEATURES: Feature[] = Object.values(FEATURE);
 export const CUSTOMIZABLE = ['theme', 'instructions'];
 
 /** Always there, whatever the files say; custom roles sit beside them in access.roles. */
-export const BUILTIN_ROLES: UserRole[] = ['admin', 'user'];
+/** The role someone has when nothing gives them another. */
+export const DEFAULT_ROLE: UserRole = 'user';
+export const BUILTIN_ROLES: UserRole[] = ['admin', DEFAULT_ROLE];
 export const STATUSES: UserStatus[] = ['pending', 'approved', 'disabled'];
 /** What a custom role may be called: a short lowercase handle, so it is safe as a key, a header value and a CLI flag. */
 export const ROLE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
@@ -85,7 +89,9 @@ export const FILE_ONLY = new Set([
   'authMode', 'authPassword', 'sessionSecret', 'sessionTtlDays', 'trustedProxyCidrs', 'trustedUserIdHeader',
   'trustedEmailHeader', 'trustedNameHeader', 'trustedRoleHeader',
   'logoutUrl', 'dbPath', 'access', 'allowedOrigins', 'allowedHosts', 'frozen', 'autoMigrate', 'retrieval',
-  'googleClientId', 'googleClientSecret', 'googleRedirectUri', 'adminEmails'
+  'googleClientId', 'googleClientSecret', 'googleRedirectUri', 'adminEmails',
+  'oidcIssuer', 'oidcClientId', 'oidcClientSecret', 'oidcRedirectUri', 'oidcScopes', 'oidcProviderName',
+  'oidcIdClaim', 'oidcEmailClaim', 'oidcNameClaim', 'oidcGroupsClaim', 'oidcRoleGroups', 'oidcAllowedGroups'
 ]);
 
 /**
@@ -96,7 +102,7 @@ export const FILE_ONLY = new Set([
 export const SECRET_PATCH_KEYS = new Set(['baseUrl', 'apiKey', 'models', 'connectors', 'theme']);
 
 // Never logged, never fingerprinted as values, never sent to a browser.
-export const SECRET_KEYS = new Set(['apiKey', 'authPassword', 'sessionSecret', 'googleClientSecret']);
+export const SECRET_KEYS = new Set(['apiKey', 'authPassword', 'sessionSecret', 'googleClientSecret', 'oidcClientSecret']);
 
 /**
  * Merges the file's and the code's `access` blocks. Code wins per field;
@@ -156,7 +162,7 @@ export function customizeFor(cfg: PolicyConfig, role: UserRole | null | undefine
  * everything that makes sense for one person: no user management.
  */
 export function featuresFor(cfg: PolicyConfig, role: UserRole | null | undefined): Set<string> {
-  if (!['multiuser', 'trusted-header'].includes(cfg.authMode)) {
+  if (!hasAccounts(cfg.authMode)) {
     const all = new Set<string>(FEATURES);
     all.delete('admin'); all.delete('oversight');
     return all;
@@ -166,7 +172,7 @@ export function featuresFor(cfg: PolicyConfig, role: UserRole | null | undefined
 
 /** '*' or the list of model ids this role may pick. */
 export function modelsFor(cfg: PolicyConfig, role: UserRole | null | undefined): string[] | '*' {
-  if (!['multiuser', 'trusted-header'].includes(cfg.authMode)) return '*';
+  if (!hasAccounts(cfg.authMode)) return '*';
   // An unknown role (one deleted from the files by hand) gets no features, so no model either.
   if (!role || !isRole(cfg, role)) return [];
   const m = resolveAccess(cfg).roles[role].models;
@@ -178,7 +184,7 @@ export function modelsFor(cfg: PolicyConfig, role: UserRole | null | undefined):
  * Tiers 1 and 2 have no roles, so nothing; nor does an unknown role.
  */
 export function roleSettingsFor(cfg: PolicyConfig, role: UserRole | null | undefined, model?: string | null): RoleSettings {
-  if (!['multiuser', 'trusted-header'].includes(cfg.authMode)) return {};
+  if (!hasAccounts(cfg.authMode)) return {};
   if (!role || !isRole(cfg, role)) return {};
   const spec = resolveAccess(cfg).roles[role];
   // What the role sets for this one model wins over what it sets for all of them.
@@ -246,15 +252,23 @@ export function passwordProblem(password: unknown): string | null {
 
 /** Every problem with a config, as readable strings. Empty means valid. */
 // Takes the config as read, before anything about it is known to hold.
+/** HH:MM, 24-hour: when a new Tiny chat's daily check-in runs. */
+export const CHECK_IN_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
 export function validateConfig(cfg: Record<string, any>, { env = process.env } = {}): string[] {
   const errors: string[] = [];
   const mode = cfg.authMode;
   if (mode === 'trusted-header' && !(Array.isArray(cfg.trustedProxyCidrs) && cfg.trustedProxyCidrs.length)) {
     errors.push("authMode 'trusted-header' requires trustedProxyCidrs: identity headers are only believed from those peers");
   }
+  errors.push(...oidcProblems(cfg, (name) => isRole(cfg as PolicyConfig, name)));
   if (mode === 'single') errors.push("legacy authMode 'single' is no longer supported; choose multiuser for accounts or explicitly choose local without login");
   if (mode === 'local' && cfg.authPassword) errors.push("authMode 'local' cannot use authPassword; remove it only if you want access without login");
   if (env.TINYWEBUI_PASSWORD) errors.push('TINYWEBUI_PASSWORD no longer selects password login; unset it and use multiuser setup');
+
+  if (typeof cfg.assistantCheckIn === 'string' && cfg.assistantCheckIn !== '' && !CHECK_IN_TIME.test(cfg.assistantCheckIn)) {
+    errors.push("assistantCheckIn must be a time as HH:MM (24-hour), or '' for no daily check-in");
+  }
 
   const a: Record<string, any> | undefined = cfg.access;
   if (a !== undefined) {

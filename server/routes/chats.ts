@@ -1,4 +1,5 @@
 import { json, readJson, oneOf, TURN_LIMIT } from '../http.ts';
+import { replyNote, quoteOf, splitReplyNote } from '../../shared/assistant.ts';
 import { LockedError } from '../config/config.ts';
 import { hasEndpoint, findEntry, isClosed, takesImages, THINKING_CHOICES } from '../config/models.ts';
 import { modelsFor } from '../access/policy.ts';
@@ -6,7 +7,7 @@ import { CORPUS, toView } from '../store/index.ts';
 import { setOverride } from '../config/approval.ts';
 import { actor } from '../access/auth_gate.ts';
 import { normalizeUpload } from '../files/images.ts';
-import { attachmentNote } from '../../shared/attachment_note.ts';
+import { attachmentNote, splitAttachmentNotes } from '../../shared/attachment_note.ts';
 import { FEATURE } from '../../shared/features.ts';
 import type { Route, RouteDeps } from './types.ts';
 import type { ServerResponse } from 'node:http';
@@ -121,6 +122,8 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       return json(res, 200, {
         id: found.id,
         title: found.title,
+        kind: found.kind || null,
+        assistantId: found.assistant_id || null,
         folder: found.folder || null,
         epoch: found.epoch,
         // A turn in flight has already written some of itself to the store.
@@ -315,6 +318,21 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       if (!message) return json(res, 400, { error: 'message is required' });
       if (Array.isArray(images) && images.length && !takesImages(findEntry(config(), model))) return json(res, 400, { error: NO_IMAGES });
 
+      // Images ride directly on the message as OpenAI multimodal content
+      // parts -- unlike a document there is no text to extract, so the bytes
+      // have to go up with the turn that attached them. The page has prepared
+      // them already; this is a cheap passthrough then, and the check for
+      // callers that skipped it. Checked before anything is stored, so an image
+      // that cannot go refuses the turn, with why, instead of vanishing from it.
+      const imgs = [];
+      for (const img of Array.isArray(images) ? images.slice(0, MAX_IMAGES) : []) {
+        // The name is kept only so the Files page can label the image.
+        const filename = typeof img?.filename === 'string' && img.filename ? img.filename.slice(0, 200) : null;
+        const normalized = await normalizeUpload(img?.mime, img?.dataBase64);
+        if (normalized.error !== undefined) return json(res, 400, { error: `${filename ?? 'an image'} ${normalized.error}` });
+        imgs.push({ mime: normalized.mime, data: normalized.data, ...(filename ? { filename } : {}) });
+      }
+
       // Someone else's id is "no such chat", never a primary-key clash.
       if (chatId && !owned && store.chats.byId(chatId)) return noChat(res);
       let chat = owned || store.chats.create({ id: chatId ?? undefined, title: String(message).slice(0, 60) }, auth.userId)!;
@@ -332,24 +350,18 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       // artifact -- the model sees "[Attached document: ...]" in the message
       // it's already reading and knows to call read_document on the id.
       let content = String(message);
+      // A reply to an earlier message (the assistant chat): the model reads a
+      // note naming it and quoting it, and the page draws the quote back.
+      const replyTo = body.replyTo as { seq?: unknown, to?: unknown } | undefined;
+      if (replyTo && typeof replyTo.seq === 'number' && Number.isSafeInteger(replyTo.seq) && (replyTo.to === 'you' || replyTo.to === 'assistant')) {
+        const said = store.messages.turnText(chat.id, replyTo.seq, replyTo.to === 'assistant');
+        if (said) content = replyNote({ seq: replyTo.seq, to: replyTo.to, quote: quoteOf(splitReplyNote(splitAttachmentNotes(said).text).text) }) + content;
+      }
       for (const id of Array.isArray(documentIds) ? documentIds : []) {
         if (typeof id !== 'string') continue;
         const doc = store.documents.get(id, auth.userId);
         if (!doc || doc.chat_id !== chat.id) continue;
         content += attachmentNote(doc);
-      }
-
-      // Images ride directly on the message as OpenAI multimodal content
-      // parts -- unlike a document there is no text to extract, so the bytes
-      // have to go up with the turn that attached them. Usually already
-      // normalized client-side (/api/images/normalize); normalizing again is a
-      // cheap passthrough then, and a safety net for callers that skipped it.
-      const imgs = [];
-      for (const img of Array.isArray(images) ? images.slice(0, MAX_IMAGES) : []) {
-        const normalized = await normalizeUpload(img?.mime, img?.dataBase64);
-        // The name is kept only so the Files page can label the image.
-        const filename = typeof img?.filename === 'string' && img.filename ? img.filename.slice(0, 200) : null;
-        if (normalized) imgs.push(filename ? { ...normalized, filename } : normalized);
       }
 
       // The chat's first message names it (autoTitle). Not `content`: the attachment notes say nothing of what it is about.

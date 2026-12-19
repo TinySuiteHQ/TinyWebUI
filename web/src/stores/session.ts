@@ -8,17 +8,13 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { api } from '../core/api.ts';
 import { FEATURE, type Feature } from '../../../shared/features.ts';
+import { hasAccounts, ownSessions } from '../../../shared/settings.ts';
+import type { MeReply } from '../../../shared/api.ts';
 
-export type Me = {
-  features: string[], models: string[] | '*',
-  user?: { id: string, email?: string, name?: string, status: string } | null,
-  authMode?: string, needsSetup?: boolean, canRequest?: boolean, passwordMin?: number,
-  logoutUrl?: string | null, customize?: string[], hasPassword?: boolean, instructions?: string | null,
-  isAdmin?: boolean, model?: string, modelLabel?: string, modelImages?: boolean, modelTools?: boolean,
-  thinking?: { choices: string[], default: string } | null
-};
+/** The server's reply (shared/api.ts); until it comes, only what the page needs to draw nothing. */
+export type Me = Partial<MeReply> & Pick<MeReply, 'features' | 'models'>;
 
-const thinkingKey = (model: string | undefined) => `tinywebui.thinking.${model}`;
+const thinkingKey = (model: string | null | undefined) => `tinywebui.thinking.${model}`;
 
 export const useSession = defineStore('session', () => {
   const me = ref<Me>({ features: [], models: '*' });
@@ -28,13 +24,13 @@ export const useSession = defineStore('session', () => {
   const features = computed(() => new Set(me.value.features || []));
   const can = (feature: Feature) => features.value.has(feature);
   /** Tier 3: each person picks their own model; otherwise the deployment's one is everyone's. */
-  const personal = computed(() => ['multiuser', 'trusted-header'].includes(me.value.authMode || ''));
+  const personal = computed(() => hasAccounts(me.value.authMode));
   /** False only when an admin switched images off for the current model. */
   const modelAcceptsImages = computed(() => me.value.modelImages !== false);
   // Settings also opens for someone whose admin lets them customise their own
   // experience, and for anyone with a password of their own to change.
   const settingsVisible = computed(() => can(FEATURE.SETTINGS) || Boolean(me.value.customize?.length) || Boolean(me.value.hasPassword));
-  const canLogout = computed(() => Boolean(me.value.logoutUrl) || me.value.authMode === 'multiuser');
+  const canLogout = computed(() => Boolean(me.value.logoutUrl) || ownSessions(me.value.authMode));
 
   /**
    * The thinking level to ask for: what this person last picked for the
@@ -48,7 +44,8 @@ export const useSession = defineStore('session', () => {
     if (!t) return null;
     let saved = null;
     try { saved = localStorage.getItem(thinkingKey(me.value.model)); } catch { /* storage blocked */ }
-    return saved && t.choices.includes(saved) ? saved : t.default;
+    // What localStorage holds is any text; only a level the model still offers counts.
+    return saved && (t.choices as readonly string[]).includes(saved) ? saved : t.default;
   });
 
   function setThinkingPick(level: string) {
@@ -63,7 +60,7 @@ export const useSession = defineStore('session', () => {
   async function loadAccess(): Promise<Me> {
     const asked = chatScope;
     try {
-      const got = await api.get<Me>(`/api/auth/me${asked ? `?chat=${encodeURIComponent(asked)}` : ''}`);
+      const got = await api.get<MeReply>(`/api/auth/me${asked ? `?chat=${encodeURIComponent(asked)}` : ''}`);
       // A reply for a chat already left behind would show its model under this one.
       if (asked === chatScope) me.value = got;
     } catch { /* offline: show nothing extra */ }
@@ -78,9 +75,11 @@ export const useSession = defineStore('session', () => {
   }
 
   async function logout() {
-    try { await api.post('/api/auth/logout'); } catch { /* going anyway */ }
-    // Behind a gateway, the gateway owns the session; ending it is its job.
-    if (me.value.logoutUrl) location.href = me.value.logoutUrl;
+    let next: string | null | undefined;
+    try { next = (await api.post<{ redirect?: string | null }>('/api/auth/logout'))?.redirect; } catch { /* going anyway */ }
+    // Behind a gateway, or with a sign-in provider, ending its session too is its job.
+    next ||= me.value.logoutUrl;
+    if (next) location.href = next;
     else location.reload();
   }
 

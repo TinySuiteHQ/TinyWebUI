@@ -39,3 +39,12 @@ test('explicit local mode cannot bind to a network interface', async () => {
   await assert.rejects(start({ port: 0, host: '0.0.0.0', configFile: false, mcpServers: {}, dbPath: ':memory:',
     config: { authMode: 'local' } }), /limited to loopback/);
 });
+
+test('sessionTtlDays is a positive number of days, and the cookie lasts it in whole seconds', async () => {
+  const { sessionCookie } = await import('../server/access/auth.ts');
+  for (const bad of [0, -1, 'thirty', 5000]) {
+    assert.match(configProblems({ ...DEFAULTS, sessionTtlDays: bad }).join(), /sessionTtlDays must be/, String(bad));
+  }
+  assert.deepEqual(configProblems({ ...DEFAULTS, sessionTtlDays: 1.33 }).filter((p) => /sessionTtlDays/.test(p)), []);
+  assert.match(sessionCookie('t', 's', { ttlDays: 1.33 }), /Max-Age=114912(;|$)/);
+});

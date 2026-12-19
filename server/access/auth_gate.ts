@@ -7,6 +7,7 @@ import { featuresFor } from './policy.ts';
 import { getSessionUser, resolveTrustedUser } from './auth.ts';
 import { audit } from '../audit.ts';
 import { FEATURE } from '../../shared/features.ts';
+import { externalIdentity } from '../../shared/settings.ts';
 
 /** Historical owner row removed when an old installation claims its first account. */
 export const OWNER_ID = 'owner';
@@ -85,7 +86,8 @@ export function resolveAuth(req: IncomingMessage, pathname: string, cfg: Config,
   // must not describe an app they cannot use.
   const standing = !auth.user || auth.user.status === 'approved';
   auth.features = auth.userId !== undefined && standing ? featuresFor(cfg, auth.role) : new Set();
-  if (cfg.authMode === 'trusted-header' && auth.user) auth.isAdmin = auth.features.has(FEATURE.ADMIN);
+  // An outside identity's role may be any defined here, custom ones included: admin is what the role grants.
+  if (externalIdentity(cfg.authMode) && auth.user) auth.isAdmin = auth.features.has(FEATURE.ADMIN);
   return auth;
 }
 

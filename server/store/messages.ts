@@ -2,6 +2,8 @@ import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ChatMessage, Role } from '../harness/types.ts';
 import { scope, type Scope } from './scope.ts';
+import { parseColumn } from './wire.ts';
+import { isNothingToday } from '../../shared/assistant.ts';
 
 /** An image as a message carries it: base64 bytes, already normalised for the wire. */
 export interface MessageImage { mime: string; data: string; [key: string]: unknown }
@@ -25,6 +27,7 @@ export interface MessageRow {
   images_dropped: number;
   origin_json: string | null;
   entry_id: string | null;
+  reactions_json?: string | null;
 }
 
 /** What add() stores: a message plus what rides along with it in the row. */
@@ -59,18 +62,14 @@ export interface RestoredMessage {
   model: string | null;
   createdAt: number | null;
   originJson: string | null;
+  /** The catalog entry an assistant round ran with, when the file says. */
+  entryId?: string | null;
+  reactionsJson?: string | null;
 }
 
 /** One image the user attached, without its bytes: what the Files page lists. */
-export interface ImageSummary {
-  messageId: number;
-  index: number;
-  chatId: string;
-  chatTitle: string;
-  filename: string | null;
-  mime: string;
-  created_at: number | null;
-}
+import type { ImageSummary } from '../../shared/api.ts';
+export type { ImageSummary };
 
 export interface ArtifactRow {
   id: string;
@@ -163,7 +162,7 @@ export class MessageStore {
    * left behind, since the fork cost nothing and Usage must not count a round
    * twice. `content` and `images` are what the fork's copy holds.
    */
-  copyInto(chatId: string, row: MessageRow, { content, images, artifactId }: { content: string | null; images: string | null; artifactId: string | null }): void {
+  copyInto(chatId: string, row: MessageRow, { content, images, artifactId, stubText = row.stub_text }: { content: string | null; images: string | null; artifactId: string | null; stubText?: string | null }): void {
     this.db.prepare(`
       INSERT INTO messages
         (chat_id, seq, role, content, tool_call_id, tool_calls_json,
@@ -172,7 +171,7 @@ export class MessageStore {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
     `).run(
       chatId, row.seq, row.role, content, row.tool_call_id, row.tool_calls_json,
-      row.reasoning, row.reasoning_details_json, artifactId, row.stub_text,
+      row.reasoning, row.reasoning_details_json, artifactId, stubText,
       row.model, row.created_at, images, row.origin_json, row.entry_id
     );
   }
@@ -183,12 +182,12 @@ export class MessageStore {
       INSERT INTO messages
         (chat_id, seq, role, content, tool_call_id, tool_calls_json,
          reasoning, reasoning_details_json, artifact_id, stub_text, usage_json,
-         model, created_at, images_json, origin_json)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+         model, created_at, images_json, origin_json, entry_id, reactions_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
     `).run(
       chatId, m.seq, m.role, m.content, m.toolCallId, m.toolCallsJson,
       m.reasoning, m.reasoningDetailsJson, artifactId, m.stubText, m.usageJson,
-      m.model, m.createdAt, m.originJson
+      m.model, m.createdAt, m.originJson, m.entryId ?? null, m.reactionsJson ?? null
     );
   }
 
@@ -230,6 +229,66 @@ export class MessageStore {
     this.db.prepare('UPDATE messages SET stub_text = ? WHERE id = ?').run(stubText, messageId);
   }
 
+  /**
+   * Sets (or with null clears) a reaction on a user message: `by` 'assistant'
+   * is the assistant's on that message, 'user' the person's on its answer
+   * (see schema.ts). False when there is no such user message.
+   */
+  setReaction(chatId: string, seq: number, by: 'assistant' | 'user', emoji: string | null): boolean {
+    const row = this.db.prepare("SELECT reactions_json FROM messages WHERE chat_id = ? AND seq = ? AND role = 'user'")
+      .get(chatId, seq) as { reactions_json: string | null } | undefined;
+    if (!row) return false;
+    // A damaged value starts over.
+    const current = { ...parseColumn(row.reactions_json, 'object') } as Record<string, unknown>;
+    if (emoji) current[by] = emoji; else delete current[by];
+    const next = Object.keys(current).length ? JSON.stringify(current) : null;
+    this.db.prepare('UPDATE messages SET reactions_json = ? WHERE chat_id = ? AND seq = ?').run(next, chatId, seq);
+    return true;
+  }
+
+  /**
+   * The newest thing said in a chat that reads as a message: the person's own
+   * text, or an answer (not a call, a tool result, or a check-in prompt).
+   * The assistants list previews it.
+   */
+  lastSaid(chatId: string): { role: 'user' | 'assistant'; content: string; at: number | null } | null {
+    const rows = this.db.prepare(`
+      SELECT role, content, created_at FROM messages
+      WHERE chat_id = ? AND coalesce(content, '') != ''
+        AND ((role = 'user' AND origin_json IS NULL) OR (role = 'assistant' AND tool_calls_json IS NULL))
+      ORDER BY seq DESC LIMIT 4
+    `).all(chatId) as { role: 'user' | 'assistant'; content: string; created_at: number | null }[];
+    // A quiet check-in's NOTHING_TODAY is no message; the caller skips it, so a few are read.
+    const said = rows.find((r) => r.role === 'user' || !isNothingToday(r.content));
+    return said ? { role: said.role, content: said.content, at: said.created_at } : null;
+  }
+
+  /** The newest message the person typed (not an automation's), or null. */
+  latestUserSeq(chatId: string): number | null {
+    const row = this.db.prepare("SELECT seq FROM messages WHERE chat_id = ? AND role = 'user' AND origin_json IS NULL ORDER BY seq DESC LIMIT 1")
+      .get(chatId) as { seq: number } | undefined;
+    return row?.seq ?? null;
+  }
+
+  /**
+   * The text of a turn, for a reply's quote: the user message at `seq`, or
+   * with `answer` the last thing the assistant said before the next user
+   * message. null when there is none.
+   */
+  turnText(chatId: string, seq: number, answer: boolean): string | null {
+    if (!answer) {
+      const row = this.db.prepare("SELECT content FROM messages WHERE chat_id = ? AND seq = ? AND role = 'user'").get(chatId, seq) as { content: string | null } | undefined;
+      return row?.content ?? null;
+    }
+    const row = this.db.prepare(`
+      SELECT content FROM messages
+      WHERE chat_id = ? AND role = 'assistant' AND seq > ? AND tool_calls_json IS NULL AND coalesce(content, '') != ''
+        AND seq < coalesce((SELECT min(seq) FROM messages WHERE chat_id = ? AND role = 'user' AND seq > ?), 1e18)
+      ORDER BY seq DESC LIMIT 1
+    `).get(chatId, seq, chatId, seq) as { content: string | null } | undefined;
+    return row?.content ?? null;
+  }
+
   /** Takes a message's images off the wire at an epoch; the transcript keeps them. */
   dropImages(messageId: number): void {
     this.db.prepare('UPDATE messages SET images_dropped = 1 WHERE id = ?').run(messageId);
@@ -249,6 +308,36 @@ export class MessageStore {
       ORDER BY m.created_at DESC, m.id DESC, j.key ASC
       LIMIT ?
     `).all(...s.params, limit) as unknown as ImageSummary[];
+  }
+
+  /**
+   * Rewrites every stored attached image through `clean` (the bytes in, the
+   * bytes to keep out, or null to leave that one as it is), one message at a
+   * time so a large history never sits in memory at once. Internal plumbing,
+   * across everyone: a one-time pass at startup. How many images changed.
+   */
+  rewriteImages(clean: (img: { mime: string; data: Buffer }) => Buffer | null): number {
+    const ids = (this.db.prepare('SELECT id FROM messages WHERE images_json IS NOT NULL').all() as { id: number }[]).map((r) => r.id);
+    const read = this.db.prepare('SELECT images_json FROM messages WHERE id = ?');
+    const write = this.db.prepare('UPDATE messages SET images_json = ? WHERE id = ?');
+    let changed = 0;
+    for (const id of ids) {
+      const images = parseColumn((read.get(id) as { images_json: string | null } | undefined)?.images_json, 'array');
+      if (!images) continue;
+      let touched = false;
+      const next = images.map((img) => {
+        const i = img as { mime?: unknown; data?: unknown } | null;
+        if (!i || typeof i.mime !== 'string' || typeof i.data !== 'string') return img;
+        const before = Buffer.from(i.data, 'base64');
+        const after = clean({ mime: i.mime, data: before });
+        if (!after || after.equals(before)) return img;
+        touched = true;
+        changed++;
+        return { ...i, data: after.toString('base64') };
+      });
+      if (touched) write.run(JSON.stringify(next), id);
+    }
+    return changed;
   }
 
   /** One attached image's bytes, or null (no such image, or not the user's). */

@@ -1,0 +1,351 @@
+<script setup lang="ts">
+/**
+ * Making or changing an assistant: its face and name, who it is (the
+ * prompt), the model it answers with, the tools it may use (out of the
+ * person's own), which calls wait for approval, whether it shares the
+ * person's memory, how it writes, and its daily check-in. Anything left at
+ * its default follows the workspace's assistant settings. A save sends only
+ * what changed; a new one opens its thread.
+ */
+import { computed, onMounted, reactive, ref } from 'vue';
+import { api } from '../../core/api.ts';
+import { useAssistant } from '../../stores/assistant.ts';
+import {
+  AVATAR_COLORS, APPROVAL_PRESETS, DEFAULT_ASSISTANT_PROMPT,
+  type ApprovalPreset, type AssistantAvatar, type AssistantDef, type AvatarColor, type AvatarKind, type MemoryMode
+} from '../../../../shared/assistant.ts';
+import type { AssistantDetailReply, AssistantToolsReply } from '../../../../shared/api.ts';
+import Modal from '../../ui/Modal.vue';
+import PersonaAvatar from './PersonaAvatar.vue';
+
+const props = defineProps<{ id: string | null }>();
+const emit = defineEmits<{ close: [], saved: [id: string] }>();
+const assistants = useAssistant();
+
+const loading = ref(true);
+const saving = ref(false);
+const error = ref('');
+const original = ref<AssistantDetailReply | null>(null);
+const catalog = ref<{ id: string, name: string }[]>([]);
+const tools = ref<AssistantToolsReply>({ servers: [], builtins: [] });
+const armed = ref(false);
+
+const builtin = computed(() => Boolean(original.value?.builtin));
+const editable = computed(() => !original.value || original.value.editable);
+const naturalApproval = computed<ApprovalPreset>(() => (builtin.value ? 'browse' : 'workspace'));
+
+type Tri = 'default' | 'on' | 'off';
+const form = reactive({
+  name: '', description: '', prompt: '', model: '',
+  kind: 'emoji' as AvatarKind, emoji: '🤖', image: '', color: 'blue' as AvatarColor,
+  toolsAll: true, picked: new Set<string>(),
+  approval: 'workspace' as ApprovalPreset, memory: 'shared' as MemoryMode,
+  replyPass: 'default' as Tri, noEmDashes: 'default' as Tri, screenshots: 'default' as Tri,
+  checkIn: 'off' as Tri, checkInTime: '09:00', checkInPrompt: '',
+  shared: false
+});
+
+const avatar = computed<AssistantAvatar>(() => ({
+  kind: form.kind, color: form.color,
+  ...(form.kind === 'emoji' ? { emoji: form.emoji } : {}), ...(form.kind === 'image' ? { image: form.image } : {})
+}));
+
+const APPROVAL_WORDS: Record<ApprovalPreset, string> = {
+  browse: 'Browse freely, ask before typing into a page',
+  'ask-writes': 'Ask before anything that changes something',
+  'ask-all': 'Ask before every tool call',
+  workspace: 'As the workspace decides',
+  never: 'Never ask'
+};
+const approvals = computed(() => APPROVAL_PRESETS.filter((p) => p !== 'never' || assistants.canShare || form.approval === 'never'));
+const perPerson = computed(() => tools.value.servers.filter((s) => s.perPerson).map((s) => s.name));
+
+function fill(d: AssistantDef) {
+  form.name = d.name;
+  form.description = d.description ?? '';
+  form.prompt = d.prompt ?? '';
+  form.model = d.model ?? '';
+  const a = d.avatar ?? { kind: 'emoji', emoji: '🤖' };
+  form.kind = a.kind; form.color = a.color ?? 'slate'; form.emoji = a.emoji ?? '🤖'; form.image = a.image ?? '';
+  form.toolsAll = d.tools == null;
+  form.picked = new Set(d.tools ?? []);
+  form.approval = d.approval ?? naturalApproval.value;
+  form.memory = d.memory ?? 'shared';
+  const tri = (v: boolean | null | undefined): Tri => (v === true ? 'on' : v === false ? 'off' : 'default');
+  form.replyPass = tri(d.replyPass); form.noEmDashes = tri(d.noEmDashes); form.screenshots = tri(d.screenshots);
+  form.checkIn = d.checkIn ? 'on' : d.checkIn === undefined && builtin.value ? 'default' : 'off';
+  form.checkInTime = d.checkIn?.time ?? '09:00';
+  form.checkInPrompt = d.checkIn?.prompt ?? '';
+}
+
+/** The form as a definition: whatever is at its default is left out, so it keeps following the workspace. */
+function toDef(): AssistantDef {
+  const d: AssistantDef = { name: form.name.trim(), avatar: avatar.value };
+  if (form.description.trim()) d.description = form.description.trim();
+  if (form.prompt.trim()) d.prompt = form.prompt;
+  if (form.model) d.model = form.model;
+  if (!form.toolsAll) d.tools = [...form.picked];
+  if (form.approval !== naturalApproval.value) d.approval = form.approval;
+  if (form.memory !== 'shared') d.memory = form.memory;
+  const tri = (v: Tri) => (v === 'on' ? true : v === 'off' ? false : undefined);
+  for (const k of ['replyPass', 'noEmDashes', 'screenshots'] as const) { const v = tri(form[k]); if (v !== undefined) d[k] = v; }
+  if (form.checkIn === 'on') d.checkIn = { time: form.checkInTime, ...(form.checkInPrompt.trim() ? { prompt: form.checkInPrompt.trim() } : {}) };
+  else if (form.checkIn === 'off' && builtin.value) d.checkIn = null;
+  return d;
+}
+
+/** What changed since it was opened: a field that went back to its default is sent as null. */
+function patchOf(before: AssistantDef, after: AssistantDef): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof AssistantDef>;
+  for (const k of keys) if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out[k] = after[k] === undefined ? null : after[k];
+  return out;
+}
+
+/* ---------- tools ---------- */
+
+const serverOn = (name: string) => form.picked.has(name);
+const toolOn = (server: string, tool: string) => form.picked.has(server) || form.picked.has(tool);
+function toggleServer(name: string, on: boolean) {
+  const server = tools.value.servers.find((s) => s.name === name);
+  for (const t of server?.tools ?? []) form.picked.delete(t.name);
+  if (on) form.picked.add(name); else form.picked.delete(name);
+}
+function toggleTool(server: string, tool: string, on: boolean) {
+  const all = tools.value.servers.find((s) => s.name === server)?.tools.map((t) => t.name) ?? [];
+  if (form.picked.has(server)) {
+    // The whole server was on: it becomes each of its tools but this one.
+    form.picked.delete(server);
+    for (const t of all) if (t !== tool) form.picked.add(t);
+    return;
+  }
+  if (on) form.picked.add(tool); else form.picked.delete(tool);
+  if (all.length && all.every((t) => form.picked.has(t))) toggleServer(server, true);
+}
+const countOn = (server: string) => {
+  const s = tools.value.servers.find((x) => x.name === server);
+  if (!s) return 0;
+  return form.picked.has(server) ? s.tools.length : s.tools.filter((t) => form.picked.has(t.name)).length;
+};
+function toggleBuiltin(name: string, on: boolean) { if (on) form.picked.add(name); else form.picked.delete(name); }
+
+/* ---------- picture ---------- */
+
+const fileEl = ref<HTMLInputElement>();
+/** A picture as a 128px square (cropped to its middle), small enough to ride in the list. */
+async function onPicture() {
+  const file = fileEl.value?.files?.[0];
+  if (!file) return;
+  try {
+    const bmp = await createImageBitmap(file);
+    const side = Math.min(bmp.width, bmp.height);
+    const canvas = document.createElement('canvas');
+    canvas.width = 128; canvas.height = 128;
+    canvas.getContext('2d')!.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, 128, 128);
+    let url = canvas.toDataURL('image/webp', 0.85);
+    // A browser without a webp encoder answers with png.
+    if (!url.startsWith('data:image/webp')) url = canvas.toDataURL('image/png');
+    form.image = url;
+    form.kind = 'image';
+    error.value = '';
+  } catch { error.value = 'That picture could not be read. Try a png, jpeg or webp.'; }
+  if (fileEl.value) fileEl.value.value = '';
+}
+
+/* ---------- load and save ---------- */
+
+onMounted(async () => {
+  try {
+    const [found, toolList, models] = await Promise.all([
+      props.id ? assistants.detail(props.id) : Promise.resolve(null),
+      assistants.tools().catch(() => ({ servers: [], builtins: [] } as AssistantToolsReply)),
+      api.get('/api/models').catch(() => ({ models: [], catalog: false }))
+    ]);
+    tools.value = toolList;
+    catalog.value = models.catalog ? (models.models || []).map((m: { id: string, name?: string }) => ({ id: m.id, name: m.name || m.id })) : [];
+    original.value = found;
+    if (found) fill(found.def);
+    else form.color = AVATAR_COLORS[1 + Math.floor(Math.random() * (AVATAR_COLORS.length - 1))]!;
+  } catch (err) { error.value = `Could not load it (${err.message})`; }
+  loading.value = false;
+});
+
+const title = computed(() => (props.id ? (editable.value ? `Edit ${original.value?.name ?? 'assistant'}` : original.value?.name ?? 'Assistant') : 'New assistant'));
+const subtitle = computed(() => (builtin.value ? 'Built in. What you leave at its default follows the workspace\'s assistant settings.'
+  : original.value?.shared ? 'Shared with everyone in this workspace.'
+    : props.id ? 'Yours: only you see it.' : 'A persona to talk to, in a thread of its own.'));
+
+async function save() {
+  error.value = '';
+  if (!form.name.trim()) { error.value = 'Give it a name.'; return; }
+  if (form.kind === 'image' && !form.image) { error.value = 'Pick a picture, or another kind of avatar.'; return; }
+  saving.value = true;
+  try {
+    const def = toDef();
+    if (original.value) {
+      const patch = patchOf(original.value.def, def);
+      if (Object.keys(patch).length) await assistants.update(original.value.id, patch);
+      emit('saved', original.value.id);
+    } else {
+      const made = await assistants.create(def, form.shared);
+      emit('saved', made.id);
+    }
+  } catch (err) { error.value = err.message; }
+  saving.value = false;
+}
+
+async function remove() {
+  if (!original.value) return;
+  if (!armed.value) { armed.value = true; return; }
+  saving.value = true;
+  try { await assistants.remove(original.value.id); emit('close'); }
+  catch (err) { error.value = err.message; armed.value = false; }
+  saving.value = false;
+}
+
+async function exportIt() {
+  if (!original.value) return;
+  try { await api.download(`/api/assistants/${encodeURIComponent(original.value.id)}/export`, 'assistant.json'); }
+  catch (err) { error.value = `Could not export it (${err.message})`; }
+}
+</script>
+
+<template>
+  <Modal id="assistantDialog" class="assistant-dialog" labelledby="assistantDialogTitle" icon="tiny" :title="title" :subtitle="subtitle" @close="emit('close')">
+    <form class="modal-body assistant-form" @submit.prevent="save">
+      <p v-if="loading" class="field-hint">Loading…</p>
+      <fieldset v-else :disabled="!editable || saving" class="assistant-fields">
+        <!-- Who it is -->
+        <section class="assistant-section">
+          <div class="assistant-identity">
+            <PersonaAvatar class="assistant-preview" :avatar="avatar" still />
+            <div class="assistant-identity-fields">
+              <div class="field">
+                <label class="field-label" for="assistantName">Name</label>
+                <input id="assistantName" v-model="form.name" maxlength="40" autocomplete="off" placeholder="e.g. Chef, Coach, Scout" required>
+              </div>
+              <div class="field">
+                <label class="field-label" for="assistantDescription">What it is for <span class="field-optional">optional</span></label>
+                <input id="assistantDescription" v-model="form.description" maxlength="200" autocomplete="off" placeholder="Shown under its name in the list">
+              </div>
+            </div>
+          </div>
+          <div class="field">
+            <span id="assistantAvatarLabel" class="field-label">Avatar</span>
+            <div class="assistant-avatar-row" role="radiogroup" aria-labelledby="assistantAvatarLabel">
+              <label class="choice-chip"><input v-model="form.kind" type="radio" value="tiny"><span>Bunny</span></label>
+              <label class="choice-chip"><input v-model="form.kind" type="radio" value="emoji"><span>Emoji</span></label>
+              <label class="choice-chip"><input v-model="form.kind" type="radio" value="image"><span>Picture</span></label>
+              <input v-if="form.kind === 'emoji'" v-model="form.emoji" class="assistant-emoji" maxlength="16" aria-label="Emoji" autocomplete="off">
+              <button v-if="form.kind === 'image'" type="button" @click="fileEl?.click()">{{ form.image ? 'Change picture' : 'Choose picture' }}</button>
+              <input ref="fileEl" type="file" accept="image/png,image/jpeg,image/webp" hidden @change="onPicture">
+            </div>
+            <div class="assistant-colors" role="radiogroup" aria-label="Colour">
+              <label v-for="c in AVATAR_COLORS" :key="c" class="assistant-color" :class="`persona-c-${c}`" :title="c">
+                <input v-model="form.color" type="radio" :value="c" :aria-label="c"><span />
+              </label>
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="assistantPrompt">Who it is</label>
+            <textarea id="assistantPrompt" v-model="form.prompt" rows="6" maxlength="20000"
+                      :placeholder="builtin ? DEFAULT_ASSISTANT_PROMPT : 'e.g. You are a patient Italian chef. Suggest recipes from what I have, in metric units.'" />
+            <p class="field-hint">Added to the system prompt in its thread.
+              {{ builtin ? 'Empty uses the workspace\'s persona for Tiny.' : 'It already knows to write like a messenger, react and keep it short.' }}</p>
+          </div>
+          <div v-if="catalog.length" class="field">
+            <label class="field-label" for="assistantModel">Model</label>
+            <select id="assistantModel" v-model="form.model">
+              <option value="">Default (the workspace's, else the one picked in the composer)</option>
+              <option v-for="m in catalog" :key="m.id" :value="m.id">{{ m.name }}</option>
+              <option v-if="form.model && !catalog.some((m) => m.id === form.model)" :value="form.model">{{ form.model }} (not available to you)</option>
+            </select>
+          </div>
+          <label v-if="!id && assistants.canShare" class="choice">
+            <input v-model="form.shared" type="checkbox">
+            <span><b>Share with everyone</b><small>Everyone in this workspace sees it and gets a thread of their own with it. Only people who may change the workspace can edit it.</small></span>
+          </label>
+        </section>
+
+        <!-- What it can do -->
+        <section class="assistant-section">
+          <h3>Tools</h3>
+          <div class="assistant-tools-mode" role="radiogroup" aria-label="Tools">
+            <label class="choice"><input v-model="form.toolsAll" type="radio" :value="true"><span><b>Everything you can use</b><small>Including tools added later.</small></span></label>
+            <label class="choice"><input v-model="form.toolsAll" type="radio" :value="false"><span><b>Only these</b><small>The basics (asking you, tasks, reading attachments) always stay.</small></span></label>
+          </div>
+          <div v-if="!form.toolsAll" class="assistant-tools">
+            <p v-if="!form.picked.size" class="field-hint">Nothing picked: it has only the basics.</p>
+            <details v-for="s in tools.servers" :key="s.name" class="assistant-server">
+              <summary>
+                <input type="checkbox" :checked="serverOn(s.name)" :indeterminate.prop="!serverOn(s.name) && countOn(s.name) > 0"
+                       :aria-label="`All of ${s.name}`" @click.stop @change="toggleServer(s.name, ($event.target as HTMLInputElement).checked)">
+                <span class="assistant-server-name">{{ s.name }}</span>
+                <span class="assistant-server-count">{{ countOn(s.name) }}/{{ s.tools.length }}</span>
+              </summary>
+              <label v-for="t in s.tools" :key="t.name" class="assistant-tool">
+                <input type="checkbox" :checked="toolOn(s.name, t.name)" @change="toggleTool(s.name, t.name, ($event.target as HTMLInputElement).checked)">
+                <span><code>{{ t.name.slice(s.name.length + 2) || t.name }}</code><small v-if="t.description">{{ t.description }}</small></span>
+              </label>
+            </details>
+            <div class="assistant-builtins">
+              <label v-for="b in tools.builtins" :key="b.name" class="assistant-tool">
+                <input type="checkbox" :checked="form.picked.has(b.name)" @change="toggleBuiltin(b.name, ($event.target as HTMLInputElement).checked)">
+                <span><code>{{ b.name }}</code><small v-if="b.description">{{ b.description }}</small></span>
+              </label>
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="assistantApproval">Approval</label>
+            <select id="assistantApproval" v-model="form.approval">
+              <option v-for="p in approvals" :key="p" :value="p">{{ APPROVAL_WORDS[p] }}</option>
+            </select>
+            <p class="field-hint">Which of its tool calls wait for you. Tools that change the app itself (MCP servers, assistants) always ask.</p>
+          </div>
+          <div class="field">
+            <span id="assistantMemoryLabel" class="field-label">Memory</span>
+            <div role="radiogroup" aria-labelledby="assistantMemoryLabel" class="assistant-tools-mode">
+              <label class="choice"><input v-model="form.memory" type="radio" value="shared"><span><b>Shared</b><small>It knows what your other assistants know about you.</small></span></label>
+              <label class="choice"><input v-model="form.memory" type="radio" value="own"><span><b>Its own</b><small>It remembers apart from the others.</small></span></label>
+            </div>
+            <p class="field-hint">{{ perPerson.length ? `Kept apart on ${perPerson.join(', ')}, which keep data per person.` : 'No server here keeps memory per person, so this changes nothing yet.' }}</p>
+          </div>
+        </section>
+
+        <!-- How it writes, and when it writes first -->
+        <section class="assistant-section">
+          <h3>Replies</h3>
+          <div class="assistant-tri">
+            <label for="assistantReplyPass">Short replies</label>
+            <select id="assistantReplyPass" v-model="form.replyPass"><option value="default">Default</option><option value="on">Rewrite a long answer as a text</option><option value="off">Send the answer as written</option></select>
+            <label for="assistantNoEmDashes">Em dashes</label>
+            <select id="assistantNoEmDashes" v-model="form.noEmDashes"><option value="default">Default</option><option value="on">Never: replace them</option><option value="off">Leave as written</option></select>
+            <label for="assistantScreenshots">Page screenshots</label>
+            <select id="assistantScreenshots" v-model="form.screenshots"><option value="default">Default</option><option value="on">Show while browsing</option><option value="off">Don't show</option></select>
+          </div>
+          <h3>Daily check-in</h3>
+          <div class="field">
+            <select id="assistantCheckIn" v-model="form.checkIn" aria-label="Daily check-in">
+              <option v-if="builtin" value="default">The workspace's time</option>
+              <option value="off">None</option>
+              <option value="on">Every day at…</option>
+            </select>
+            <template v-if="form.checkIn === 'on'">
+              <input id="assistantCheckInTime" v-model="form.checkInTime" type="time" aria-label="Check-in time" required>
+              <textarea v-model="form.checkInPrompt" rows="2" maxlength="4000" aria-label="What to look for"
+                        placeholder="What to look for (optional): e.g. new releases of the tools I use" />
+            </template>
+            <p class="field-hint">It messages you only when it finds something worth it. Changes apply to your thread; each person's check-in is an automation of their own.</p>
+          </div>
+        </section>
+      </fieldset>
+      <p v-if="error" class="organize-error" role="alert">{{ error }}</p>
+      <div class="dialog-actions">
+        <button v-if="original?.deletable" type="button" class="danger" :disabled="saving" @click="remove">{{ armed ? 'Delete: sure?' : 'Delete' }}</button>
+        <button v-if="original" type="button" class="quiet" title="Save it as a file, to keep or to create again elsewhere" @click="exportIt">Export</button>
+        <button type="button" @click="emit('close')">{{ editable ? 'Cancel' : 'Close' }}</button>
+        <button v-if="editable" type="submit" class="primary" :disabled="saving || loading">{{ id ? 'Save' : 'Create' }}</button>
+      </div>
+    </form>
+  </Modal>
+</template>

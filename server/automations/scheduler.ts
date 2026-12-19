@@ -1,5 +1,7 @@
+import { ASSISTANT_KIND, isNothingToday } from '../../shared/assistant.ts';
 import { nextSchedule, runMessage } from './automation.ts';
 import { ORIGIN } from '../../shared/origins.ts';
+import { FEATURE } from '../../shared/features.ts';
 import type { Store } from '../store/index.ts';
 import type { Automation } from '../store/automations.ts';
 import type { ChatRow } from '../store/chats.ts';
@@ -10,6 +12,8 @@ import type { ToolDef } from '../harness/types.ts';
 /** The part of the app the scheduler drives runs through (built in server.js). */
 export interface SchedulerApp {
   store: Store;
+  /** Read at each run, so turning Tiny off pauses its check-ins at once. */
+  cfg: { assistantEnabled?: boolean };
   runs: {
     isRunning(chatId: string): boolean;
     start(opts: {
@@ -42,7 +46,7 @@ export function createScheduler(app: SchedulerApp) {
   function launch(automation: Automation, runId: string, trigger = 'schedule') {
     // Nobody is at the keyboard to be turned away, so a disabled or pending
     // owner is checked here: their schedules stop the moment their access does.
-    if (automation.userId && (store.users.get(automation.userId)?.status !== 'approved' || !app.ownerFeatures(automation.userId).has('automations'))) {
+    if (automation.userId && (store.users.get(automation.userId)?.status !== 'approved' || !app.ownerFeatures(automation.userId).has(FEATURE.AUTOMATIONS))) {
       store.automations.updateRun(runId, { status: 'skipped', finishedAt: Date.now(), error: 'Owner account is not active.' });
       return true;
     }
@@ -50,6 +54,11 @@ export function createScheduler(app: SchedulerApp) {
     if (!chat) {
       store.automations.updateRun(runId, { status: 'failed', finishedAt: Date.now(), error: 'Target chat no longer exists.' });
       return false;
+    }
+    // Assistants turned off: their check-ins pause (skipped, not failed), and resume when it is back.
+    if (chat.kind === ASSISTANT_KIND && app.cfg.assistantEnabled === false) {
+      store.automations.updateRun(runId, { status: 'skipped', finishedAt: Date.now(), error: 'Assistants are turned off in settings.' });
+      return true;
     }
     if (runs.isRunning(chat.id)) return false;
     // A snapshot, not a reference: the card still reads right after the
@@ -70,7 +79,8 @@ export function createScheduler(app: SchedulerApp) {
       unattended: true,
       onFinish: ({ ok, error, result }) => {
         // Failed runs too: a result nobody asked to watch is found in the sidebar.
-        store.chats.markUnread(chat.id);
+        // Not a check-in that found nothing: it has nothing to show.
+        if (ok === false || !isNothingToday(result)) store.chats.markUnread(chat.id);
         store.automations.updateRun(runId, {
           status: ok ? 'completed' : 'failed', finishedAt: Date.now(),
           result: String(result || '').slice(0, 200000), error: error ? String(error).slice(0, 1000) : null
