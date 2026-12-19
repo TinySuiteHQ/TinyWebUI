@@ -119,6 +119,13 @@ async function startApp() {
     port: 0, host: '127.0.0.1', configFile: false, mcpServers: {}, dbPath,
     config: {
       authMode: 'local', baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'k', model: 'layout-model',
+      // A config given in code is read-only, so the model is fixed and the chip
+      // opens only for thinking levels: they keep the model menu under test.
+      // The second label is long, so the menu's room is tested too.
+      models: [
+        { id: 'layout-model', label: 'Layout model', model: 'layout-model', thinking: { choices: ['provider', 'low', 'medium', 'high'] } },
+        { id: 'layout-large', label: 'Layout model with a long name', model: 'layout-large' }
+      ],
       autoTitle: false, retrieval: { mode: 'lexical' }
     }
   });

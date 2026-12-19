@@ -74,7 +74,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey));
   <div id="shell" :class="{ 'side-collapsed': ui.collapsed && !ui.narrow }">
     <div id="side-backdrop" :class="{ open: ui.narrow && ui.drawerOpen }" @click="ui.closeDrawer()" />
     <Sidebar />
-    <main :class="{ 'empty-chat': chat.empty }" :inert="ui.narrow && ui.drawerOpen">
+    <!-- A new assistant thread is not the blank page: it keeps its head on top
+         and shows the assistant's greeting, as every thread does. -->
+    <main :class="{ 'empty-chat': chat.empty && !chat.messenger }" :inert="ui.narrow && ui.drawerOpen">
       <!-- The way back to the sidebar, and so out of every panel: on a phone it
            opens the drawer; on a desktop it shows only while the sidebar is
            collapsed, since the open sidebar carries its own toggle. -->
