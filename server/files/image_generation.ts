@@ -12,6 +12,7 @@
  * output must outlive whatever link the provider handed out.
  */
 import { findConnector } from '../config/models.ts';
+import { streamStallMs } from '../harness/provider.ts';
 import type { Config } from '../config/config.ts';
 
 const RASTER = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
@@ -54,7 +55,22 @@ async function fromUrl(url: string, signal?: AbortSignal): Promise<GeneratedImag
   if (!/^https?:\/\//.test(url)) throw new Error('the provider returned an image link that is neither data: nor http(s)');
   const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`fetching the generated image failed: HTTP ${res.status}`);
-  return checked(Buffer.from(await res.arrayBuffer()));
+  return checked(await capped(res));
+}
+
+/** A response's body, given up as soon as it passes MAX_BYTES rather than read whole first. */
+async function capped(res: Response): Promise<Buffer> {
+  const tooBig = () => new Error('the generated image is larger than 20 MB');
+  if (Number(res.headers.get('content-length')) > MAX_BYTES) { await res.body?.cancel(); throw tooBig(); }
+  if (!res.body) return Buffer.alloc(0);
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.length;
+    if (size > MAX_BYTES) { await res.body.cancel().catch(() => {}); throw tooBig(); }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
 }
 
 async function post(url: string, apiKey: string, body: unknown, signal?: AbortSignal): Promise<any> {
@@ -75,8 +91,24 @@ async function post(url: string, apiKey: string, body: unknown, signal?: AbortSi
   return parsed;
 }
 
+/**
+ * One picture. Given up after streamStallMs() (as a chat request is after that
+ * much silence): an image endpoint answers all at once, so its whole wait is silence.
+ */
 export async function generateImage(cfg: Pick<Config, 'imageGeneration' | 'connectors' | 'baseUrl' | 'apiKey'>, prompt: string,
   { size, signal }: { size?: string; signal?: AbortSignal } = {}): Promise<GeneratedImage> {
+  const limit = streamStallMs();
+  const timeout = AbortSignal.timeout(limit);
+  try {
+    return await requestImage(cfg, prompt, { size, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+  } catch (err) {
+    if (timeout.aborted && !signal?.aborted) throw new Error(`the image model did not answer within ${Math.round(limit / 1000)} seconds`);
+    throw err;
+  }
+}
+
+async function requestImage(cfg: Pick<Config, 'imageGeneration' | 'connectors' | 'baseUrl' | 'apiKey'>, prompt: string,
+  { size, signal }: { size?: string; signal: AbortSignal }): Promise<GeneratedImage> {
   const { model, api } = cfg.imageGeneration;
   if (!model) throw new Error('image generation is not configured');
   const { baseUrl, apiKey } = endpoint(cfg);

@@ -120,6 +120,37 @@ test('generateImage speaks both the images API and chat image output', async () 
   } finally { p.close(); }
 });
 
+test('generateImage gives up on a provider that never answers, and on an image over 20 MB', async () => {
+  const hung: import('node:http').ServerResponse[] = [];
+  const srv = createServer((req, res) => {
+    if (req.url === '/big.png') { res.writeHead(200, { 'content-type': 'image/png', 'content-length': String(21 * 1024 * 1024) }); return res.end(); }
+    if (req.url === '/v1/images/generations') {
+      res.setHeader('content-type', 'application/json');
+      return res.end(JSON.stringify({ data: [{ url: `http://127.0.0.1:${port}/big.png` }] }));
+    }
+    hung.push(res); // never answered
+  });
+  const port = await new Promise<number>((r) => srv.listen(0, '127.0.0.1', () => r((srv.address() as any).port)));
+  const before = process.env.TINYWEBUI_STREAM_STALL_MS;
+  try {
+    const cfg = { baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: '', connectors: [], imageGeneration: { model: 'm', api: 'images' as const } };
+    await assert.rejects(generateImage(cfg, 'x'), /larger than 20 MB/);
+
+    process.env.TINYWEBUI_STREAM_STALL_MS = '200';
+    const slow = { ...cfg, imageGeneration: { ...cfg.imageGeneration, api: 'chat' as const } };
+    await assert.rejects(generateImage(slow, 'x'), /did not answer within/);
+    // Stopped by the person: their abort, not the time limit.
+    const ac = new AbortController();
+    const stopped = generateImage(slow, 'x', { signal: ac.signal });
+    ac.abort();
+    await assert.rejects(stopped, (err: Error) => !/did not answer within/.test(err.message));
+  } finally {
+    if (before === undefined) delete process.env.TINYWEBUI_STREAM_STALL_MS; else process.env.TINYWEBUI_STREAM_STALL_MS = before;
+    for (const res of hung) res.destroy();
+    srv.close();
+  }
+});
+
 test('imageGeneration is validated', () => {
   const base = { ...DEFAULTS, connectors: [{ id: 'img', baseUrl: 'http://x' }] };
   const problems = (g: unknown) => configProblems({ ...base, imageGeneration: g }).filter((m) => m.includes('imageGeneration'));

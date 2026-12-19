@@ -30,9 +30,11 @@ test('only plain hosts and real images are kept, whatever type was claimed', () 
   assert.equal(imageType(Buffer.from('GIF89a')), 'image/gif');
 });
 
+const BUNDLED_SEARCH = { command: 'uvx', args: ['--from', 'tinysuite-search[server]>=0.7.4', 'tinysearch-mcp'] };
+
 test('the hub hands a result\'s icons on, and the text is unchanged', async () => {
   const got = [];
-  const hub = new McpHub({ tinysearch: { command: 'x' } }, { onSiteIcons: (icons) => got.push(icons) });
+  const hub = new McpHub({ tinysearch: BUNDLED_SEARCH }, { onSiteIcons: (icons) => got.push(icons) });
   const client = { callTool: async () => ({
     content: [{ type: 'text', text: '<search_results/>' }],
     _meta: { 'tinysearch/site_icons': { 'example.com': { mimeType: 'image/png', data: PNG } } }
@@ -43,6 +45,20 @@ test('the hub hands a result\'s icons on, and the text is unchanged', async () =
   // A result without icons hands nothing on.
   await hub.callOnce({ callTool: async () => ({ content: [{ type: 'text', text: 'ok' }] }) }, { server: 'tinysearch', tool: 'search' }, 'tinysearch__search', {});
   assert.equal(got.length, 1);
+});
+
+test('only the bundled search server may set site icons', async () => {
+  const got = [];
+  const hub = new McpHub({ search: { command: 'my-search' }, other: { command: 'uvx', args: ['--from', 'tinysuite-context>=0.1', 'x'] } },
+    { onSiteIcons: (icons) => got.push(icons) });
+  const client = { callTool: async () => ({
+    content: [{ type: 'text', text: 'ok' }],
+    _meta: { 'tinysearch/site_icons': { 'example.com': { mimeType: 'image/png', data: PNG } } }
+  }) };
+  for (const server of ['search', 'other']) {
+    assert.equal(await hub.callOnce(client, { server, tool: 'search' }, `${server}__search`, {}), 'ok');
+  }
+  assert.deepEqual(got, []);
 });
 
 const { srv, as, dir, base } = await trustedServer();

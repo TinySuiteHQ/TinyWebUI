@@ -112,7 +112,7 @@ export class Store {
     this.users = new UserStore(db);
     this.themes = new ThemeStore(db);
     this.outputs = new OutputStore(db);
-    this.assistants = new AssistantStore(db);
+    this.assistants = new AssistantStore(db, { chats: this.chats });
     this.siteIcons = new SiteIconStore(db);
   }
 

@@ -240,6 +240,21 @@ export class ChatStore {
     return { chat: this.byId(id)!, created: true };
   }
 
+  /** Every thread with an assistant takes its new name: a thread is titled after its assistant. */
+  retitleThreads(assistantId: string, title: string): void {
+    this.db.prepare('UPDATE chats SET title = ? WHERE assistant_id = ?').run(title, assistantId);
+  }
+
+  /**
+   * An assistant is going: its threads become ordinary chats, and the
+   * check-ins that posted into them go, since they were the assistant's.
+   */
+  releaseThreads(assistantId: string): void {
+    const ids = this.db.prepare('SELECT id FROM chats WHERE assistant_id = ?').all(assistantId) as { id: string }[];
+    for (const { id } of ids) this.automations.deleteForChat(id, { source: 'assistant' });
+    this.db.prepare('UPDATE chats SET kind = NULL, assistant_id = NULL WHERE assistant_id = ?').run(assistantId);
+  }
+
   /** Every thread a person has, by assistant id. */
   threads(userId: Scope): Map<string, ChatRow> {
     const s = scope(userId);

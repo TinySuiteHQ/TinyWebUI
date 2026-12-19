@@ -10,7 +10,7 @@ import { logger } from './log.ts';
 import { expandRefs } from './config/refs.ts';
 // Types only from config.ts: loading it here would fix its file paths before a caller sets them.
 import type { McpServerSpec, McpServers } from './config/config.ts';
-import { isBundled, withCurrentFloor } from './config/bundled.ts';
+import { isBundled, isBundledSearch, withCurrentFloor } from './config/bundled.ts';
 import type { ToolDef } from './harness/types.ts';
 import type { ToolArgs, ToolContext, ToolHandler } from './tools/types.ts';
 import type { McpServerStatus } from '../shared/api.ts';
@@ -190,16 +190,6 @@ function describe(err: Error): string {
   return why && !err.message.includes(why) ? `${err.message} (${why})` : err.message;
 }
 
-/**
- * Connects every configured MCP server and exposes their tools as one flat,
- * stably ordered list of OpenAI-style function tools.
- *
- * A server with `identity` (access/mcp_identity.ts) keeps data per user, so
- * its calls never use the shared connection: each user gets a connection of
- * their own, opened on first use with their identity header and dropped when
- * idle. The shared connection, which says it is DISCOVERY_PRINCIPAL, only
- * lists tools and reads the server's instructions and manifest.
- */
 /** A content block flattened to text: a tool message can carry nothing else. */
 function part(c: any): string {
   if (c.type === 'text') return c.text;
@@ -220,6 +210,16 @@ const IMAGE_MAX_BASE64 = 1_500_000;
 const isShowableImage = (c: any) => SHOWABLE.has(c.mimeType) && typeof c.data === 'string'
   && c.data.length <= IMAGE_MAX_BASE64 && /^[A-Za-z0-9+/]+={0,2}$/.test(c.data);
 
+/**
+ * Connects every configured MCP server and exposes their tools as one flat,
+ * stably ordered list of OpenAI-style function tools.
+ *
+ * A server with `identity` (access/mcp_identity.ts) keeps data per user, so
+ * its calls never use the shared connection: each user gets a connection of
+ * their own, opened on first use with their identity header and dropped when
+ * idle. The shared connection, which says it is DISCOVERY_PRINCIPAL, only
+ * lists tools and reads the server's instructions and manifest.
+ */
 export class McpHub {
   servers: McpServers;
   onSiteIcons: ((icons: Record<string, SiteIcon>) => void) | null;
@@ -929,7 +929,9 @@ export class McpHub {
   async callOnce(client: Client, route: { server: string; tool: string }, flatName: string, args: ToolArgs | undefined,
     onImage: ToolContext['onImage'] = null): Promise<string> {
     const res = await client.callTool({ name: route.tool, arguments: args || {} });
-    if (this.onSiteIcons) {
+    // Icons go into a store every person's page reads, so only the bundled
+    // search server may fill it: any other could set any site's icon for everyone.
+    if (this.onSiteIcons && isBundledSearch(this.servers[route.server])) {
       const icons = siteIconsIn(res._meta);
       if (Object.keys(icons).length) this.onSiteIcons(icons);
     }
@@ -945,7 +947,6 @@ export class McpHub {
       .join('\n');
     return res.isError ? `Error: ${text}` : text || '(no output)';
   }
-
 
   async close(): Promise<void> {
     this.closing = true;

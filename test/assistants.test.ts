@@ -130,8 +130,15 @@ test('one thread per person per assistant; a rename follows into it; a delete le
   store.messages.add(a.id, { role: 'assistant', content: 'NOTHING_TODAY' });
   assert.equal(store.messages.lastSaid(a.id)!.content, 'pasta?', 'a quiet check-in is not a message');
 
+  // The person's own automation in the thread outlives the assistant; its check-in does not.
+  syncCheckIn(store, store.assistants.update(chef.id, { name: 'Chef Luigi', checkIn: { time: '08:00' } })!, null, { automations: true });
+  store.automations.create({ name: 'Mine', prompt: 'x', cron: '0 7 * * *', timezone: 'UTC', nextRunAt: Date.now(), chatId: a.id }, null);
+  assert.equal(store.automations.list(null).length, 2);
+
   assert.equal(store.assistants.delete(TINY_ID), false, 'the built-in stays');
+  assert.equal(store.chats.byId(tiny.id)!.kind, 'assistant', 'and so does its thread');
   assert.equal(store.assistants.delete(chef.id), true);
+  assert.deepEqual(store.automations.list(null).map((x) => x.name), ['Mine']);
   const kept = store.chats.byId(a.id)!;
   assert.deepEqual([kept.kind, kept.assistant_id, kept.title], [null, null, 'Chef Luigi']);
   assert.deepEqual(store.chats.list(50, null).map((c) => c.id), [a.id], 'it is an ordinary chat now');

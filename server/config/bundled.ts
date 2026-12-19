@@ -49,6 +49,18 @@ export function isBundled(spec: McpServerSpec): boolean {
   return spec.args.includes('--from') && typeof from === 'string' && BUNDLED.has(packageName(from));
 }
 
+/**
+ * Whether a server is the TinySearch TinyWebUI ships. Unlike isBundled this
+ * is a permission: only its results may put site icons in the store every
+ * person's page reads (server/files/site_icons.ts), since it fetched them
+ * from the sites themselves.
+ */
+export function isBundledSearch(spec: McpServerSpec | undefined): boolean {
+  if (!spec || !isBundled(spec)) return false;
+  const args = spec.args as string[]; // isBundled checked them, --from included
+  return packageName(args[args.indexOf('--from') + 1]!) === packageName(TINYSEARCH);
+}
+
 // "name[extras]>=1.2.3" and nothing else: any other specifier is a pin someone chose.
 const FLOOR = /^([A-Za-z0-9._-]+)(\[[^\]]*\])?\s*>=\s*(\d+(?:\.\d+)*)$/;
 const FLOORS = new Map([TINYSEARCH, TINYCONTEXT].map((req) => {

@@ -3,6 +3,7 @@ import { ALL_USERS, scope, ownerOf, type Scope } from './scope.ts';
 import { parseColumn } from './wire.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AssistantDef } from '../../shared/assistant.ts';
+import type { ChatStore } from './chats.ts';
 
 export interface AssistantRow {
   id: string;
@@ -43,8 +44,9 @@ const read = (row: AssistantRow): Assistant => {
  */
 export class AssistantStore {
   db: DatabaseSync;
+  chats: ChatStore;
 
-  constructor(db: DatabaseSync) { this.db = db; }
+  constructor(db: DatabaseSync, { chats }: { chats: ChatStore }) { this.db = db; this.chats = chats; }
 
   /** What one person sees: shared ones and their own, oldest first (the built-in first of all). */
   visible(userId: Scope): Assistant[] {
@@ -86,7 +88,7 @@ export class AssistantStore {
     const changed = this.db.prepare('UPDATE assistants SET def_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(def), Date.now(), id).changes;
     if (!changed) return null;
     // A thread is titled after its assistant, so a rename shows in every place a chat title does.
-    this.db.prepare('UPDATE chats SET title = ? WHERE assistant_id = ?').run(def.name, id);
+    this.chats.retitleThreads(id, def.name);
     return this.byId(id);
   }
 
@@ -98,8 +100,7 @@ export class AssistantStore {
   delete(id: string): boolean {
     this.db.exec('BEGIN');
     try {
-      this.db.prepare("DELETE FROM automations WHERE source = 'assistant' AND chat_id IN (SELECT id FROM chats WHERE assistant_id = ?)").run(id);
-      this.db.prepare('UPDATE chats SET kind = NULL, assistant_id = NULL WHERE assistant_id = ?').run(id);
+      this.chats.releaseThreads(id);
       const gone = this.db.prepare('DELETE FROM assistants WHERE id = ? AND builtin IS NULL').run(id).changes > 0;
       if (gone) this.db.exec('COMMIT'); else this.db.exec('ROLLBACK');
       return gone;

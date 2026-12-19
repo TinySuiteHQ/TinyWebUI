@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ChatMessage, Role } from '../harness/types.ts';
 import { scope, type Scope } from './scope.ts';
+import { parseColumn } from './wire.ts';
 import { isNothingToday } from '../../shared/assistant.ts';
 
 /** An image as a message carries it: base64 bytes, already normalised for the wire. */
@@ -237,8 +238,8 @@ export class MessageStore {
     const row = this.db.prepare("SELECT reactions_json FROM messages WHERE chat_id = ? AND seq = ? AND role = 'user'")
       .get(chatId, seq) as { reactions_json: string | null } | undefined;
     if (!row) return false;
-    let current: Record<string, string> = {};
-    try { current = JSON.parse(row.reactions_json || '{}') || {}; } catch { /* a damaged value starts over */ }
+    // A damaged value starts over.
+    const current = { ...parseColumn(row.reactions_json, 'object') } as Record<string, unknown>;
     if (emoji) current[by] = emoji; else delete current[by];
     const next = Object.keys(current).length ? JSON.stringify(current) : null;
     this.db.prepare('UPDATE messages SET reactions_json = ? WHERE chat_id = ? AND seq = ?').run(next, chatId, seq);
