@@ -208,9 +208,38 @@ test('an error mid-turn stays with its turn, which still settles', () => {
     { type: EVENT.ERROR, error: 'Stopped.' }
   ]);
   const turn = m.items[1];
-  assert.equal(turn?.kind === 'turn' && turn.errors[0], 'Stopped.');
+  assert.equal(turn?.kind === 'turn' && turn.errors[0]?.text, 'Stopped.');
   const s = turn?.kind === 'turn' ? turn.activity[0] : undefined;
   assert.equal(s?.kind === 'tool' && s.state, 'stopped');
+});
+
+test('retries are one line that counts up, and a failure leaves only its error', () => {
+  const m = createModel();
+  beginTurn(m, 1000);
+  applyEvent(m, { type: EVENT.USER, content: 'go', seq: 1, docs: [], images: [] }, 1001);
+  for (const attempt of [1, 2, 3]) {
+    applyEvent(m, { type: EVENT.NOTICE, text: `Network error (fetch failed) — retrying (${attempt}/4).`, retry: { attempt, of: 4 } }, 1001 + attempt);
+  }
+  const turn = m.cur;
+  assert.equal(turn?.notices.length, 0, 'retries are not notices');
+  assert.deepEqual(turn?.retrying && { attempt: turn.retrying.attempt, of: turn.retrying.of }, { attempt: 3, of: 4 });
+  assert.equal(turn?.status, 'Reconnecting…');
+  applyEvent(m, { type: EVENT.ERROR, error: "Couldn't connect to m", detail: 'fetch failed (127.0.0.1:1)', kind: 'connection' }, 1010);
+  finishTurn(m, 1011);
+  const done = m.items.find((i) => i.kind === 'turn');
+  assert.equal(done?.kind === 'turn' && done.retrying, null);
+  assert.deepEqual(done?.kind === 'turn' && done.errors, [{ text: "Couldn't connect to m", detail: 'fetch failed (127.0.0.1:1)', kind: 'connection' }]);
+});
+
+test('the model answering after a retry clears the retry line', () => {
+  const m = createModel();
+  beginTurn(m, 1000);
+  applyEvent(m, { type: EVENT.NOTICE, text: 'Provider returned 503 — retrying in 1.0s (1/4).', retry: { attempt: 1, of: 4 } }, 1001);
+  applyEvent(m, { type: EVENT.QUEUE, items: [] }, 1002);
+  assert.ok(m.cur?.retrying, 'a queue change is not the model answering');
+  applyEvent(m, { type: EVENT.TEXT, delta: 'Hi' }, 1003);
+  assert.equal(m.cur?.retrying, null);
+  assert.notEqual(m.cur?.status, 'Reconnecting…');
 });
 
 test('the status line names what a tool does when its name says so', () => {

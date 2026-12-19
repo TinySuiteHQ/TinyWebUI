@@ -155,10 +155,28 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
 @media (hover: none) { .turn-meta { opacity: 1; } }
 
 .notice {
-  color: var(--muted); font-size: var(--fs-meta); font-family: var(--sans);
+  color: var(--muted); font-size: var(--fs-meta); font-family: var(--sans); overflow-wrap: anywhere;
   border-left: 2px solid var(--line); padding: .125rem 0 .125rem .75rem;
 }
 .err { font-size: var(--fs-meta); }
+
+/* A failed turn: what happened in words, the ways out, and the raw cause folded under Details. */
+.turn-error {
+  display: flex; flex-direction: column; gap: .5rem; padding: .75rem .875rem;
+  border: 1px solid color-mix(in srgb, var(--err) 45%, var(--line)); border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--err) 6%, transparent); font-size: var(--fs-ui); overflow-wrap: anywhere;
+}
+.turn-error p { margin: 0; }
+.turn-error-title { font-weight: 600; color: var(--fg); }
+.turn-error-hint { color: var(--muted); }
+.turn-error-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.turn-error-actions button { display: inline-flex; align-items: center; gap: .375rem; }
+.turn-error-detail summary { cursor: pointer; color: var(--muted); font-size: var(--fs-meta); }
+.turn-error-detail pre {
+  margin: .375rem 0 0; font: var(--fs-meta)/1.5 var(--mono); color: var(--muted);
+  white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto;
+}
+.turn-stopped { margin: 0; color: var(--muted); font-size: var(--fs-meta); }
 
 /* ---- questions ---- */
 .msg.user { position: relative; }

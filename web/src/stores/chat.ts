@@ -1,6 +1,9 @@
 /**
  * The chat on screen: its transcript model, the run streaming into it, and
- * what is typed, queued or held for it. A run is the server's -- it outlives
+ * what is typed, queued or held for it. What is typed belongs to its chat:
+ * switching chats puts it aside and brings back the next one's (in memory, as
+ * held follow-ups are, so a switch keeps it and a reload does not). A run is
+ * the server's -- it outlives
  * this tab -- so the page only ever follows one: by sending, or by rejoining
  * a run already in flight from the top of its event buffer.
  */
@@ -10,8 +13,8 @@ import { api, type ApiError } from '../core/api.ts';
 import { events } from '../core/sse.ts';
 import { newId } from '../core/id.ts';
 import {
-  createModel, applyEvent, replay, finishTurn, beginTurn, addUser, UPLOADING, addError as modelError, adoptSeqs,
-  type Model, type StreamEvent, type StoredMessage, type Img, type QueueItem, type UserItem
+  createModel, applyEvent, replay, finishTurn, beginTurn, addUser, UPLOADING, addError as modelError, adoptSeqs, retryPayload,
+  type Model, type StreamEvent, type StoredMessage, type Img, type QueueItem, type UserItem, type Turn
 } from '../model/turn_model.ts';
 import { ASSISTANT_KIND, type ReplyRef } from '../../../shared/assistant.ts';
 import { EVENT } from '../../../shared/events.ts';
@@ -66,6 +69,9 @@ export const useChat = defineStore('chat', () => {
   // Follow-ups held in the browser per chat until their send is clicked. They
   // survive switching chats, not a reload.
   const held = reactive(new Map<string, Held[]>());
+  // Unsent text of the chats not on screen, by chat id ('' for a new chat).
+  // Read only on a switch, so it need not be reactive.
+  const drafts = new Map<string, string>();
 
   // The fetch reading a run's stream belongs to whichever view started it;
   // switching chats aborts it (the run goes on server-side).
@@ -231,9 +237,19 @@ export const useChat = defineStore('chat', () => {
 
   /* ---------- switching chats ---------- */
 
+  /** Puts what is typed aside for the chat on screen and brings back `next`'s. */
+  function swapDraft(next: string) {
+    const here = chatId.value ?? '';
+    if (here === next) return;
+    if (draft.value.trim()) drafts.set(here, draft.value); else drafts.delete(here);
+    draft.value = drafts.get(next) ?? '';
+    drafts.delete(next);
+  }
+
   function newChat({ url = true, folder = null as string | null } = {}) {
     cancelLoad();
     leaveView();
+    swapDraft('');
     model.value = createModel();
     kind.value = null;
     assistantId.value = null;
@@ -282,6 +298,7 @@ export const useChat = defineStore('chat', () => {
     draftFolder.value = null;
     // Built outside reactivity, then swapped in whole: replaying a long chat
     // through a proxy would cost far more than the swap.
+    if (!resume) swapDraft(found.id);
     const m = createModel({ id: found.id, title: found.title });
     // Mid-turn, the server hands back only the settled part of the transcript;
     // the rest arrives as events, exactly as it did for the tab that started it.
@@ -503,6 +520,36 @@ export const useChat = defineStore('chat', () => {
     await openChat(id, { url: false });
   }
 
+  /**
+   * The question before a failed turn, when that turn is the chat's last and
+   * can be asked again from its error. Not in an assistant thread, whose
+   * history is never rewritten.
+   */
+  function failedQuestion(turnId: string): (UserItem & { seq: number }) | null {
+    const items = model.value.items;
+    const at = items.findIndex((i) => i.id === turnId);
+    if (at < 0 || messenger.value || items.slice(at + 1).some((i) => i.kind === 'user' || i.kind === 'turn')) return null;
+    const q = items.slice(0, at).reverse().find((i): i is UserItem => i.kind === 'user');
+    return q && q.seq != null ? { ...q, seq: q.seq } : null;
+  }
+
+  /**
+   * Try again, from a failed turn's error. A turn that never got anywhere has
+   * nothing to lose, so it goes at once; one that did work first says what
+   * asking again will throw away, as a retry from the question does.
+   */
+  async function retryFailed(turnId: string) {
+    const q = failedQuestion(turnId);
+    if (!q || busy.value) return;
+    const turn = model.value.items.find((i): i is Turn => i.id === turnId && i.kind === 'turn');
+    const payload = retryPayload(q);
+    if (turn && (turn.answer || turn.activity.some((e) => e.kind === 'tool'))) {
+      await askAction({ kind: 'retry', itemId: q.id, seq: q.seq, payload });
+      return;
+    }
+    await rewind(payload);
+  }
+
   /* ---------- changing the history: asked, confirmed, then done ---------- */
 
   /** The question being edited in place (its item id): one at a time, as they share one staging lane. */
@@ -640,7 +687,7 @@ export const useChat = defineStore('chat', () => {
     kind, messenger, assistantId, replyTo, react,
     model, busy, loading, draft, draftFolder, focusTick, chatId, empty, heldHere,
     addError, newChat, openChat, send, stop, queueInput, holdInput, dropHeld, sendHeld, removeQueued,
-    approve, answer, rewind, init, start,
+    approve, answer, rewind, failedQuestion, retryFailed, init, start,
     action, askAction, cancelAction, confirmAction, editing, beginEdit
   };
 });

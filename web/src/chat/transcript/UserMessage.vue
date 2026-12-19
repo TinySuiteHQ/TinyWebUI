@@ -7,7 +7,7 @@
  * dropped or added there go along only when it is resubmitted.
  */
 import { computed, nextTick, ref } from 'vue';
-import { isUploading, type UserItem, type Img } from '../../model/turn_model.ts';
+import { isUploading, retryPayload, wireImage, type UserItem, type Img } from '../../model/turn_model.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useViewer, type ViewItem } from '../../stores/viewer.ts';
 import Icon from '../../ui/Icon.vue';
@@ -37,7 +37,6 @@ const copied = ref(false);
 
 const src = (img: Img) => `data:${img.mime};base64,${img.dataBase64 ?? img.data}`;
 const rows = computed(() => Math.min(12, text.value.split('\n').length + 1));
-const wire = (img: Img) => ({ mime: img.mime, data: img.data ?? img.dataBase64 });
 // Opens in the app's viewer, stepping through this message's other files.
 const viewer = useViewer();
 function view(kind: 'doc' | 'image', i: number) {
@@ -71,7 +70,7 @@ async function save() {
       message: next,
       documentIds: docs.filter((d) => keptDocs.value.has(d.id)).map((d) => d.id),
       removeDocumentIds: docs.filter((d) => !keptDocs.value.has(d.id)).map((d) => d.id),
-      images: images.filter((_, i) => keptImages.value.has(i)).map(wire)
+      images: images.filter((_, i) => keptImages.value.has(i)).map(wireImage)
     }
   });
   if (confirmed) chat.beginEdit(null);
@@ -79,9 +78,9 @@ async function save() {
 
 // Retry means "this question again", with every attachment it was asked with.
 function retry() {
-  const { seq, text: message, docs, images } = props.item;
+  const { seq } = props.item;
   if (seq == null) return;
-  chat.askAction({ kind: 'retry', itemId: props.item.id, seq, payload: { seq, message, documentIds: docs.map((d) => d.id), images: images.map(wire) } });
+  chat.askAction({ kind: 'retry', itemId: props.item.id, seq, payload: retryPayload({ ...props.item, seq }) });
 }
 function fork() { if (props.item.seq != null) chat.askAction({ kind: 'fork', itemId: props.item.id, seq: props.item.seq, at: 'question' }); }
 function remove() { if (props.item.seq != null) chat.askAction({ kind: 'delete-question', itemId: props.item.id, seq: props.item.seq }); }

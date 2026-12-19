@@ -16,6 +16,7 @@ import UsageLine from './UsageLine.vue';
 import OutputCards from './OutputCards.vue';
 import BrowserCard from './BrowserCard.vue';
 import TurnCitations from './TurnCitations.vue';
+import TurnError from './TurnError.vue';
 import ReactionPicker from '../assistant/ReactionPicker.vue';
 import { useAssistant } from '../../stores/assistant.ts';
 import { quoteOf } from '../../../../shared/assistant.ts';
@@ -109,6 +110,9 @@ function onKey(e: KeyboardEvent) {
       <QuestionCard v-else :pending="p" />
     </template>
     <div v-for="(n, i) in turn.notices" :key="`n${i}`" class="notice">{{ n }}</div>
+    <!-- Every retry is this one line, counting up; what each one hit is its tooltip. -->
+    <div v-if="turn.retrying" class="notice retrying" :title="turn.retrying.text">
+      Couldn't reach the model. Trying again ({{ turn.retrying.attempt }} of {{ turn.retrying.of }})…</div>
     <div v-if="turn.answer && answerShown && !editing" class="msg assistant answer" :class="{ final: turn.done, streaming: !turn.done }"
          :data-seq="questionSeq ?? undefined" data-part="answer">
       <Markdown :text="turn.answer" />
@@ -128,7 +132,7 @@ function onKey(e: KeyboardEvent) {
         <button type="submit" class="primary edit-save" :disabled="!text.trim()">Save</button>
       </div>
     </form>
-    <div v-for="(e, i) in turn.errors" :key="`e${i}`" class="err">{{ e }}</div>
+    <TurnError v-for="(e, i) in turn.errors" :key="`e${i}`" :error="e" :turn-id="turn.id" />
     <div v-if="turn.done && (turn.answer || rounds || stored) && !editing" class="turn-meta">
       <button v-if="turn.answer" type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy answer'" aria-label="Copy answer" @click="copy">
         <Icon :name="copied ? 'check' : 'copy'" size="1rem" />
