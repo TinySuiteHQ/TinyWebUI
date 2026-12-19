@@ -30,7 +30,7 @@ test('only plain hosts and real images are kept, whatever type was claimed', () 
   assert.equal(imageType(Buffer.from('GIF89a')), 'image/gif');
 });
 
-const BUNDLED_SEARCH = { command: 'uvx', args: ['--from', 'tinysuite-search[server]>=0.7.4', 'tinysearch-mcp'] };
+const BUNDLED_SEARCH = { command: 'uvx', args: ['--from', 'tinysuite-search[server]>=0.7.5', 'tinysearch-mcp'] };
 
 test('the hub hands a result\'s icons on, and the text is unchanged', async () => {
   const got = [];

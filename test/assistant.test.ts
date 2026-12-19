@@ -59,8 +59,11 @@ test('the assistant browses on its own and asks before it types', () => {
   assert.equal(assistantApproval('tinysearch__search', {}), 'auto');
   assert.equal(assistantApproval('web__scrape_urls', {}), 'auto', 'whatever the server is called');
   assert.equal(assistantApproval('tinysearch__browser_navigate', { url: 'https://x' }), 'auto');
-  for (const action of ['look', 'click', 'wait_for', 'tabs', 'close']) assert.equal(assistantApproval('tinysearch__browser_act', { action }), 'auto', action);
+  for (const action of ['look', 'click', 'hover', 'scroll', 'back', 'forward', 'wait_for', 'tabs', 'close']) {
+    assert.equal(assistantApproval('tinysearch__browser_act', { action }), 'auto', action);
+  }
   assert.equal(assistantApproval('tinysearch__browser_act', { action: 'type', text: 'hi', submit: true }), 'ask');
+  for (const action of ['select', 'press']) assert.equal(assistantApproval('tinysearch__browser_act', { action }), 'ask', action);
   assert.equal(assistantApproval('tinysearch__browser_act', {}), 'ask', 'an unknown action asks');
   assert.equal(assistantApproval('mail__send', {}), null, 'anything else: the deployment decides');
 });

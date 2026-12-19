@@ -90,7 +90,9 @@ export function needsReply(draft: string, usedTools: boolean): boolean {
 }
 
 const FREE = new Set(['search', 'scrape_urls', 'get_current_datetime', 'browser_navigate']);
-const BROWSE = new Set(['look', 'click', 'wait_for', 'tabs', 'close']);
+// Moving around a page runs; select and press ask with type, since each
+// enters something (Enter in a form submits it).
+const BROWSE = new Set(['look', 'click', 'hover', 'scroll', 'back', 'forward', 'wait_for', 'tabs', 'close']);
 
 /**
  * The assistant's own approval rule, over the deployment's: reading and

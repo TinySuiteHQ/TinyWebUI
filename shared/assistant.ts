@@ -31,7 +31,7 @@ export interface AssistantAvatar {
 
 /**
  * Which of an assistant's tool calls wait for the person, over the workspace's rule:
- *  - browse      reading and browsing run, typing into a page asks; the rest as the workspace says (Tiny's)
+ *  - browse      reading and browsing run, typing, choosing or pressing keys in a page asks; the rest as the workspace says (Tiny's)
  *  - ask-writes  anything not declared read-only asks
  *  - ask-all     every tool call asks
  *  - workspace   the workspace's own rule, unchanged
