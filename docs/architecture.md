@@ -82,8 +82,25 @@ source, an SVG is served with a policy that runs nothing, and a download is an
 attachment. A generated image is kept only if its bytes are an image, whatever
 the provider says it sent.
 
-The links to the pages a reply used get their sites' icons, which only the
-bundled TinySearch may supply, since every person's page reads them.
+The links to the pages a reply used get their sites' icons. Every person's
+page reads them, so only the bundled TinySearch may supply them, or a server
+its admin marks `siteIcons: true`.
+
+### Pictures from tools
+
+A tool's picture goes where its MCP `audience` says (`callOnce` in
+`server/mcp.ts`). A picture for the person, such as a browser screenshot, is
+shown live on the page and never reaches the model. A picture for the model
+reaches it differently from an image a person attaches: it is never stored.
+The loop keeps the newest pictures of the run (`runAgentLoop`), and each
+request carries them as its last message, after the rolling cache breakpoint
+(`pictureTail` in `harness/provider.ts`). A newer picture replaces the old one
+there, so nothing a cache holds ever changes, and the picture of a page that
+moved on is not paid for again. The tool's text gets one fixed line,
+`[The tool returned a picture.]`, the same whichever model reads it. A model
+whose entry takes no images is never sent a picture. One that refuses them
+anyway has them dropped for the rest of the run, like a knob the provider
+refuses, and the turn goes on from the text.
 
 ### Images people attach
 

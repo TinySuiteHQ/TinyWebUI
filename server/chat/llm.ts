@@ -6,7 +6,7 @@ import type { PrefixFingerprint, StoredUsage } from '../store/usage.ts';
 import type { Config } from '../config/config.ts';
 import type { McpHub } from '../mcp.ts';
 import type { AskOutcome, AskRequest } from '../tools/types.ts';
-import type { ChatMessage, Emit, ReasoningDetail, RequestBody, ToolCall, ToolDef, Usage } from '../harness/types.ts';
+import type { ChatMessage, Emit, Picture, ReasoningDetail, RequestBody, ToolCall, ToolDef, Usage } from '../harness/types.ts';
 import { toolExecutor, type Approve, type Hooks } from './tool_executor.ts';
 import { ASK_USER } from '../tools/ask_tool.ts';
 import { openTasksNote } from '../tools/task_tool.ts';
@@ -238,7 +238,7 @@ export async function runChat({
   // the chat record, so it is the owner the route already authorised and not
   // anything the caller, the browser or the model could name.
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
-  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, screenshots: Boolean(assistant?.screenshots), persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
+  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
   const saved: { assistant: AssistantMessage; seq: number }[] = [];
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({
     messages: working,
@@ -246,8 +246,8 @@ export async function runChat({
     signal,
     runtime: {
       onEvent: emit,
-      streamTurn: ({ messages, lastCall }) => streamTurn({
-        cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, stubSwap, plain: Boolean(assistant?.plain),
+      streamTurn: ({ messages, lastCall, pictures }) => streamTurn({
+        cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, plain: Boolean(assistant?.plain),
         attributionContext: { systemParts, owner },
         onSaved: (assistant, seq) => saved.push({ assistant, seq })
       }),
@@ -336,16 +336,18 @@ export function prefixFingerprint(body: Pick<RequestBody, 'tools' | 'messages'>,
   return { tools, chain, matched, previous: previous ? previous.length : null };
 }
 
-async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, stubSwap, attributionContext, onSaved, plain = false }: {
+async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, attributionContext, onSaved, plain = false }: {
   // plain: the assistant chat's, whose text never carries an em dash (noEmDash).
   plain?: boolean;
   cfg: Config; entryId: string | null; chatId: string; store: Store; emit: Emit; signal?: AbortSignal; disabled: Set<string>; tools: ToolDef[];
   epochIndex: number; messages: ChatMessage[]; lastCall: boolean; stubSwap: boolean;
+  // The newest pictures tools made this run; the reply pass sends none, since it only writes text.
+  pictures?: Picture[];
   attributionContext: Parameters<typeof attributeRequest>[1]; onSaved?: (assistant: AssistantMessage, seq: number) => void;
 }): Promise<AssistantMessage> {
   let input: InputEstimate | undefined;
   let prefix: PrefixFingerprint | undefined;
-  const request = () => post(cfg, { turn: messages, tools, lastCall, epochIndex, chatId,
+  const request = () => post(cfg, { turn: messages, tools, lastCall, epochIndex, chatId, pictures,
     onRequest: (body) => {
       input = attributeRequest(body, attributionContext);
       prefix = prefixFingerprint(body, lastChains.get(chatId));

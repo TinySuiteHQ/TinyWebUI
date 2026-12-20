@@ -1,9 +1,10 @@
 import { EVENT } from '../../shared/events.ts';
-import type { ChatMessage, Emit, ToolCall } from './types.ts';
+import type { ChatMessage, Emit, Picture, ToolCall } from './types.ts';
 
-export interface RoundContext { messages: ChatMessage[]; round: number; lastCall: boolean; signal?: AbortSignal }
-/** `wire` goes back to the model; `message` is what the caller is handed. */
-export interface Delivered<M = ChatMessage> { wire: ChatMessage; message: M }
+/** `pictures`: the newest pictures tools made this run, for the request's tail (never stored). */
+export interface RoundContext { messages: ChatMessage[]; round: number; lastCall: boolean; signal?: AbortSignal; pictures?: Picture[] }
+/** `wire` goes back to the model; `message` is what the caller is handed; `pictures`, what the call showed it. */
+export interface Delivered<M = ChatMessage> { wire: ChatMessage; message: M; pictures?: Picture[] }
 
 export interface AgentRuntime<A extends ChatMessage = ChatMessage, M = ChatMessage> {
   streamTurn(ctx: RoundContext): Promise<A>;
@@ -12,6 +13,9 @@ export interface AgentRuntime<A extends ChatMessage = ChatMessage, M = ChatMessa
   shouldContinue?(ctx: { round: number; assistant: A; results: Delivered<M>[] }): Promise<boolean> | boolean;
   pendingInput?: ((ctx: { round: number }) => Promise<Delivered<M>[]>) | null;
 }
+
+/** Most pictures one request carries: a parallel batch of browser calls could otherwise send many. */
+export const MAX_PICTURES = 4;
 
 /** A lifecycle hook (see runHooks): returns nothing to pass, or an outcome. */
 export type Hook<C, O> = (ctx: C) => O | undefined | void | Promise<O | undefined | void>;
@@ -23,9 +27,11 @@ export type Hook<C, O> = (ctx: C) => O | undefined | void | Promise<O | undefine
  * through `runtime`, which is what lets the loop run against a scripted model
  * and fake tools in a test:
  *
- *   streamTurn({ messages, round, lastCall, signal }) -> assistant message
+ *   streamTurn({ messages, round, lastCall, signal, pictures }) -> assistant message
  *     One model request over `messages`. On the last call the runtime must
- *     refuse tools; any calls it returns anyway are dropped here.
+ *     refuse tools; any calls it returns anyway are dropped here. `pictures`
+ *     are the newest the tools made this run: a later batch's replace them,
+ *     and they never join `messages`, so dropping them costs no cache.
  *   executeToolBatch(calls, { messages, round, lastCall, signal }) -> results
  *     Runs one assistant message's calls. Each result is `{ wire, message }`:
  *     `wire` goes back to the model, `message` is what the caller is handed.
@@ -48,6 +54,7 @@ export async function runAgentLoop<A extends ChatMessage, M>({ messages, maxRoun
   const working: ChatMessage[] = [...messages];
   const appended: (A | M)[] = [];
   const emit = runtime.onEvent || (() => {});
+  let pictures: Picture[] = [];
 
   // One extra pass past the budget: tools are mechanically refused there, so the
   // model spends it writing an answer instead of leaving the turn unfinished.
@@ -60,7 +67,7 @@ export async function runAgentLoop<A extends ChatMessage, M>({ messages, maxRoun
       });
     }
 
-    const assistant = await runtime.streamTurn({ messages: working, round, lastCall, signal });
+    const assistant = await runtime.streamTurn({ messages: working, round, lastCall, signal, pictures });
     // A provider that ignores tool_choice could still emit calls here. Dropping
     // them keeps history valid, since nothing will produce their results.
     if (lastCall) delete assistant.tool_calls;
@@ -89,6 +96,10 @@ export async function runAgentLoop<A extends ChatMessage, M>({ messages, maxRoun
       working.push(wire);
       appended.push(message);
     }
+    // The page as it is now: a batch that showed nothing leaves the last
+    // pictures in place, since the page they show has not moved.
+    const shown = results.flatMap((r) => r.pictures || []);
+    if (shown.length) pictures = shown.slice(-MAX_PICTURES);
     // Checked only now: a Stop mid-batch still gets every call its result.
     if (signal?.aborted) throw new Error('Stopped.');
 

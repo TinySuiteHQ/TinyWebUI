@@ -40,11 +40,17 @@ export interface ToolContext {
    */
   persona?: string | null;
   /**
-   * A picture a tool made for the person, not the model (an MCP image marked
-   * audience: ["user"], such as a browser screenshot): shown on the page,
-   * never put in the result text. Absent where nobody is watching.
+   * A picture a tool made for the person (an MCP image whose audience names
+   * the user, such as a browser screenshot): shown on the page, never put in
+   * the result text. Absent where nobody is watching.
    */
   onImage?: ((image: UserImage) => void) | null;
+  /**
+   * A picture a tool made for the model (its audience names the assistant, or
+   * it has none): sent after the next request's messages, never stored (see
+   * pictureTail in harness/provider.ts). Absent where nothing collects them.
+   */
+  onModelImage?: ((image: UserImage) => void) | null;
 }
 
 /** An image for the person's eyes: base64 data and its type. */

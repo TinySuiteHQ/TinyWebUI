@@ -488,6 +488,19 @@ dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); }
 .browser-search { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) { .browser-dot { animation: none; } }
 
+/* The page the browser is on, in an ordinary chat (LiveShot), while the turn runs. */
+.live-shot {
+  align-self: flex-start; width: min(85%, 28rem); min-width: 0; display: flex; flex-direction: column; gap: .35rem;
+  padding: .5rem; border: 1px solid var(--line); border-radius: var(--r-bubble); background: none;
+  font: inherit; font-size: var(--fs-small); color: var(--muted); text-align: left; cursor: zoom-in;
+}
+.live-shot:hover { border-color: var(--faint); }
+button.live-shot:active:not(:disabled) { transform: none; }
+.live-shot .browser-shot { max-height: 12rem; }
+.live-shot-caption { display: flex; gap: .3rem; min-width: 0; padding: 0 .25rem; white-space: nowrap; }
+.live-shot-caption .browser-addr { flex: none; max-width: 60%; color: var(--fg); }
+.live-shot-doing { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
 /* A reaction sits on the bubble's lower corner, as in a messenger. */
 .msg .body, .msg.assistant.answer { position: relative; }
 .reaction-badge {

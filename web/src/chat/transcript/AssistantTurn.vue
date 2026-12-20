@@ -15,6 +15,7 @@ import Markdown from '../Markdown.vue';
 import UsageLine from './UsageLine.vue';
 import OutputCards from './OutputCards.vue';
 import BrowserCard from './BrowserCard.vue';
+import LiveShot from './LiveShot.vue';
 import TurnCitations from './TurnCitations.vue';
 import TurnError from './TurnError.vue';
 import ReactionPicker from '../assistant/ReactionPicker.vue';
@@ -102,6 +103,7 @@ function onKey(e: KeyboardEvent) {
   <div class="turn" :class="{ live: !turn.done, messenger }">
     <ActivityDrawer v-if="showActivity" :turn="turn" />
     <BrowserCard v-if="messenger" :turn="turn" />
+    <LiveShot v-else-if="!turn.done && turn.shot" :turn="turn" />
     <div v-if="typing" class="msg assistant typing" aria-label="typing">
       <span /><span /><span />
     </div>

@@ -201,8 +201,27 @@ function part(c: any): string {
 /** What a per-person server is told for one of the person's assistants that keeps a memory of its own. */
 export const personaPrincipal = (person: string, assistantId: string) => `${person}#assistant:${assistantId}`;
 
-/** MCP's audience annotation names the person and not the model. */
-const userOnly = (audience: unknown) => Array.isArray(audience) && audience.includes('user') && !audience.includes('assistant');
+/**
+ * Who a picture is for, by MCP's audience annotation: no annotation means
+ * both. A browser screenshot is ["user"] (the person watching), or
+ * ["user", "assistant"] when its server is set to show the model too.
+ */
+const forPerson = (audience: unknown) => !Array.isArray(audience) || audience.includes('user');
+const forModel = (audience: unknown) => !Array.isArray(audience) || audience.includes('assistant');
+/** The line a picture for the model leaves in the result text, whether or not this model can see it. */
+export const PICTURE_NOTE = '[The tool returned a picture.]';
+const MODEL_PICTURES_PER_CALL = 2;
+
+/**
+ * Whether a server may fill the site-icon store, which every person's page
+ * reads: any server could otherwise set any site's icon for everyone. The
+ * bundled search server is trusted as shipped; another only on its admin's
+ * word (`siteIcons: true`), as for a search server the deployment runs itself.
+ */
+const siteIconsTrusted = (spec: McpServerSpec | undefined) => spec !== undefined && (isBundledSearch(spec) || spec.siteIcons === true);
+
+/** Where callOnce sends pictures: the person's page, and the model's next request. */
+type PictureSinks = Pick<ToolContext, 'onImage' | 'onModelImage'>;
 
 /** The pictures a page may show, at a size worth streaming (a few hundred KB, not a full-page capture). */
 const SHOWABLE = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -349,7 +368,10 @@ export class McpHub {
 
   /** Why a server's configuration keeps it from being connected at all; retrying cannot help. */
   problems(name: string, spec: McpServerSpec): string[] {
-    return [...identityProblems(name, spec), ...serveProblems(name, spec)];
+    return [
+      ...identityProblems(name, spec), ...serveProblems(name, spec),
+      ...(spec.siteIcons !== undefined && typeof spec.siteIcons !== 'boolean' ? [`siteIcons must be true or false`] : [])
+    ];
   }
 
   /**
@@ -870,8 +892,8 @@ export class McpHub {
     }
     const route = this.routes.get(flatName);
     if (!route) return `Error: unknown tool "${flatName}"`;
-    const onImage = ctx?.onImage ?? null;
-    if (this.isBound(route.server)) return this.callBound(route, flatName, args, ctx?.userId, onImage, ctx?.persona ?? null);
+    const sinks: PictureSinks = { onImage: ctx?.onImage ?? null, onModelImage: ctx?.onModelImage ?? null };
+    if (this.isBound(route.server)) return this.callBound(route, flatName, args, ctx?.userId, sinks, ctx?.persona ?? null);
     let client = this.clients.get(route.server)!;
     // Known dead before the call: reconnecting first is always safe, since
     // nothing has been sent yet.
@@ -880,7 +902,7 @@ export class McpHub {
       catch (err) { return `Error calling ${flatName}: server "${route.server}" is down and did not restart (${err.message})`; }
     }
     try {
-      return await this.callOnce(client, route, flatName, args, onImage);
+      return await this.callOnce(client, route, flatName, args, sinks);
     } catch (err) {
       // Died during the call. Reconnect for whatever comes next, but only
       // repeat this call when doing it twice is harmless -- a write may
@@ -893,19 +915,19 @@ export class McpHub {
         return `Error calling ${flatName}: server "${route.server}" restarted during this call (${err.message}).`
           + ' It may or may not have taken effect; check before repeating it.';
       }
-      try { return await this.callOnce(fresh, route, flatName, args, onImage); }
+      try { return await this.callOnce(fresh, route, flatName, args, sinks); }
       catch (again) { return `Error calling ${flatName}: ${again.message}`; }
     }
   }
 
   /** A call to a bound server, on the calling user's own connection. */
   async callBound(route: { server: string; tool: string }, flatName: string, args: ToolArgs | undefined, userId: string | null | undefined,
-    onImage: ToolContext['onImage'] = null, persona: string | null = null): Promise<string> {
+    sinks: PictureSinks = {}, persona: string | null = null): Promise<string> {
     let client: Client;
     try { client = await this.clientFor(route.server, userId, persona); }
     catch (err) { return `Error calling ${flatName}: ${err.message}`; }
     try {
-      return await this.callOnce(client, route, flatName, args, onImage);
+      return await this.callOnce(client, route, flatName, args, sinks);
     } catch (err) {
       // The server answered with an error: the connection is fine.
       if (err instanceof McpError) return `Error calling ${flatName}: ${err.message}`;
@@ -919,33 +941,41 @@ export class McpHub {
         return `Error calling ${flatName}: the connection to "${route.server}" closed during this call (${err.message}).`
           + ' It may or may not have taken effect; check before repeating it.';
       }
-      try { return await this.callOnce(await this.clientFor(route.server, userId, persona), route, flatName, args, onImage); }
+      try { return await this.callOnce(await this.clientFor(route.server, userId, persona), route, flatName, args, sinks); }
       catch (again) { return `Error calling ${flatName}: ${again.message}`; }
     }
   }
 
   /**
    * One call, with the result flattened to the text a tool message can carry.
-   * An image marked for the user alone goes to onImage, and is left out of the
-   * text: the model never pays for a picture it was not meant to see.
+   * A picture goes where its MCP audience says (forPerson, forModel): the
+   * person's copy to onImage, the model's to onModelImage, which sends it
+   * after the request rather than in this text (pictureTail in provider.ts).
+   * A picture for the model leaves one fixed line in the text, the same bytes
+   * whichever model reads it; one for the person alone leaves nothing, so the
+   * model never pays for a picture it was not meant to see.
    */
   async callOnce(client: Client, route: { server: string; tool: string }, flatName: string, args: ToolArgs | undefined,
-    onImage: ToolContext['onImage'] = null): Promise<string> {
+    { onImage = null, onModelImage = null }: PictureSinks = {}): Promise<string> {
     const res = await client.callTool({ name: route.tool, arguments: args || {} });
-    // Icons go into a store every person's page reads, so only the bundled
-    // search server may fill it: any other could set any site's icon for everyone.
-    if (this.onSiteIcons && isBundledSearch(this.servers[route.server])) {
+    if (this.onSiteIcons && siteIconsTrusted(this.servers[route.server])) {
       const icons = siteIconsIn(res._meta);
       if (Object.keys(icons).length) this.onSiteIcons(icons);
     }
+    let forModelCount = 0;
     const text = ((res.content || []) as any[])
       .flatMap((c) => {
-        const forUserOnly = c.type === 'image' && userOnly(c.annotations?.audience);
-        if (forUserOnly) {
-          if (onImage && isShowableImage(c)) onImage({ mime: c.mimeType, data: c.data });
-          return [];
+        if (c.type !== 'image') return [part(c)];
+        const audience = c.annotations?.audience;
+        const showable = isShowableImage(c);
+        if (showable && forPerson(audience)) onImage?.({ mime: c.mimeType, data: c.data });
+        if (!forModel(audience)) return [];
+        // Capped, so one call can't fill the request with pictures.
+        if (showable && forModelCount < MODEL_PICTURES_PER_CALL) {
+          forModelCount++;
+          onModelImage?.({ mime: c.mimeType, data: c.data });
         }
-        return [part(c)];
+        return [PICTURE_NOTE];
       })
       .join('\n');
     return res.isError ? `Error: ${text}` : text || '(no output)';

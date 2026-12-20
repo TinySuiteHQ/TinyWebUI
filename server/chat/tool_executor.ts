@@ -30,7 +30,7 @@ export type StoredToolMessage = NewMessage & { compacted?: true };
  * A call that will not run (`result`), or one that will (`run`). `name` is
  * the tool it resolved to, which can be longer than the name the model wrote.
  */
-interface Prepared { name: string; args: ToolArgs; result?: unknown; run?: CallContext }
+interface Prepared { name: string; args: ToolArgs; result?: unknown; run?: CallContext; pictures?: UserImage[] }
 
 /**
  * Key for spotting a repeated call. Keys are sorted at every depth: a flat
@@ -196,7 +196,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
    * rather than waiting on a tool that may never answer; the call still gets
    * a result, so the transcript stays valid.
    */
-  const run = async (ctx: CallContext) => {
+  const run = async (ctx: CallContext, pictures: UserImage[]) => {
     if (signal?.aborted) return STOPPED;
     let onAbort: (() => void) | undefined;
     const stopped = new Promise<typeof STOPPED>((r) => {
@@ -204,11 +204,14 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
       signal?.addEventListener('abort', onAbort, { once: true });
     });
     try {
-      // A picture for the person goes out tagged with its call; the model's result stays text.
+      // A picture for the person goes out tagged with its call.
       const onImage = screenshots && !unattended
         ? (img: UserImage) => emit({ type: EVENT.SCREENSHOT, id: ctx.call.id, mime: img.mime, data: img.data })
         : null;
-      const result = await Promise.race([hub.call(ctx.name, ctx.args, { ...toolCtx, onImage }), stopped]);
+      // The model's copy is held for the next request's tail, never stored:
+      // only the run that made it sends it, so it costs no cache to drop.
+      const onModelImage = (img: UserImage) => { pictures.push(img); };
+      const result = await Promise.race([hub.call(ctx.name, ctx.args, { ...toolCtx, onImage, onModelImage }), stopped]);
       if (result === STOPPED) return result;
       return await after({ ...ctx, result });
     } catch (err) {
@@ -238,7 +241,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
     // no guessing at which calls could safely overlap it.
     const parallel = prepared.every((p) => !p.run || hub.executionMode?.(p.run.name) === 'parallel');
     const finish = async (p: Prepared, call: ToolCall) => {
-      if (p.run) p.result = await run(p.run);
+      if (p.run) p.result = await run(p.run, p.pictures = []);
       emit({ type: EVENT.TOOL_RESULT, id: call.id, name: p.name, result: p.result });
     };
     if (parallel) await Promise.all(prepared.map((p, i) => finish(p, calls[i])));
@@ -247,7 +250,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
     // Persisted in the order the model made the calls, whatever order they finished in.
     const out: Delivered<StoredToolMessage>[] = [];
     for (const [i, call] of calls.entries()) {
-      const { name, args, result } = prepared[i];
+      const { name, args, result, pictures } = prepared[i];
 
       const text = String(result);
       // Every tool result becomes an artifact, whatever tool produced it. This
@@ -278,7 +281,8 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
       store.messages.add(chatId, msg);
       out.push({
         wire: toWire(overTurn ? msg : { ...msg, stub_text: null }),
-        message: msg.stub_text ? { ...msg, compacted: true as const } : msg
+        message: msg.stub_text ? { ...msg, compacted: true as const } : msg,
+        ...(pictures?.length ? { pictures } : {})
       });
     }
     return out;

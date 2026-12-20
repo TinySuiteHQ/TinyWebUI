@@ -105,6 +105,8 @@ export interface ProviderConfig {
   thinkingSend?: ThinkingSend;
   /** The word sent for this turn's level in place of its own name (a model's thinking.values), as is. */
   thinkingValue?: string | null;
+  /** Whether this turn's model takes pictures. Unset means it is not known to refuse them. */
+  images?: boolean;
   temperature?: number | null;
   maxTokens?: number | null;
   compactionMaxTokens?: number;
@@ -133,8 +135,13 @@ export interface RequestPlan {
   epochIndex: number;
   chatId?: string;
   relax?: boolean;
+  /** The newest pictures tools made this run, sent after everything else (see pictureTail in provider.ts). */
+  pictures?: Picture[];
   onRequest?: (body: RequestBody) => void;
 }
+
+/** A picture as tools hand it over: base64 data and its type, already checked as showable. */
+export interface Picture { mime: string; data: string }
 
 /** One parsed `data:` line of the completion stream. */
 export interface Chunk {

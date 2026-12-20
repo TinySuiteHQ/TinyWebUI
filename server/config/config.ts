@@ -118,6 +118,8 @@ export interface Config {
   thinkingLevel?: ThinkingLevel | null;
   thinkingSend?: ThinkingSend;
   thinkingValue?: string | null;
+  /** Per turn too: whether the turn's model takes pictures (takesImages), so tools' pictures may reach it. */
+  images?: boolean;
 }
 
 /** An MCP server as mcp.json declares it: a command to spawn (stdio) or a URL (http). */
@@ -133,6 +135,8 @@ export interface McpServerSpec {
   identity?: IdentitySpec;
   /** Start `command` as a local HTTP server instead of over stdio (see mcp_serve.ts). */
   serve?: ServeSpec;
+  /** The admin's word that this server's site icons may be shown to everyone (see siteIconsTrusted in mcp.ts). */
+  siteIcons?: boolean;
   disabled?: boolean;
   [key: string]: unknown;
 }

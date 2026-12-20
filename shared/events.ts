@@ -16,7 +16,7 @@ export const EVENT = Object.freeze({
   REACTION: 'reaction',             // a reaction was set on a message (the assistant chat)
   TOOL_CALL: 'tool_call',           // the model called a tool
   TOOL_RESULT: 'tool_result',       // that call's result
-  SCREENSHOT: 'screenshot',         // a picture of the page a browser call left (for the person, never the model)
+  SCREENSHOT: 'screenshot',         // a picture of the page a browser call left, for the person (the model's copy, when its server sends one, goes only into its next request)
   APPROVAL: 'approval',             // a call waits for the user's allow / deny
   APPROVAL_DONE: 'approval_done',   // the user decided
   QUESTION: 'question',             // ask_user put a question to the user

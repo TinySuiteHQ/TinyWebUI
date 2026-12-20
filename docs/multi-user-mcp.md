@@ -202,6 +202,33 @@ into one person's, an admin opens **Admin**, then **connectors** next to that
 person. It is read-only, shows exactly what that person sees, and every view
 opened is audited. See [mcp-management.md](mcp-management.md).
 
+## Pictures and site icons
+
+TinySearch's browser can send a picture of the page with each action. TinyWebUI
+sends each picture where its MCP `audience` says:
+
+| TinySearch setting | The person | The model |
+| --- | --- | --- |
+| `TINYSEARCH_BROWSER_SCREENSHOTS=true` | sees the page live while the browser works | — |
+| `TINYSEARCH_BROWSER_SCREENSHOTS_FOR_MODEL=true` | the same | sees the newest picture on its next request |
+
+A model gets pictures only if its catalog entry takes images. A model that
+doesn't, or that refuses them anyway, gets the tool's text with the line
+`[The tool returned a picture.]`, and the turn goes on. Pictures are never
+stored in the chat: each request carries only the newest ones, after
+everything else, so they don't add up over a long session or disturb the
+prompt cache. Each one still costs image tokens on every request it is in.
+
+Site icons (`TINYSEARCH_SITE_ICONS=true`) go into a store every person's page
+reads, so TinyWebUI takes them only from the TinySearch it starts itself. For
+one you run, mark it trusted:
+
+```json
+"tinysearch": { "url": "http://tinysearch:8000/mcp", "siteIcons": true, "...": "..." }
+```
+
+Set it only on a server you run: whatever icons it sends are shown to everyone.
+
 ## Try it on one machine
 
 `npx tinywebui` does this for you ([Out of the box](#out-of-the-box)). To

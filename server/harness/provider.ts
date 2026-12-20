@@ -270,16 +270,42 @@ const OPTIONAL = [
   { probe: /reasoning_effort|\breasoning\b|thinking|budget_tokens|chat_template_kwargs/i, drop: 'thinking' }
 ];
 
+/** What the picture tail says it is. A constant, like every byte the model is sent twice. */
+export const PICTURE_TAIL_TEXT = 'The page as it looks now, from the last tool call. Not a message from the user.';
+
+/**
+ * The newest pictures tools made this run, as one message after all the rest,
+ * or null when there are none to send. They are never part of the history:
+ * each request carries only the current ones, at its very end, behind the
+ * rolling cache breakpoint (markBreakpoint marks text, never this message).
+ * So a picture replaced by a newer one changes only the last message, and
+ * nothing a cache already holds; a picture kept in the history instead would
+ * be paid for on every later request, or break the cache when taken out.
+ * A model that does not take pictures (cfg.images false), or refused them
+ * once this run, gets none: what reaches it is only the tools' text.
+ */
+function pictureTail(cfg: ProviderConfig, pictures: RequestPlan['pictures'], disabled: Set<string>): WireMessage | null {
+  if (!pictures?.length || cfg.images === false || disabled.has('pictures')) return null;
+  return {
+    role: 'user',
+    content: [
+      { type: 'text', text: PICTURE_TAIL_TEXT },
+      ...pictures.map((p) => ({ type: 'image_url', image_url: { url: `data:${p.mime};base64,${p.data}` } }))
+    ]
+  };
+}
+
 /** Builds one request body, leaving out whatever this endpoint has refused. */
-export function buildBody(cfg: ProviderConfig, { turn, tools, lastCall, epochIndex, chatId, relax }: RequestPlan,
+export function buildBody(cfg: ProviderConfig, { turn, tools, lastCall, epochIndex, chatId, relax, pictures }: RequestPlan,
   disabled: Set<string>): RequestBody {
+  const messages = buildMessages(disabled.has('cache') ? { ...cfg, cache: false } : cfg, turn, epochIndex);
+  const tail = pictureTail(cfg, pictures, disabled);
+  if (tail) messages.push(tail);
   const body: RequestBody = {
     // Gateway-specific routing/knobs first, so nothing below can be clobbered.
     ...(cfg.extraBody || {}),
     model: cfg.model,
-    messages: buildMessages(
-      disabled.has('cache') ? { ...cfg, cache: false } : cfg, turn, epochIndex
-    ),
+    messages,
     stream: true
   };
 
@@ -454,6 +480,14 @@ export async function post(cfg: ProviderConfig, plan: RequestPlan, signal: Abort
     if (culprit) {
       disabled.add(culprit.drop);
       emit({ type: EVENT.NOTICE, text: `Provider rejected ${culprit.drop}; retrying without it.` });
+      continue;
+    }
+    // Pictures from tools are extra, like the knobs above: a model that
+    // refuses them (whatever its entry says) answers from the tools' text.
+    // Dropped for the rest of the run, since `disabled` is the run's.
+    if (res.status >= 400 && res.status < 500 && !disabled.has('pictures') && pictureTail(cfg, plan.pictures, disabled)) {
+      disabled.add('pictures');
+      emit({ type: EVENT.NOTICE, text: 'The model can\'t take pictures; continuing without them.' });
       continue;
     }
 
