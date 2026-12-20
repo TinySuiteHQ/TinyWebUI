@@ -17,7 +17,11 @@ COPY shared ./shared
 COPY web ./web
 RUN npm run build:web
 
-FROM node:22.23.3-alpine AS build
+# The server's dependencies are the same bytes on every CPU too: with optional
+# packages and install scripts left out, none has native code. So they install
+# natively as well, and Node never runs under emulation, where the arm64 build's
+# npm has crashed with "Illegal instruction" on some runners.
+FROM --platform=$BUILDPLATFORM node:22.23.3-alpine AS build
 WORKDIR /app
 ENV NODE_ENV=production
 
