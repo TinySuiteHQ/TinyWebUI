@@ -293,8 +293,60 @@ main.empty-chat #hello { display: block; }
 .messenger-status { color: var(--muted); font-size: var(--fs-meta); }
 .messenger-hello { align-self: flex-start; max-width: 85%; padding: .625rem 1rem; border-radius: var(--r-bubble); background: var(--bg-soft); color: var(--muted); }
 .messenger-hello p { margin: 0; }
+/* The thread's head and the media column beside it are one height, so their
+   rules meet in one line, as a messenger's do. */
+.messenger-head, .thread-media-head { min-height: 6.125rem; }
 .messenger-head { position: relative; }
-.messenger-info { position: absolute; right: .75rem; top: 50%; transform: translateY(-50%); }
+.messenger-actions { position: absolute; right: .75rem; top: 50%; transform: translateY(-50%); display: flex; gap: .125rem; }
+.panel-head .messenger-actions button { margin-left: 0; }
+.messenger-actions .icon-btn.on { background: var(--accent-soft); color: var(--fg); }
+
+/* What a thread holds, beside it: the thread narrows for it rather than
+   being covered, as a messenger's contact info sits beside the chat. */
+#threadMedia {
+  flex: 0 0 22rem; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  border-left: 1px solid var(--line); background: var(--bg); container-type: inline-size;
+  animation: fade var(--t-med) ease;
+}
+.thread-media-head {
+  flex: none; display: flex; align-items: center; gap: .5rem; padding: 0 .75rem 0 1rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.thread-media-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-ui); font-weight: 600; }
+.thread-media-tabs { flex: none; margin: .75rem 1rem .5rem; }
+.thread-media-count { color: var(--faint); font-variant-numeric: tabular-nums; }
+.thread-media-body { flex: 1; min-height: 0; overflow-y: auto; padding: .25rem 1rem 1rem; }
+.thread-media-empty { margin: 2rem .5rem; color: var(--muted); font-size: var(--fs-small); text-align: center; }
+/* Pictures as a messenger's media tab draws them: square tiles, edge to edge. */
+.thread-media-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+.thread-media-tile {
+  aspect-ratio: 1; min-height: 0; padding: 0; border: 0; border-radius: var(--r-xs); overflow: hidden;
+  background: var(--panel); cursor: zoom-in;
+}
+.thread-media-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thread-media-tile:hover img { opacity: .88; }
+button.thread-media-tile:active:not(:disabled) { transform: none; }
+.thread-media-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.thread-media-row {
+  display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 3.25rem; padding: .375rem .5rem;
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); text-align: left; text-decoration: none;
+  font: inherit; cursor: pointer;
+}
+.thread-media-row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+button.thread-media-row:active:not(:disabled) { transform: none; }
+.thread-media-icon {
+  flex: none; width: 2.25rem; height: 2.25rem; display: grid; place-items: center;
+  border-radius: var(--r-sm); background: var(--panel); color: var(--muted);
+}
+.thread-media-icon .ic { width: 1.125rem; height: 1.125rem; }
+.thread-media-icon .site-icon { width: 1.125rem; height: 1.125rem; }
+.thread-media-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .0625rem; }
+.thread-media-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-small); }
+.thread-media-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-meta); }
+/* The shell's phone shape: the column is the whole screen, the thread a tap away under its ×. */
+@media (max-width: 720px) {
+  #shell > #threadMedia { position: fixed; inset: 0; z-index: 40; border-left: 0; }
+}
 
 /* ---- assistants (PersonaAvatar, AssistantList, AssistantDialog): each has
    a colour from a fixed set of tokens. The bunny takes it as its fill; an

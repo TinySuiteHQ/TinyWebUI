@@ -18,7 +18,8 @@ const title = computed(() => chat.model.chat.title || 'New chat');
   <MessengerHead v-if="chat.messenger" />
   <div v-else-if="!chat.empty" class="panel-head chat-head"><h2 :title="title">{{ title }}</h2></div>
   <Transcript />
-  <ChatDocs />
+  <!-- An assistant thread keeps what it holds behind its head's button (ThreadMedia), as a messenger does. -->
+  <ChatDocs v-if="!chat.messenger" />
   <Outline />
   <EmptyState v-if="chat.empty && !chat.messenger" />
   <footer>

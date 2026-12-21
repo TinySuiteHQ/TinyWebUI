@@ -353,6 +353,18 @@ const STATES = [
       return true;
     }
   },
+  {
+    name: 'assistant thread media',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
+      await page.click('#threadMediaBtn');
+      await page.waitForSelector('#threadMedia');
+      await page.locator('#threadMedia .side-tab', { hasText: 'Links' }).click();
+      await settle(page);
+      return true;
+    }
+  },
   { name: 'drawer', run: async (page, { narrow }) => { if (!narrow) return false; await page.click('#menu'); return true; } },
   // Every settings section, from the dialog's own rail.
   { name: 'settings', many: true }
