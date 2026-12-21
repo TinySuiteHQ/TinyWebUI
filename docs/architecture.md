@@ -59,9 +59,11 @@ place, `server/assistant/assistant.ts`, from its definition:
   types, chooses or presses keys in one.
 - **What it remembers.** With a memory of its own, per-person MCP servers see it
   as a separate identity of the same person, so its data stays apart.
-- **How it answers.** After the work, one more request without tools turns a
-  report-shaped answer into the short message the person reads. The full
-  answer stays stored, folded into the activity.
+- **How it answers.** What it says beside its tool calls while it works
+  arrives as messages of their own, as a person texts "on it". After the work,
+  one more request without tools turns a report-shaped answer into the short
+  message the person reads. The full answer stays stored, folded into the
+  activity.
 - **When it speaks first.** A daily check-in is an ordinary automation in the
   thread. When there is nothing worth saying, it answers `NOTHING_TODAY` and
   stays out of sight.

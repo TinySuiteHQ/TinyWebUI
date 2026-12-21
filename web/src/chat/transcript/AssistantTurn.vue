@@ -1,13 +1,15 @@
 <script setup lang="ts">
 /**
- * One assistant turn, as the person reads it: a quiet status while it works,
- * anything that needs them inline, and then the answer -- with the work
- * folded into one row above it and the cost in a meta line under it. A
- * settled answer can be copied, edited in place, forked from or deleted; each
+ * One assistant turn, as the person reads it: its work folded into rows, with
+ * what the model said along the way readable between them and the newest row
+ * the live status; anything that needs the person inline; then the answer,
+ * with the cost in a meta line under it. In a messenger thread what was said
+ * along the way is a message of its own, and the work behind it shows only when
+ * asked for; the draft its message pass rewrote stays in the work. A settled answer can be copied, edited in place, forked from or deleted; each
  * change says what it will do first (HistoryDialog).
  */
 import { computed, nextTick, ref } from 'vue';
-import type { Turn, ToolStep } from '../../model/turn_model.ts';
+import { segments, type Turn, type ToolStep } from '../../model/turn_model.ts';
 import ActivityDrawer from './ActivityDrawer.vue';
 import ApprovalPrompt from './ApprovalPrompt.vue';
 import QuestionCard from './QuestionCard.vue';
@@ -48,9 +50,13 @@ function react(emoji: string) { if (props.questionSeq != null) chat.react(props.
 const answerShown = computed(() => !messenger.value || props.turn.done || props.turn.replied);
 const typing = computed(() => messenger.value && !props.turn.done && !(answerShown.value && props.turn.answer) && !props.turn.pending.length);
 
-const hasActivity = computed(() => props.turn.activity.some((e) => e.kind !== 'usage'));
-/** The row shows while working (it is the status line) and afterwards if there was work to fold. */
-const showActivity = computed(() => showWork.value && (!props.turn.done || hasActivity.value));
+const segs = computed(() => segments(props.turn));
+/** A run is drawn when the work shows and it holds something to open, or it is the live one (the status line). */
+const drawn = (i: number) => {
+  const s = segs.value[i];
+  return showWork.value && s.kind === 'work' && (s.entries.some((e) => e.kind !== 'usage') || (!props.turn.done && i === segs.value.length - 1));
+};
+const newest = (i: number) => !props.turn.done && i === segs.value.length - 1;
 const stepOf = (id: string) => props.turn.activity.find((e): e is ToolStep => e.kind === 'tool' && e.id === id);
 const rounds = computed(() => props.turn.usage.length);
 
@@ -101,7 +107,11 @@ function onKey(e: KeyboardEvent) {
 
 <template>
   <div class="turn" :class="{ live: !turn.done, messenger }">
-    <ActivityDrawer v-if="showActivity" :turn="turn" />
+    <template v-for="(s, i) in segs" :key="s.id">
+      <ActivityDrawer v-if="s.kind === 'work' && drawn(i)" :entries="s.entries" :started-at="s.startedAt" :ended-at="s.endedAt"
+                      :live="newest(i) && !turn.answer.trim()" :working="newest(i)" :status="turn.status" />
+      <div v-else-if="s.kind === 'note'" class="msg assistant interim" data-part="note"><Markdown :text="s.text" /></div>
+    </template>
     <BrowserCard v-if="messenger" :turn="turn" />
     <LiveShot v-else-if="!turn.done && turn.shot" :turn="turn" />
     <div v-if="typing" class="msg assistant typing" aria-label="typing">

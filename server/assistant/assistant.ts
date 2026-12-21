@@ -69,7 +69,8 @@ export const DAILY_PROMPT = dailyPrompt(ASSISTANT_NAME);
  * above it, and this asks for the message the person will actually read.
  */
 export const REPLY_INSTRUCTION = [
-  '[Now write the message the user will read. They see only this, not your work above.',
+  '[Now write the message the user will read. They see only this and any short messages you',
+  'sent while working, not your work above; do not repeat those messages.',
   'Text it like a message to a friend: usually one to three short sentences, plain words, no',
   'headings, no bullet lists unless they asked for a list, no em dashes (—). Keep links, key facts and numbers, and',
   'name any file you made. Do not describe your process or repeat their question.]'

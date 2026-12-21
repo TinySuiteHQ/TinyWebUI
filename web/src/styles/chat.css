@@ -1,7 +1,8 @@
 /* The conversation, calm by default: the answer is the thing that streams.
-   What the agent did collapses into one row above it, and only what needs
-   the person (an approval, a question) asks for attention. Every colour comes
-   from the tokens in base.css, so themes restyle it without knowing it. */
+   What the agent did folds into rows, with what it said along the way left
+   readable between them; only what needs the person (an approval, a question)
+   asks for attention. Every colour comes from the tokens in base.css, so
+   themes restyle it without knowing it. */
 
 /* Vue's mount point stands between body and the shell; it passes the full
    height straight through. */
@@ -141,8 +142,13 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
    column, where those 2.5rem are better spent on the answer. */
 .msg.assistant.answer.signed { position: relative; padding-left: 2.5rem; }
 .answer-avatar { position: absolute; left: 0; top: .125rem; width: 1.75rem; height: 1.75rem; }
+/* What the model said between runs of work: the answer's voice and column
+   (prose the person watched stream does not move when work follows it), with
+   no mascot, which marks the answer itself. */
+.msg.assistant.interim { padding-left: 2.5rem; }
+.msg.assistant.interim .md { font-size: var(--fs-body); line-height: 1.7; }
 @container (max-width: 480px) {
-  .msg.assistant.answer.signed { padding-left: 0; }
+  .msg.assistant.answer.signed, .msg.assistant.interim { padding-left: 0; }
   .answer-avatar { display: none; }
 }
 /* A soft caret while the answer is still being written. */
@@ -431,14 +437,15 @@ dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); }
 #log.messenger .msg.user .body { background: var(--accent); color: var(--bg); }
 #log.messenger .msg.user .body ::selection { background: color-mix(in srgb, var(--bg) 35%, transparent); }
 
-/* Its replies are bubbles too, on the left. */
-#log.messenger .msg.assistant.answer {
+/* Its replies are bubbles too, on the left, and so is what it says while it works. */
+#log.messenger .msg.assistant.answer, #log.messenger .msg.assistant.interim {
   position: relative; align-self: flex-start; max-width: 85%;
   background: var(--bg-soft); border-radius: var(--r-bubble); padding: .625rem 1rem;
 }
-#log.messenger .msg.assistant.answer .md { line-height: 1.55; }
-#log.messenger .msg.assistant.answer .md > :first-child { margin-top: 0; }
-#log.messenger .msg.assistant.answer .md > :last-child { margin-bottom: 0; }
+#log.messenger .msg.assistant.interim { animation: fade var(--t-med) ease; }
+#log.messenger :is(.msg.assistant.answer, .msg.assistant.interim) .md { line-height: 1.55; }
+#log.messenger :is(.msg.assistant.answer, .msg.assistant.interim) .md > :first-child { margin-top: 0; }
+#log.messenger :is(.msg.assistant.answer, .msg.assistant.interim) .md > :last-child { margin-bottom: 0; }
 /* Closer together than an ordinary chat's turns: the hover tools under each
    bubble already keep them apart. */
 #log.messenger .wrap { gap: .25rem; }

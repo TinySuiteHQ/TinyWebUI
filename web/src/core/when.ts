@@ -36,3 +36,23 @@ export function dayLabel(at: number, now = Date.now()): string {
   if (ago < 7) return WEEKDAY.format(at);
   return new Date(at).getFullYear() === new Date(now).getFullYear() ? THIS_YEAR.format(at) : OTHER_YEAR.format(at);
 }
+
+/**
+ * How long something took, rounded the way a person says it: 8s, 1m 12s,
+ * then whole minutes past ten (14m), then hours (1h 5m). Empty under a
+ * second: events that land together (a replay, a rejoin) are not a timing.
+ */
+export function duration(ms: number): string {
+  if (!(ms >= 1000)) return '';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 10) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
+  const mins = Math.round(s / 60);
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  return mins % 60 ? `${h}h ${mins % 60}m` : `${h}h`;
+}
+
+/** The duration between two times, or empty when either is unknown. */
+export const took = (from: number | null, to: number | null) => (from != null && to != null ? duration(to - from) : '');
