@@ -11,7 +11,7 @@ import { toolExecutor, type Approve, type Hooks } from './tool_executor.ts';
 import { ASK_USER } from '../tools/ask_tool.ts';
 import { openTasksNote } from '../tools/task_tool.ts';
 import { runAgentLoop, runHooks } from '../harness/agent.ts';
-import { needsReply, REPLY_INSTRUCTION, emDashFilter, noEmDash } from '../assistant/assistant.ts';
+import { needsReply, replyInstruction, emDashFilter, noEmDash } from '../assistant/assistant.ts';
 import type { ToolArgs } from '../tools/types.ts';
 import { repairToolHistory } from '../harness/history.ts';
 import { checkpointSource, checkpointSection, summarize } from '../harness/checkpoint.ts';
@@ -51,7 +51,7 @@ export const toolOwner = (hub: McpHub | null | undefined) => (name: string | und
 export function systemPartsFor({ cfg, tools, hub, summary }:
   { cfg: Config; tools: ToolDef[]; hub: McpHub | null | undefined; summary: string | null }): SystemPart[] {
   const harness = harnessBlock({
-    maxRounds: roundsOf(cfg), hasTools: tools.length > 0, timeZone: cfg.timezone,
+    maxRounds: roundsOf(cfg), hasTools: tools.length > 0, timeZone: cfg.timezone, progress: cfg.progressUpdates === true,
     canAsk: tools.some((t) => t.function?.name === ASK_USER)
   });
   return [
@@ -312,7 +312,7 @@ export async function runChat({
   const draft = saved.at(-1);
   if (assistant?.replyPass && draft && !draft.assistant.tool_calls?.length && !signal?.aborted
       && needsReply(String(draft.assistant.content ?? ''), saved.some((x) => x.assistant.tool_calls?.length))) {
-    const replyRequest = [...repairToolHistory(load().map((r) => toWire(r))), { role: 'user' as const, content: REPLY_INSTRUCTION }];
+    const replyRequest = [...repairToolHistory(load().map((r) => toWire(r))), { role: 'user' as const, content: replyInstruction(cfg.progressUpdates === true) }];
     emit({ type: EVENT.REPLY });
     const reply = await streamTurn({
       cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages: replyRequest, lastCall: true, stubSwap, plain: assistant.plain,

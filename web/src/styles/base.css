@@ -2215,6 +2215,7 @@ button.folder-chat:active:not(:disabled) { transform: none; }
    2.75rem. They keep their look; only the box that takes the tap grows. */
 @media (pointer: coarse), (max-width: 640px) {
   .icon-btn, #log .msg-tools .icon-btn, #log .turn-meta .icon-btn { width: 2.75rem; height: 2.75rem; }
+  #log .turn:not(.messenger) > .turn-meta { margin-left: -.875rem; }
   #log .msg-tools { gap: 0; margin-top: 0; }
   .side-label .icon-btn { margin: -.75rem 0; }
   .brand { height: 2.75rem; }

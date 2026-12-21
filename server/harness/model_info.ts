@@ -107,18 +107,22 @@ const MAX_CACHED = 100;
 
 /**
  * The context window `model` is served with at `ep`, or null when the
- * endpoint does not say. Remembered per endpoint and model for a few minutes
+ * endpoint does not say (once it has said, the last answer stands until it
+ * says another). Remembered per endpoint and model for a few minutes
  * (a minute when unknown), and asked once however many callers wait on it.
  */
 export function detectContextWindow(ep: Endpoint, model: string, { fetchImpl = fetch }: { fetchImpl?: typeof fetch } = {}): Promise<number | null> {
   const key = keyOf(ep, model);
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < hit.ttl) return hit.value;
-  const entry: { at: number, ttl: number, value: Promise<number | null>, known?: number | null } = { at: Date.now(), ttl: TTL_MS, value: Promise.resolve(null) };
+  // What turns read (knownContextWindow) carries over while the answer is
+  // asked again, and through a miss: a runtime busy generating can time out
+  // its /props, and neither a turn nor the meter should lose the window over that.
+  const entry: { at: number, ttl: number, value: Promise<number | null>, known?: number | null } = { at: Date.now(), ttl: TTL_MS, value: Promise.resolve(null), known: hit?.known };
   entry.value = detect(ep, model, fetchImpl).catch(() => null).then((n) => {
     if (n == null) entry.ttl = MISS_TTL_MS;
-    entry.known = n;
-    return n;
+    else entry.known = n;
+    return entry.known ?? null;
   });
   cache.delete(key);
   cache.set(key, entry);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * Chat behaviour: the date the model is told, how long its questions wait, and
- * how long chats are trimmed. Ordered by how often each is changed: the
+ * Chat behaviour: the date the model is told, how long its questions wait,
+ * whether it reports progress as it works, and how long chats are trimmed. Ordered by how often each is changed: the
  * history limits first, the per-result character limits after.
  */
 import { computed } from 'vue';
@@ -46,6 +46,9 @@ const { isOpen } = usePanel(PANEL.CHAT, {
           <div><label for="askUserTimeoutSeconds">Question timeout (seconds)</label>
             <input id="askUserTimeoutSeconds" v-model="draft.form.askUserTimeoutSeconds" type="number" min="0" max="86400" :disabled="locked('askUserTimeoutSeconds')">
             <small>How long a question from the model waits before it carries on alone. 0 waits until answered. Tool approval is set on the MCP page.{{ session.personal ? ' A role can set its own under People & roles.' : '' }}</small></div>
+          <div><label for="progressUpdates">Progress updates</label>
+            <select id="progressUpdates" v-model="draft.form.progressUpdates" :disabled="locked('progressUpdates')"><option value="false">Folded into the work</option><option value="true">Shown as the model works</option></select>
+            <small>Shown: what the model says between tool calls stays in the chat, and it is asked for a short line every few rounds. Folded: it goes under the work row.</small></div>
           <div v-if="store.admin"><label for="autoTitle">New chat titles</label>
             <select id="autoTitle" v-model="draft.form.autoTitle" :disabled="locked('autoTitle')"><option value="true">Written by the chat's model</option><option value="false">The first message</option></select>
             <small>A model-written title costs one short extra request per new chat.</small></div>

@@ -301,6 +301,7 @@ test('a live view takes the stored seqs afterwards, unless it disagrees on how m
 
 /* ---------- segments: the work folded between what the model said along the way ---------- */
 
+const ON = { updates: true };
 const turnOf = (m: Model) => m.items.find((i): i is Turn => i.kind === 'turn')!;
 /** A segment as the page shows it: notes by their text, runs by what is in them. */
 const shape = (segs: Segment[]) => segs.map((s) => (s.kind === 'note' ? s.text : s.entries.map((e) => (e.kind === 'tool' ? e.id : e.kind))));
@@ -322,18 +323,18 @@ test('a turn\'s work is split where the model spoke, in the order it happened', 
   const turn = turnOf(m);
   assert.equal(turn.answer, 'Fixed.');
   // The round's usage landed after its prose: it stays with the work before, not a run of its own.
-  assert.deepEqual(shape(segments(turn)), [['reasoning', 'c1', 'usage'], 'Found the loader; checking the tests next.', ['c2']]);
+  assert.deepEqual(shape(segments(turn, ON)), [['reasoning', 'c1', 'usage'], 'Found the loader; checking the tests next.', ['c2']]);
 });
 
 test('a turn with nothing said along the way is one run, as before', () => {
   const m = live(CASES[1].events);
-  assert.deepEqual(shape(segments(turnOf(m))), [['reasoning', 'c1', 'usage', 'usage']]);
+  assert.deepEqual(shape(segments(turnOf(m), ON)), [['reasoning', 'c1', 'usage', 'usage']]);
 });
 
 test('a live run is timed from the turn\'s start, then from what was said before it', () => {
   // live() steps the clock by 100ms per event, from 1100 (the question); the
   // turn opens with its first event, as beginTurn opens it on a send.
-  const segs = segments(turnOf(live(narrated)));
+  const segs = segments(turnOf(live(narrated)), ON);
   const [first, , second] = segs;
   assert.ok(first.kind === 'work' && second.kind === 'work');
   assert.equal(first.startedAt, 1200, 'the turn');
@@ -353,7 +354,7 @@ test('a reopened chat times its runs from the stored messages', () => {
   ]);
   const turn = turnOf(m);
   assert.equal(turn.answeredAt, 140_000, 'the answer keeps its own time, not the note\'s');
-  const segs = segments(turn);
+  const segs = segments(turn, ON);
   assert.deepEqual(shape(segs), [['c1'], 'Found it.', ['c2']]);
   assert.deepEqual(segs.filter((s) => s.kind === 'work').map((s) => [s.startedAt, s.endedAt]), [[10_000, 52_000], [60_000, 135_000]]);
 });
@@ -364,18 +365,18 @@ test('while working after something was said, a fresh run carries the status lin
   for (const ev of narrated.slice(0, 5)) applyEvent(m, ev, (t += 100));
   applyEvent(m, { type: EVENT.REASONING, delta: 'next' }, (t += 100));
   const turn = turnOf(m);
-  assert.deepEqual(shape(segments(turn)), [['reasoning', 'c1'], 'Found the loader; checking the tests next.', ['reasoning']]);
+  assert.deepEqual(shape(segments(turn, ON)), [['reasoning', 'c1'], 'Found the loader; checking the tests next.', ['reasoning']]);
   // Before anything lands in it (a notice ended the prose), the run is there already, empty.
   const m2 = createModel();
   t = 1000;
   for (const ev of narrated.slice(0, 5)) applyEvent(m2, ev, (t += 100));
   applyEvent(m2, { type: EVENT.NOTICE, text: 'Context compacted.' }, (t += 100));
-  const segs = segments(turnOf(m2));
+  const segs = segments(turnOf(m2), ON);
   assert.deepEqual(shape(segs), [['reasoning', 'c1'], 'Found the loader; checking the tests next.', []]);
   assert.deepEqual(segs.at(-1), { kind: 'work', id: 'live', entries: [], startedAt: 1600, endedAt: null });
 });
 
-test('planning prose before the first tool call stays in the work; a short line there is said', () => {
+test('with progress updates on, every note stays where it streamed, whatever its length or place', () => {
   const planning = 'The user wants to know what my system prompt says. I should summarize its key points rather than quoting it verbatim.\n\nLet me pull out the main themes:\n\n- My role\n- Tools';
   const m = replayed([
     { role: 'user', content: 'what does your system prompt say', seq: 1 },
@@ -383,17 +384,22 @@ test('planning prose before the first tool call stays in the work; a short line 
     { role: 'tool', tool_call_id: 'c1', content: 'Error: no document' },
     { role: 'assistant', content: 'Here is what it tells me.' }
   ]);
-  assert.deepEqual(shape(segments(turnOf(m))), [['note', 'c1']], 'folded with the call it planned');
+  assert.deepEqual(shape(segments(turnOf(m), ON)), [planning, ['c1']], 'it streamed as the answer: it does not vanish into the work');
+});
 
-  const late = replayed([
-    { role: 'user', content: 'go', seq: 1 },
-    { role: 'assistant', content: 'Checking the docs.', tool_calls: [{ id: 'c1', function: { name: 'search', arguments: '{}' } }] },
-    { role: 'tool', tool_call_id: 'c1', content: 'r' },
-    { role: 'assistant', content: `${planning} (now with results)`, tool_calls: [{ id: 'c2', function: { name: 'search', arguments: '{}' } }] },
-    { role: 'tool', tool_call_id: 'c2', content: 'r' },
-    { role: 'assistant', content: 'Done.' }
+test('with progress updates off, the whole turn\'s work is one run, notes and all', () => {
+  const m = live(narrated);
+  const segs = segments(turnOf(m));
+  assert.deepEqual(shape(segs), [['reasoning', 'c1', 'note', 'usage', 'c2']]);
+  assert.deepEqual(segs.map((s) => s.kind === 'work' && [s.startedAt, s.endedAt]), [[1200, 1800]], 'timed from the turn\'s start to its last step');
+  // An assistant thread folds what it said along the way the same way.
+  const thread = replayed([
+    { role: 'user', content: 'when does it ship?', seq: 1 },
+    { role: 'assistant', content: 'On it, checking the tracker.', tool_calls: [{ id: 'c1', function: { name: 'tracker__search', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: 'due 2026-12-25' },
+    { role: 'assistant', content: 'It ships Friday.' }
   ]);
-  assert.deepEqual(shape(segments(turnOf(late))), ['Checking the docs.', ['c1'], `${planning} (now with results)`, ['c2']], 'after work, said whatever its length');
+  assert.deepEqual(shape(segments(turnOf(thread))), [['note', 'c1']]);
 });
 
 test('an assistant\'s message along the way stands on its own; the draft its message pass rewrote stays work', () => {
@@ -406,5 +412,5 @@ test('an assistant\'s message along the way stands on its own; the draft its mes
   ]);
   const turn = turnOf(m);
   assert.equal(turn.answer, 'It ships Friday.');
-  assert.deepEqual(shape(segments(turn)), ['On it, checking the tracker.', ['c1', 'note']]);
+  assert.deepEqual(shape(segments(turn, ON)), ['On it, checking the tracker.', ['c1', 'note']]);
 });

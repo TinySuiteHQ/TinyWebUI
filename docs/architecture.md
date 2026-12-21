@@ -59,8 +59,9 @@ place, `server/assistant/assistant.ts`, from its definition:
   types, chooses or presses keys in one.
 - **What it remembers.** With a memory of its own, per-person MCP servers see it
   as a separate identity of the same person, so its data stays apart.
-- **How it answers.** What it says beside its tool calls while it works
-  arrives as messages of their own, as a person texts "on it". After the work,
+- **How it answers.** With progress updates on (Chat behaviour), what it says
+  beside its tool calls while it works arrives as messages of their own, as a
+  person texts "on it"; off, it folds into the work. After the work,
   one more request without tools turns a report-shaped answer into the short
   message the person reads. The full answer stays stored, folded into the
   activity.

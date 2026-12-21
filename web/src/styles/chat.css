@@ -41,7 +41,8 @@ button.activity-row:active:not(:disabled) { transform: none; }
 .activity-row .ic { color: var(--faint); }
 .activity-row .chev { transition: transform var(--t-fast) var(--ease); }
 .activity.open .activity-row .chev { transform: rotate(90deg); }
-.activity-label { color: var(--fg); font-weight: 500; }
+/* A recap, so it speaks a step quieter than the answer it leads into. */
+.activity-label { font-weight: 500; }
 .activity-count { color: var(--faint); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* The live status: one line, softly shimmering, never a wall of events. */
@@ -137,18 +138,20 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
 /* ---- the answer: a readable column, no card around it ---- */
 .msg.assistant.answer .md { font-size: var(--fs-body); line-height: 1.7; }
 .msg.assistant.answer { animation: fade var(--t-med) ease; }
-/* An ordinary chat's answer carries the mascot beside it, so who is speaking
-   reads at a glance; the text keeps its own column. Not on a phone-narrow
-   column, where those 2.5rem are better spent on the answer. */
-.msg.assistant.answer.signed { position: relative; padding-left: 2.5rem; }
-.answer-avatar { position: absolute; left: 0; top: .125rem; width: 1.75rem; height: 1.75rem; }
-/* What the model said between runs of work: the answer's voice and column
-   (prose the person watched stream does not move when work follows it), with
-   no mascot, which marks the answer itself. */
-.msg.assistant.interim { padding-left: 2.5rem; }
+/* An ordinary chat's turn is one column: its work rows, what it said along
+   the way, the answer, cards and actions all start where the answer's text
+   does, and the mascot hangs in the margin beside the first thing it says
+   (the answer, or with progress updates on, a note before it), so who is
+   speaking reads at a glance without a second left edge. Not on a
+   phone-narrow column, where those 2.5rem are better spent on the answer. */
+.turn:not(.messenger) { padding-left: 2.5rem; }
+.msg.assistant.signed { position: relative; }
+.answer-avatar { position: absolute; left: -2.5rem; top: .125rem; width: 1.75rem; height: 1.75rem; }
+/* What the model said between runs of work: the answer's voice, so prose
+   the person watched stream does not change when work follows it. */
 .msg.assistant.interim .md { font-size: var(--fs-body); line-height: 1.7; }
 @container (max-width: 480px) {
-  .msg.assistant.answer.signed, .msg.assistant.interim { padding-left: 0; }
+  .turn:not(.messenger) { padding-left: 0; }
   .answer-avatar { display: none; }
 }
 /* A soft caret while the answer is still being written. */
@@ -174,7 +177,11 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
 .turn-meta .icon-btn:hover, .msg-tools .icon-btn:hover { color: var(--fg); }
 .icon-btn.act-danger { margin-left: .375rem; }
 .icon-btn.act-danger:hover:not(:disabled) { color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); }
-.turn-meta .usage { font-size: .75rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The copy glyph, not its button's box, lines up with the answer's text. */
+.turn:not(.messenger) > .turn-meta { margin-left: -.375rem; }
+/* The cost is a fact about the turn, not one of its actions: it sits at the
+   far end, apart from delete. */
+.turn-meta .usage { margin-left: auto; font-size: .75rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 @media (hover: none) { .turn-meta { opacity: 1; } }
 
 .notice {
@@ -325,8 +332,10 @@ main.empty-chat #hello { display: block; }
   display: flex; align-items: center; gap: .625rem; margin: 1px 0; padding: .4375rem .5rem; min-height: 3.25rem;
   border-radius: var(--r-sm); cursor: pointer; color: var(--fg);
 }
-.persona-row:hover { background: var(--accent-soft); }
-.persona-row.active { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+/* A messenger's conversation list: the open one is a flat, slightly deeper
+   fill across the row, no card, rule or bar, from the same ink as hover. */
+.persona-row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.persona-row.active { background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .persona-row-face { width: 2.375rem; height: 2.375rem; flex: none; }
 .persona-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .0625rem; }
 .persona-row-top { display: flex; align-items: baseline; gap: .375rem; min-width: 0; }

@@ -16,7 +16,7 @@ import { sourcesOf, siteOf } from '../web/src/model/sources.ts';
 import { moodOf } from '../web/src/model/tiny_mood.ts';
 import { dayKey, dayLabel } from '../web/src/core/when.ts';
 import { noEmDash, emDashFilter } from '../server/assistant/assistant.ts';
-import { ensureThread, assistantApproval, callReact, needsReply, DAILY_PROMPT, REPLY_INSTRUCTION } from '../server/assistant/assistant.ts';
+import { ensureThread, assistantApproval, callReact, needsReply, DAILY_PROMPT, replyInstruction } from '../server/assistant/assistant.ts';
 import { replyNote, splitReplyNote, quoteOf, isNothingToday, NOTHING_TODAY } from '../shared/assistant.ts';
 import { EVENT } from '../shared/events.ts';
 import { createModel, applyEvent, replay, finishTurn, type StoredMessage } from '../web/src/model/turn_model.ts';
@@ -238,7 +238,7 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
     // 1. Work, react, a long draft, then the reply pass.
     fake.setScript((body) => {
       const last = body.messages.at(-1);
-      if (last.role === 'user' && last.content === REPLY_INSTRUCTION) return { content: 'It ships Friday 🎉' };
+      if (last.role === 'user' && last.content === replyInstruction(false)) return { content: 'It ships Friday 🎉' };
       if (lastIsTool(body)) return body.messages.filter((m: any) => m.role === 'tool').length === 1
         ? call('c2', 'react', { emoji: '🔥' })
         : { content: '## The camera\n\n- ships Friday\n- preorders open now\n- here are all the details...' };

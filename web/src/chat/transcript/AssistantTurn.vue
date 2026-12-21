@@ -27,10 +27,12 @@ import { clock, full } from '../../core/when.ts';
 import type { UserItem } from '../../model/turn_model.ts';
 import Icon from '../../ui/Icon.vue';
 import { useChat } from '../../stores/chat.ts';
+import { useConfig } from '../../stores/config.ts';
 
 const props = defineProps<{ turn: Turn, questionSeq: number | null }>();
 const chat = useChat();
 const assistant = useAssistant();
+const config = useConfig();
 
 // The assistant chat: a messenger. The work behind a reply is folded away
 // unless asked for, and a reply can be reacted to and answered.
@@ -50,7 +52,10 @@ function react(emoji: string) { if (props.questionSeq != null) chat.react(props.
 const answerShown = computed(() => !messenger.value || props.turn.done || props.turn.replied);
 const typing = computed(() => messenger.value && !props.turn.done && !(answerShown.value && props.turn.answer) && !props.turn.pending.length);
 
-const segs = computed(() => segments(props.turn));
+const segs = computed(() => segments(props.turn, { updates: config.cfg?.progressUpdates === true }));
+// One mascot per turn, beside the first thing it says: prose that streamed as
+// the answer keeps it when a tool call turns it into a note, so nothing jumps.
+const firstNote = computed(() => segs.value.find((s) => s.kind === 'note')?.id ?? null);
 /** A run is drawn when the work shows and it holds something to open, or it is the live one (the status line). */
 const drawn = (i: number) => {
   const s = segs.value[i];
@@ -110,7 +115,10 @@ function onKey(e: KeyboardEvent) {
     <template v-for="(s, i) in segs" :key="s.id">
       <ActivityDrawer v-if="s.kind === 'work' && drawn(i)" :entries="s.entries" :started-at="s.startedAt" :ended-at="s.endedAt"
                       :live="newest(i) && !turn.answer.trim()" :working="newest(i)" :status="turn.status" />
-      <div v-else-if="s.kind === 'note'" class="msg assistant interim" data-part="note"><Markdown :text="s.text" /></div>
+      <div v-else-if="s.kind === 'note'" class="msg assistant interim" :class="{ signed: !messenger && s.id === firstNote }" data-part="note">
+        <img v-if="!messenger && s.id === firstNote" class="answer-avatar" src="/favicon.svg" alt="" aria-hidden="true">
+        <Markdown :text="s.text" />
+      </div>
     </template>
     <BrowserCard v-if="messenger" :turn="turn" />
     <LiveShot v-else-if="!turn.done && turn.shot" :turn="turn" />
@@ -125,9 +133,9 @@ function onKey(e: KeyboardEvent) {
     <!-- Every retry is this one line, counting up; what each one hit is its tooltip. -->
     <div v-if="turn.retrying" class="notice retrying" :title="turn.retrying.text">
       Couldn't reach the model. Trying again ({{ turn.retrying.attempt }} of {{ turn.retrying.of }})…</div>
-    <div v-if="turn.answer && answerShown && !editing" class="msg assistant answer" :class="{ final: turn.done, streaming: !turn.done, signed: !messenger }"
+    <div v-if="turn.answer && answerShown && !editing" class="msg assistant answer" :class="{ final: turn.done, streaming: !turn.done, signed: !messenger && !firstNote }"
          :data-seq="questionSeq ?? undefined" data-part="answer">
-      <img v-if="!messenger" class="answer-avatar" src="/favicon.svg" alt="" aria-hidden="true">
+      <img v-if="!messenger && !firstNote" class="answer-avatar" src="/favicon.svg" alt="" aria-hidden="true">
       <Markdown :text="turn.answer" />
       <span v-if="messenger && myReaction" class="reaction-badge" :title="`You reacted ${myReaction}`">{{ myReaction }}</span>
     </div>

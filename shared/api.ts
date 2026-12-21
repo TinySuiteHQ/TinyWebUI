@@ -261,6 +261,7 @@ export interface ConfigReply {
   maxHistoryTokens?: number;
   llmCompaction?: boolean;
   autoTitle?: boolean;
+  progressUpdates?: boolean;
   assistantEnabled?: boolean;
   assistantModel?: string;
   assistantPrompt?: string;

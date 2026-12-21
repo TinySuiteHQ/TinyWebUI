@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { windowOf, detectContextWindow, forgetContextWindows } from '../server/harness/model_info.ts';
+import { windowOf, detectContextWindow, knownContextWindow, forgetContextWindows } from '../server/harness/model_info.ts';
 import { contextParts } from '../server/chat/context.ts';
 import { modelProblems } from '../server/config/models.ts';
 import { calibration, fitToWindow } from '../server/chat/compact.ts';
@@ -75,6 +75,21 @@ test('an answer is remembered per endpoint and model', async () => {
   assert.equal(asked.length, 1);
   assert.equal(await detectContextWindow(ep, 'b', { fetchImpl: f }), 2000);
   assert.equal(asked.length, 2);
+});
+
+test('a turn keeps the last window found while it is asked again, and through a miss', async (t) => {
+  forgetContextWindows();
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  const f = fakeFetch({ 'http://box:8000/v1/models': { data: [{ id: 'a', max_model_len: 1000 }] } });
+  assert.equal(await detectContextWindow(ep, 'a', { fetchImpl: f }), 1000);
+  t.mock.timers.tick(11 * 60_000);
+  let release;
+  const slow = () => new Promise((_, reject) => { release = () => reject(new Error('timed out')); });
+  const again = detectContextWindow(ep, 'a', { fetchImpl: slow });
+  assert.equal(knownContextWindow(ep, 'a'), 1000, 'while asked again');
+  release();
+  assert.equal(await again, 1000, 'the meter keeps the last good answer');
+  assert.equal(knownContextWindow(ep, 'a'), 1000, 'and so does a turn');
 });
 
 test('buckets group into the conversation, the system prompt and each server\'s tools', () => {

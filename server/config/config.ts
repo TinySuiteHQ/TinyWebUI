@@ -65,6 +65,7 @@ export interface Config {
   maxHistoryTokens: number;
   llmCompaction: boolean;
   autoTitle: boolean;
+  progressUpdates: boolean;
   compactionMaxTokens: number;
   timezone: string;
   theme: string;
@@ -300,6 +301,11 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // Name a new chat with the chat's model from its first message, beside the
   // first turn. Off: a chat keeps its first message as its title.
   autoTitle: true,
+  // What the model says between its tool calls, shown as the turn runs: the
+  // prose stays in the chat between folded runs of work (a message of its own
+  // in an assistant thread), and the model is asked for a short line every
+  // few rounds of a long task. Off: all of it folds into the turn's work row.
+  progressUpdates: false,
   // Output cap for that summary request. Reasoning models spend part of it
   // thinking before they write, and a reply cut off by the cap is rejected,
   // so this is headroom; the prompt itself asks for a short summary.
@@ -862,7 +868,7 @@ export const WRITABLE = new Set([
   // The deployment's endpoints and catalog: only the sole user or an admin may
   // send these (see SECRET_PATCH_KEYS in policy.js); keys are write-only.
   'baseUrl', 'apiKey', 'models', 'connectors',
-  'llmCompaction', 'autoTitle', 'compactionMaxTokens', 'expandCharBudget', 'cache', 'reasoningReplay', 'extraBody'
+  'llmCompaction', 'autoTitle', 'progressUpdates', 'compactionMaxTokens', 'expandCharBudget', 'cache', 'reasoningReplay', 'extraBody'
 ]);
 
 // A short tail is enough to tell two keys apart in a list; short keys show none.

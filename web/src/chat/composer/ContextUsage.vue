@@ -78,7 +78,7 @@ const usedPct = computed(() => (r.value?.window ? `${Math.min(100, Math.round((r
         <template v-if="!r.window">The endpoint does not say how large this model's window is. Set Context window on the model in Settings to see how full it is.</template>
         <template v-else-if="r.windowFrom === 'setting'">Window from the model's settings.</template>
         <template v-else>Window as the endpoint reports it.</template>
-        {{ r.calibrated ? 'Sizes are estimates, scaled to the provider\'s count for the last reply.' : 'Sizes are estimates, at about four characters a token.' }}
+        {{ r.calibrated ? 'The total follows the provider\'s count for the last reply; the split between parts is approximate.' : 'Sizes are estimates, at about four characters a token.' }}
         <template v-if="r.historyLimit && conversation >= r.historyLimit / 2">
           Nearing {{ tokenCount(r.historyLimit) }} of conversation, older tool output is compacted, then the oldest messages stop being sent.
         </template>
