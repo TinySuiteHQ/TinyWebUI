@@ -13,6 +13,7 @@ import type { Route, RouteDeps } from './types.ts';
 import type { ServerResponse } from 'node:http';
 import type { Auth } from '../access/auth_gate.ts';
 import type { Scope } from '../store/scope.ts';
+import type { ContextReply } from '../../shared/api.ts';
 
 const MAX_IMAGES = 8;
 
@@ -47,6 +48,18 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
   const reindex = (id: string) => { retrieval.ingest(CORPUS.CHATS, id).catch(() => {}); };
 
   return [
+    // How full a chat's context is, for the composer's meter; without `chat`,
+    // a new chat's (its system prompt and tools). The window is the model's
+    // own setting, else what its endpoint says, else unknown (runs.windowFor).
+    { method: 'GET', path: /^\/api\/context$/, feature: F, handle: async ({ res, auth, url }) => {
+      const id = url.searchParams.get('chat');
+      const chat = id ? store.chats.get(id, auth.userId) : null;
+      if (id && !chat) return noChat(res);
+      const model = modelFor(auth.user?.id, auth.role, chat);
+      const found = await runs.context({ chat, tools: toolsFor(auth.features), model, instructions: instructionsFor(auth.user?.id), role: auth.role });
+      return json(res, 200, { ...found, used: found.parts.reduce((n, p) => n + p.tokens, 0) } satisfies ContextReply);
+    } },
+
     // Each question's seq, so a view drawn from a live stream (which has none)
     // can edit and delete without reloading the whole transcript.
     { method: 'GET', path: /^\/api\/chats\/([\w.-]+)\/questions$/, feature: F, handle: ({ res, auth, params: [id] }) => {

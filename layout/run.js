@@ -243,10 +243,12 @@ const STATES = [
   { name: 'empty chat, model menu', run: async (page) => { await page.click('.composer-model'); return true; } },
   { name: 'empty chat, attach menu', run: async (page) => { await page.click('.composer-attach'); return true; } },
   { name: 'empty chat, tools menu', run: async (page) => { await page.click('.composer-tools'); return true; } },
+  { name: 'empty chat, context menu', run: async (page) => { await page.click('.composer-context'); await page.waitForSelector('.ctx-parts'); return true; } },
   { name: 'long chat', path: `/?chat=${CHAT_ID}`, run: async () => true },
   { name: 'long chat, model menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-model'); return true; } },
   { name: 'long chat, attach menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-attach'); return true; } },
   { name: 'long chat, tools menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-tools'); return true; } },
+  { name: 'long chat, context menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-context'); await page.waitForSelector('.ctx-parts'); return true; } },
   {
     name: 'empty chat, library dialog',
     run: async (page) => {
@@ -308,6 +310,9 @@ const STATES = [
       await page.waitForSelector('.turn-citations > summary');
       await page.locator('.turn-citations > summary').last().scrollIntoViewIfNeeded();
       await page.locator('.turn-citations > summary').last().click();
+      // What searches only found is folded on its own; opened too, so the longest list is what is measured.
+      const found = page.locator('.turn-citations[open] .citation-found > summary');
+      if (await found.count()) await found.last().click();
       await page.waitForSelector('.turn-citations[open] a');
       await page.locator('.turn-citations[open]').scrollIntoViewIfNeeded();
       await settle(page);

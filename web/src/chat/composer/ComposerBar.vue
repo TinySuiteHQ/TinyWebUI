@@ -2,8 +2,8 @@
 /**
  * The bar under a message box, one control per job: the paperclip (what goes
  * with the message), Tools (what the model may use, with how many are on),
- * the model chip (which model answers, how hard it thinks) and, in the slot,
- * the box's own buttons. Shared by the composer and a question edited in
+ * the model chip (which model answers, how hard it thinks), the context ring
+ * (how full the chat's context is) and, in the slot, the box's own buttons. Shared by the composer and a question edited in
  * place; `lane` says whose staging list a picked file joins, and `tools`
  * false leaves the switches out of an edit, where they do not belong.
  */
@@ -15,11 +15,14 @@ import { useChat } from '../../stores/chat.ts';
 import { useAssistant } from '../../stores/assistant.ts';
 import { useAttachments, isLongPaste, DOC_ACCEPT, type Lane } from '../../stores/attachments.ts';
 import { usePanels, PANEL } from '../../stores/panels.ts';
+import { useContextMeter } from '../../stores/context.ts';
 import Icon from '../../ui/Icon.vue';
 import Popover from '../../ui/Popover.vue';
 import AttachMenu from './AttachMenu.vue';
 import ToolsMenu from './ToolsMenu.vue';
 import ModelMenu from './ModelMenu.vue';
+import ContextUsage from './ContextUsage.vue';
+import { tokenCount } from './context_words.ts';
 import LibraryDialog from './LibraryDialog.vue';
 import CameraDialog from './CameraDialog.vue';
 import { levelName } from './levels.ts';
@@ -31,6 +34,7 @@ const chat = useChat();
 const assistant = useAssistant();
 const attachments = useAttachments();
 const panels = usePanels();
+const meter = useContextMeter();
 
 const docInput = ref<HTMLInputElement>();
 const imageInput = ref<HTMLInputElement>();
@@ -38,11 +42,13 @@ const cameraInput = ref<HTMLInputElement>();
 const attachBtn = ref<HTMLButtonElement>();
 const toolsBtn = ref<HTMLButtonElement>();
 const modelBtn = ref<HTMLButtonElement>();
+const contextBtn = ref<HTMLButtonElement>();
 const popover = ref<InstanceType<typeof Popover>>();
-type Menu = 'attach' | 'tools' | 'model';
+type Menu = 'attach' | 'tools' | 'model' | 'context';
 const menu = ref<Menu | null>(null);
 /** The button that opened each menu: where a click outside is judged from, and where focus goes back. */
-const opener = (m: Menu | null) => (m === 'attach' ? attachBtn.value : m === 'tools' ? toolsBtn.value : m === 'model' ? modelBtn.value : undefined);
+const opener = (m: Menu | null) => (m === 'attach' ? attachBtn.value : m === 'tools' ? toolsBtn.value : m === 'model' ? modelBtn.value
+  : m === 'context' ? contextBtn.value : undefined);
 const library = ref(false);
 const camera = ref(false);
 // The composer's own elements keep their ids (themes rely on #status); a copy in a message has none.
@@ -57,6 +63,18 @@ const toolsOn = computed(() => {
   return t.internal.filter((x) => !x.disabled).length
     + t.servers.filter((s) => s.status !== 'disabled').flatMap((s) => s.tools).filter((x) => !x.disabled).length;
 });
+// The ring belongs to the composer, not to a question edited in place.
+const showContext = computed(() => main.value && meter.report != null);
+/** The ring's arc: the share of the window in use, drawn on a circle of radius 7. */
+const RING = 2 * Math.PI * 7;
+const ringDash = computed(() => `${(meter.share ?? 0) * RING} ${RING}`);
+const ringLevel = computed(() => (meter.share == null ? 'unknown' : meter.share >= 0.9 ? 'full' : meter.share >= 0.7 ? 'high' : 'ok'));
+const ringTitle = computed(() => {
+  const r = meter.report;
+  if (!r) return 'Context';
+  return r.window ? `Context: ${Math.round((meter.share ?? 0) * 100)}% of ${tokenCount(r.window)} used` : `Context: ${tokenCount(r.used)} tokens`;
+});
+
 // The chip opens a menu only when the menu would change something: another
 // model to pick, or a thinking level. A menu that opens to say "nothing to
 // pick" is a dead end; then the chip just names the model.
@@ -159,12 +177,20 @@ defineExpose({ stageAll, onPaste });
       </span>
       <Icon class="chev" name="chevronDown" />
     </button>
+    <button v-if="showContext" id="contextBtn" ref="contextBtn" type="button" class="icon-btn composer-context" :class="ringLevel"
+            :title="ringTitle" :aria-label="ringTitle" aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context')">
+      <svg viewBox="0 0 18 18" aria-hidden="true">
+        <circle class="ring-track" cx="9" cy="9" r="7" />
+        <circle class="ring-fill" cx="9" cy="9" r="7" :stroke-dasharray="ringDash" transform="rotate(-90 9 9)" />
+      </svg>
+    </button>
     <slot />
   </div>
-  <Popover v-if="menu" ref="popover" :side="menu === 'model' ? 'right' : 'left'" :centred="centred">
+  <Popover v-if="menu" ref="popover" :side="menu === 'model' || menu === 'context' ? 'right' : 'left'" :centred="centred">
     <AttachMenu v-if="menu === 'attach'" @pick-docs="closeMenu(); docInput?.click()" @pick-images="closeMenu(); imageInput?.click()"
                 @take-photo="closeMenu(); takePhoto()" @library="closeMenu(); library = true" />
     <ToolsMenu v-else-if="menu === 'tools'" @manage="closeMenu(); panels.openPanel(PANEL.MCP)" @close="closeMenu()" />
+    <ContextUsage v-else-if="menu === 'context'" />
     <ModelMenu v-else @close="closeMenu()" />
   </Popover>
   <LibraryDialog v-if="library" :lane="lane" @close="library = false" />

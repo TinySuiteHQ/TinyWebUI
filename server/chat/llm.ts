@@ -19,7 +19,7 @@ import { harnessBlock, budgetFooter } from '../harness/prompt.ts';
 import { isOpenRouter, post, streamChunks, retryDelay, sleep, STREAM_RETRIES, StreamError } from '../harness/provider.ts';
 import { EVENT, type RetryInfo } from '../../shared/events.ts';
 import {
-  digest, planEpoch, applyEpoch, planWindow, windowRows, estimateTokens, estimateToolTokens
+  digest, planEpoch, applyEpoch, planWindow, windowRows, estimateTokens, estimateToolTokens, calibration, fitToWindow
 } from './compact.ts';
 
 /**
@@ -34,6 +34,58 @@ import {
  * results that were stubbed on arrival at full size, because the turn that
  * fetched them sent them whole -- the next request sends the stub instead.
  */
+/** The rounds a turn may take, before its last reply without tools. */
+const roundsOf = (cfg: Pick<Config, 'maxToolRounds'>) => Math.max(1, cfg.maxToolRounds || 12);
+
+/** Which MCP server offers a tool, for attribution; the built-ins have none. */
+export const toolOwner = (hub: McpHub | null | undefined) => (name: string | undefined) => hub?.routes?.get(name!)?.server || 'built-ins';
+
+/**
+ * The system prompt as labelled parts, joined with blank lines into the real
+ * one: Statistics and the context meter weigh them apart. Built once per turn
+ * (after the window, so a checkpoint only changes it when the window moves,
+ * a cold request anyway), so every round of it sends the same system bytes.
+ * Server-level MCP guidance (call order, when to prefer one tool over
+ * another) rides along after the harness block.
+ */
+export function systemPartsFor({ cfg, tools, hub, summary }:
+  { cfg: Config; tools: ToolDef[]; hub: McpHub | null | undefined; summary: string | null }): SystemPart[] {
+  const harness = harnessBlock({
+    maxRounds: roundsOf(cfg), hasTools: tools.length > 0, timeZone: cfg.timezone,
+    canAsk: tools.some((t) => t.function?.name === ASK_USER)
+  });
+  return [
+    { category: 'operator', text: cfg.systemPrompt },
+    { category: 'harness', text: harness },
+    { category: 'mcp_instructions', text: hub?.instructionsBlock?.() ?? '' },
+    { category: 'checkpoint', text: summary ? checkpointSection(summary) : '' }
+  ];
+}
+
+export const withSystemParts = <C extends Config>(cfg: C, parts: SystemPart[]): C =>
+  ({ ...cfg, systemPrompt: parts.map((p) => p.text).filter(Boolean).join('\n\n') });
+
+/**
+ * Stored rows as the wire messages a request sends, and the index of the last
+ * one inside the frozen prefix (the pinned breakpoint; -1 before the first
+ * epoch, when nothing is frozen yet). Reasoning behind the frozen boundary
+ * goes too: providers only need it echoed within the turn that made it, and
+ * the boundary moves only at an epoch, a cold request anyway, so dropping it
+ * never costs cache.
+ */
+export function wireHistory(rows: MessageRow[], boundarySeq: number): { working: ChatMessage[]; epochIndex: number } {
+  const seqOf = new Map<ChatMessage, number>();
+  const working = repairToolHistory(rows.map((r) => {
+    const w = toWire(r);
+    if (boundarySeq >= 0 && r.seq < boundarySeq) { delete w.reasoning_details; delete w.reasoning; }
+    seqOf.set(w, r.seq);
+    return w;
+  }));
+  // Found by seq, not row index: a repair can add or drop messages before it.
+  const epochIndex = boundarySeq >= 0 ? working.findIndex((w) => seqOf.get(w)! >= boundarySeq) - 1 : -1;
+  return { working, epochIndex };
+}
+
 /** An assistant round as stored: what the model sent, what it cost, and which model (and catalog entry) served it. */
 export interface AssistantMessage extends ChatMessage { content: string | null; usage: StoredUsage; model: string; entry_id: string | null }
 
@@ -105,25 +157,18 @@ export async function runChat({
   // A thread with an assistant (assistant/assistant.ts): its own approval
   // rule and memory identity, and a last request that turns the work into a
   // short message. null for an ordinary chat.
-  assistant = null
+  assistant = null,
+  // How many tokens a request to this model may hold, when known (its setting
+  // or its endpoint): compaction and the hard window fit under it.
+  contextWindow = null
 }: {
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
-  assistant?: AssistantRun | null;
+  assistant?: AssistantRun | null; contextWindow?: number | null;
 }): Promise<(AssistantMessage | NewMessage)[]> {
-  const maxRounds = Math.max(1, cfg.maxToolRounds || 12);
-  const operatorPrompt = cfg.systemPrompt;
-
-  // Built once per turn, so every round of it sends the same system bytes.
-  // Server-level MCP guidance (call order, when to prefer one tool over
-  // another) rides along after the harness block.
-  const instructions = hub?.instructionsBlock?.();
-  const harness = harnessBlock({
-    maxRounds, hasTools: tools.length > 0, timeZone: cfg.timezone,
-    canAsk: tools.some((t) => t.function?.name === ASK_USER)
-  });
-  const owner = (name: string | undefined) => hub?.routes?.get(name!)?.server || 'built-ins';
+  const maxRounds = roundsOf(cfg);
+  const owner = toolOwner(hub);
 
   // Optional request fields this endpoint has already refused, learned once per turn.
   const disabled = new Set<string>();
@@ -160,7 +205,14 @@ export async function runChat({
   // request is cold from that message on whatever we do. An epoch opened now
   // rides on that miss for free instead of costing its own later.
   const stubSwap = swapsStubThisTurn(rows, cfg);
-  const threshold = cfg.compactThreshold || 0;
+  // Both limits fit under the model's window when it is known (fitToWindow),
+  // counted in the provider's tokens through this chat's own scale.
+  const scale = contextWindow ? calibration(rows) ?? 1 : 1;
+  const prompt = withSystemParts(cfg, systemPartsFor({ cfg, tools, hub, summary: checkpoint()?.summary ?? null })).systemPrompt;
+  const limits = fitToWindow(
+    { threshold: cfg.compactThreshold || 0, maxHistory: cfg.maxHistoryTokens || 0, maxTokens: cfg.maxTokens ?? null },
+    { window: contextWindow, overhead: Math.ceil(scale * (estimateTokens([{ content: prompt }]) + estimateToolTokens(tools))) });
+  const threshold = limits.threshold;
   if (threshold > 0) {
     const plan = planEpoch(rows, {
       threshold,
@@ -170,7 +222,9 @@ export async function runChat({
     const done = plan && applyEpoch(store, chat, plan, { minSaved: cfg.compactMinSaved || 0 });
     if (done) {
       rows = load();
-      emit({
+      // Not in an assistant's thread (nor the window's notice below): it reads
+      // as messages from a person, and housekeeping is not one of them.
+      if (!assistant) emit({
         type: EVENT.NOTICE,
         text: `Context compacted (epoch ${done.epoch}): ${done.saved.toLocaleString('en-US')} chars of earlier tool output and images moved out of the window. Use expand_context to read any of it.`
       });
@@ -181,7 +235,8 @@ export async function runChat({
   // The hard window, for when stubbing is not enough: a long conversation of
   // plain text has nothing for an epoch to shrink. Checked after the epoch so
   // it only ever moves when compaction has already done what it can.
-  const maxHistory = cfg.maxHistoryTokens || 0;
+  // planWindow weighs rows by estimate, so the limit goes back into estimated tokens.
+  const maxHistory = Math.floor(limits.maxHistory / scale);
   const cut = planWindow(rows, {
     maxTokens: maxHistory, targetTokens: Math.floor(maxHistory / 2), keepTurns, toWire
   });
@@ -196,7 +251,7 @@ export async function runChat({
       ? { window_seq: cut, checkpoint_json: JSON.stringify({ summary, throughSeq: cut - 1, scopeStart, model: cfg.model }) }
       : { window_seq: cut });
     rows = load();
-    emit({
+    if (!assistant) emit({
       type: EVENT.NOTICE,
       text: `Context window full: the ${before - rows.length} oldest messages are no longer sent to the model (they stay in the transcript)`
         + (summary ? ' and are summarised for it instead.' : '.')
@@ -207,32 +262,10 @@ export async function runChat({
   // system bytes and a checkpoint only changes them when the window moves --
   // a cold request anyway. Kept apart so Statistics can say which part of the
   // system prompt costs what.
-  const cp = checkpoint();
-  const systemParts: SystemPart[] = [
-    { category: 'operator', text: operatorPrompt },
-    { category: 'harness', text: harness },
-    { category: 'mcp_instructions', text: instructions },
-    { category: 'checkpoint', text: cp ? checkpointSection(cp.summary) : '' }
-  ];
-  cfg = { ...cfg, systemPrompt: systemParts.map((p) => p.text).filter(Boolean).join('\n\n') };
+  const systemParts = systemPartsFor({ cfg, tools, hub, summary: checkpoint()?.summary ?? null });
+  cfg = withSystemParts(cfg, systemParts);
 
-  // Index of the last message inside the frozen prefix, for the pinned
-  // breakpoint. -1 before the first epoch, when there is nothing frozen yet.
-  const boundarySeq = store.chats.byId(chatId)!.boundary_seq;
-  // Reasoning behind the frozen boundary goes too. Providers only need it
-  // echoed within the turn that made it, and the boundary moves only at an
-  // epoch, which is a cold request anyway -- so dropping it never costs cache.
-  const seqOf = new Map<ChatMessage, number>();
-  const working = repairToolHistory(rows.map((r) => {
-    const w = toWire(r);
-    if (boundarySeq >= 0 && r.seq < boundarySeq) { delete w.reasoning_details; delete w.reasoning; }
-    seqOf.set(w, r.seq);
-    return w;
-  }));
-  // Found by seq, not row index: a repair can add or drop messages before it.
-  const epochIndex = boundarySeq >= 0
-    ? working.findIndex((w) => seqOf.get(w)! >= boundarySeq) - 1
-    : -1;
+  const { working, epochIndex } = wireHistory(rows, store.chats.byId(chatId)!.boundary_seq);
 
   // Whose turn this is, for MCP servers that keep data per user. Read from
   // the chat record, so it is the owner the route already authorised and not

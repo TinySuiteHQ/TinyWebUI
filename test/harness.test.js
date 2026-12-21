@@ -316,6 +316,43 @@ test('a long plain-text chat is windowed once and then stays put', async () => {
   }
 });
 
+test("an assistant's thread is windowed the same, without a notice in it", async () => {
+  const provider = await scripted([{ text: 'ok' }]);
+  const store = new Store(':memory:');
+  const chat = chatter(store, 10);
+  const cfg = { baseUrl: provider.baseUrl, apiKey: 'k', model: 'm', systemPrompt: 'sys', maxHistoryTokens: 15000 };
+  try {
+    store.messages.add(chat.id, { role: 'user', content: 'next' });
+    const events = [];
+    await runChat({ cfg, chatId: chat.id, store, tools: [], hub: fakeHub(), emit: (e) => events.push(e),
+      signal: new AbortController().signal,
+      assistant: { policy: null, screenshots: false, plain: true, replyPass: false, persona: null } });
+    assert.ok(store.chats.byId(chat.id).window_seq > 0, 'the window moved');
+    assert.ok(!events.some((e) => e.type === 'notice'), 'housekeeping is not a message in the thread');
+  } finally {
+    provider.close();
+  }
+});
+
+test("a model's context window pulls the hard window in when the setting would wait too long", async () => {
+  const provider = await scripted([{ text: 'ok' }]);
+  const store = new Store(':memory:');
+  const chat = chatter(store, 10);
+  const cfg = { baseUrl: provider.baseUrl, apiKey: 'k', model: 'm', systemPrompt: 'sys', maxHistoryTokens: 100000 };
+  const turn = async (contextWindow) => {
+    store.messages.add(chat.id, { role: 'user', content: 'next' });
+    await runChat({ cfg, chatId: chat.id, store, tools: [], hub: fakeHub(), emit: () => {}, signal: new AbortController().signal, contextWindow });
+  };
+  try {
+    await turn(null);
+    assert.equal(store.chats.byId(chat.id).window_seq, -1, 'unknown window: the setting alone, which is far off');
+    await turn(20000);
+    assert.ok(store.chats.byId(chat.id).window_seq > 0, 'the window is what it fits under');
+  } finally {
+    provider.close();
+  }
+});
+
 /* ---------- empty answers and tool names ---------- */
 
 import { uniqueName } from '../server/mcp.ts';

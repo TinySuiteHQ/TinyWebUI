@@ -270,7 +270,9 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // definitions excluded) crosses `compactThreshold` tokens, tool results older
   // than the last `keepTurns` user messages are demoted to stubs -- once, and
   // then frozen, so the cost is a single cache miss rather than a rewritten
-  // prefix on every turn. Set the threshold to 0 to disable.
+  // prefix on every turn. Set the threshold to 0 to disable. On a model whose
+  // context window is known it starts sooner if the window needs it
+  // (fitToWindow in chat/compact.ts).
   compactThreshold: 60000,
   keepTurns: 2,
   // An epoch is a full cache miss, so it only happens when stubbing would
@@ -288,7 +290,9 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // Hard window. If the history is still larger than this many tokens after
   // compaction -- a long plain-text chat, where there is nothing to stub --
   // the oldest turns stop being sent (they stay in the transcript), cutting
-  // back to half this size so it moves rarely. 0 disables it.
+  // back to half this size so it moves rarely. 0 disables it. On a model whose
+  // context window is known, the limit is never past what the window holds,
+  // even at 0: past the window the request is refused anyway.
   maxHistoryTokens: 100000,
   // When that window drops turns, summarise them with the chat's model first
   // and give the model the summary in their place. Off: they are just dropped.

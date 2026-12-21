@@ -587,3 +587,17 @@ button.live-shot:active:not(:disabled) { transform: none; }
 .citation-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .citation-host { flex: none; color: var(--faint); }
 .citation-group { margin: .5rem 0 0 .4rem; color: var(--faint); }
+/* What searches only turned up: folded under its count, opened on its own. */
+.citation-found { margin-top: .25rem; }
+.citation-found > summary {
+  cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: .4rem;
+  min-height: 1.75rem; padding: 0 .4rem; border-radius: .4rem; color: var(--faint);
+}
+.citation-found > summary::-webkit-details-marker { display: none; }
+.citation-found > summary::before {
+  content: ''; width: .3rem; height: .3rem; margin-right: .1rem;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg);
+}
+.citation-found[open] > summary::before { transform: rotate(45deg); }
+.citation-found > summary:hover, .citation-found[open] > summary { color: var(--fg); background: var(--panel); }
+.citation-count { font-variant-numeric: tabular-nums; color: var(--muted); }

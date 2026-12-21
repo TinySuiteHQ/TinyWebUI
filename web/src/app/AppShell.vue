@@ -9,6 +9,7 @@ import { useSession } from '../stores/session.ts';
 import { useConfig } from '../stores/config.ts';
 import { useChats } from '../stores/chats.ts';
 import { useChat } from '../stores/chat.ts';
+import { useContextMeter } from '../stores/context.ts';
 import { usePanels, PANEL } from '../stores/panels.ts';
 import { useUi } from '../stores/ui.ts';
 import { useTheme } from '../stores/theme.ts';
@@ -53,6 +54,7 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => {
   ui.init();
   chat.init();
+  useContextMeter().init();
   chat.start();
   useChats().load();
   // The theme the server says, over the one App painted from last visit.

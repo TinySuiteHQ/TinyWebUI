@@ -593,6 +593,7 @@ export function configSchema() {
       images: { type: 'boolean', description: 'false: people cannot send this model images. Default true.' },
       tools: { type: 'boolean', description: 'false: the model is offered no tools. Default true.' },
       tags: { type: 'array', items: { enum: LEGACY_TAGS }, uniqueItems: true, description: 'Older form of images/tools: listed tags without vision mean images off.' },
+      contextWindow: { type: 'integer', minimum: 1, description: "Tokens one request may hold, for the composer's context meter. Unset: read from the endpoint where it says." },
       systemPrompt: { type: 'string', description: 'Replaces the top-level systemPrompt for this model.' },
       temperature: num,
       maxTokens: num,

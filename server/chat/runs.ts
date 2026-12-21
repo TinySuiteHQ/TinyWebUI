@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
-import { effectiveConfig, findEntry, takesImages, thinkingFor, usesTools } from '../config/models.ts';
+import { previewContext } from './context.ts';
+import { fitToWindow } from './compact.ts';
+import { detectContextWindow, knownContextWindow } from '../harness/model_info.ts';
+import { effectiveConfig, findEntry, takesImages, thinkingFor, usesTools, type ModelEntry } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
 import { logger } from '../log.ts';
 import { EVENT, ERROR_KIND } from '../../shared/events.ts';
@@ -125,6 +128,74 @@ export function createRuns(app: RunsApp) {
   }
 
   /**
+   * How many tokens a request to the model may hold: its own setting, else
+   * what its endpoint says (harness/model_info.ts), else unknown.
+   */
+  async function windowFor(cfg: Config, entry: ModelEntry | null | undefined): Promise<{ window: number | null; from: 'setting' | 'endpoint' | null }> {
+    if (entry?.contextWindow) return { window: entry.contextWindow, from: 'setting' };
+    if (!cfg.baseUrl) return { window: null, from: null };
+    const n = await detectContextWindow({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }, cfg.model);
+    return { window: n, from: n ? 'endpoint' : null };
+  }
+
+  /**
+   * What a turn on a chat runs with: the model's settings under the person's
+   * role, the system prompt with the assistant's, the person's and the
+   * folder's instructions added, and the tools it is offered. Read when the
+   * turn starts, not when it was asked for, so an edit saved meanwhile counts.
+   * The context meter reads it the same way, so it weighs what a turn sends.
+   */
+  function turnSetup({ chatId, tools, model, instructions, thinking, role }:
+    { chatId: string | null; tools: ToolDef[]; model: string | null; instructions: string | null; thinking: string | null; role: UserRole | null }) {
+    // Always sent when the model has a level. An endpoint that ignores it
+    // answers as usual; one that rejects it has the field dropped for the
+    // rest of this turn (post() in provider.ts). Nothing is remembered.
+    const think = thinkingFor(app.cfg, model, thinking);
+    // The role's settings for this model are looked up by its catalog id, which is how the role editor names it.
+    const entry = findEntry(app.cfg, model ?? app.cfg.model);
+    const modelId = entry?.id ?? model ?? app.cfg.model;
+    const base = { ...effectiveConfig(app.cfg, model, roleSettingsFor(app.cfg, role, modelId)), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
+      // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
+      images: takesImages(entry) };
+    // A chat moved into a folder, or a folder's prompt edited, counts from the
+    // next turn on. The folder's comes last, as the most specific of the three.
+    const row = chatId ? store.chats.byId(chatId) : null;
+    const folderPrompt = row ? store.chats.folderPromptFor(row) : '';
+    const assistant = chatId ? assistantOf(chatId) : null;
+    const cfg = { ...base, systemPrompt: [
+      base.systemPrompt,
+      assistant?.prompt ?? '',
+      instructions ? `The user's own instructions:\n${instructions}` : '',
+      folderPrompt ? `This chat is in the user's folder "${row?.folder}". Instructions for the chats in it:\n${folderPrompt}` : ''
+    ].filter(Boolean).join('\n\n') };
+    // A model its admin set to no tools gets none, whatever the person's role allows.
+    // react is an assistant thread's alone; an assistant gets only the tools it names.
+    const serverOf = (name: string) => app.hub.serverOf(name);
+    const offered = usesTools(entry)
+      ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT)) : [];
+    return { base, cfg, entry, offered, assistant };
+  }
+
+  /**
+   * How full a chat's context is: the request its next turn would send,
+   * weighed (chat/context.ts), with the turn's config and catalog entry, which
+   * say where the model is served and any window set for it. A chat not
+   * started yet (null) is weighed as the new chat it would be.
+   */
+  async function context({ chat, tools, model = null, instructions = null, role = null }:
+    { chat: ChatRow | null; tools: ToolDef[]; model?: string | null; instructions?: string | null; role?: UserRole | null }) {
+    // As start() does: an assistant answers with the model its definition names.
+    const persona = chat ? assistantOf(chat.id) : null;
+    const { cfg, entry, offered } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions, thinking: null, role });
+    const { parts, calibrated } = previewContext({ cfg, chatId: chat?.id ?? null, store, tools: offered, hub: app.hub });
+    const { window, from } = await windowFor(cfg, entry);
+    // The limit a turn would trim at, fitted under the window as runChat fits it.
+    const overhead = parts.filter((p) => p.kind === 'system' || p.kind === 'tools').reduce((n, p) => n + p.tokens, 0);
+    const { maxHistory } = fitToWindow({ threshold: cfg.compactThreshold || 0, maxHistory: cfg.maxHistoryTokens || 0, maxTokens: cfg.maxTokens ?? null }, { window, overhead });
+    return { parts, calibrated, window, windowFrom: from, historyLimit: maxHistory, reply: cfg.maxTokens ?? null };
+  }
+
+  /**
    * `lead` is a queued follow-up that starts this run: stored after baseCount
    * and sent as an event, so a live view and a reload each show it once.
    */
@@ -239,39 +310,14 @@ export function createRuns(app: RunsApp) {
     // Not awaited: the run outlives the request that started it.
     void (async () => {
       try {
-        // Always sent when the model has a level. An endpoint that ignores it
-        // answers as usual; one that rejects it has the field dropped for the
-        // rest of this turn (post() in provider.ts). Nothing is remembered.
-        const think = thinkingFor(app.cfg, model, thinking);
-        // The role's settings for this model are looked up by its catalog id, which is how the role editor names it.
-        const entry = findEntry(app.cfg, model ?? app.cfg.model);
-        const modelId = entry?.id ?? model ?? app.cfg.model;
-        const base = { ...effectiveConfig(app.cfg, model, roleSettingsFor(app.cfg, role, modelId)), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
-          // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
-          images: takesImages(entry) };
+        const { base, cfg, entry, offered, assistant } = turnSetup({ chatId: chat.id, tools, model, instructions, thinking, role });
         if (titleFrom?.trim() && base.autoTitle !== false) titling = nameChat(base, titleFrom);
-        // Read now, not from the row the run started with: a chat moved into a
-        // folder, or a folder's prompt edited, counts from the next turn on.
-        // The folder's comes last, as the most specific of the three.
-        const row = store.chats.byId(chat.id);
-        const folderPrompt = row ? store.chats.folderPromptFor(row) : '';
-        // Read again, not from when the run was asked for: an edit saved meanwhile counts.
-        const assistant = assistantOf(chat.id);
         // Turned off in settings: its threads stay, but nothing new runs in them.
         if (assistant && app.cfg.assistantEnabled === false) throw new Error('Assistants are turned off in settings.');
-        const cfg = { ...base, systemPrompt: [
-          base.systemPrompt,
-          assistant?.prompt ?? '',
-          instructions ? `The user's own instructions:\n${instructions}` : '',
-          folderPrompt ? `This chat is in the user's folder "${row?.folder}". Instructions for the chats in it:\n${folderPrompt}` : ''
-        ].filter(Boolean).join('\n\n') };
-        // A model its admin set to no tools gets none, whatever the person's role allows.
-        // react is an assistant thread's alone; an assistant gets only the tools it names.
-        const serverOf = (name: string) => app.hub.serverOf(name);
-        const offered = usesTools(entry)
-          ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT)) : [];
+        // Never asked of the endpoint here: what the context meter found, if it has looked.
+        const contextWindow = entry?.contextWindow ?? (cfg.baseUrl ? knownContextWindow({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }, cfg.model) : null);
         await runChat({
-          cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
+          contextWindow, cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
           assistant: assistant && {
             policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
             replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null
@@ -341,5 +387,5 @@ export function createRuns(app: RunsApp) {
     return undefined;
   }
 
-  return { get, isRunning, start, attach, announceQueue };
+  return { get, isRunning, start, attach, announceQueue, context };
 }

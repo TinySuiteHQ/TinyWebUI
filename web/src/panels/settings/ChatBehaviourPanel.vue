@@ -54,9 +54,9 @@ const { isOpen } = usePanel(PANEL.CHAT, {
       <section class="set-group">
         <header><h3>History</h3><p>Keeps long chats fast and cheap by trimming old tool output, then old turns.</p></header>
         <div class="set-grid">
-          <div><label for="compactThreshold">Compact history above (tokens)</label><input id="compactThreshold" v-model="draft.form.compactThreshold" type="number" min="0" step="1000" :disabled="locked('compactThreshold')"><small>Old tool results are stubbed past this. 0 turns it off.</small></div>
+          <div><label for="compactThreshold">Compact history above (tokens)</label><input id="compactThreshold" v-model="draft.form.compactThreshold" type="number" min="0" step="1000" :disabled="locked('compactThreshold')"><small>Old tool results are stubbed past this, or sooner if the model's context window needs it. 0 turns it off.</small></div>
           <div><label for="keepTurns">Always keep last (turns)</label><input id="keepTurns" v-model="draft.form.keepTurns" type="number" min="1" max="20" :disabled="locked('keepTurns')"><small>Recent turns whose tool results stay in full.</small></div>
-          <div><label for="maxHistoryTokens">Hard history limit (tokens)</label><input id="maxHistoryTokens" v-model="draft.form.maxHistoryTokens" type="number" min="0" step="10000" :disabled="locked('maxHistoryTokens')"><small>Past this, the oldest turns stop being sent; they stay visible. 0 turns it off.</small></div>
+          <div><label for="maxHistoryTokens">Hard history limit (tokens)</label><input id="maxHistoryTokens" v-model="draft.form.maxHistoryTokens" type="number" min="0" step="10000" :disabled="locked('maxHistoryTokens')"><small>Past this, the oldest turns stop being sent; they stay visible. Never past what the model's context window holds. 0: only the window.</small></div>
           <template v-if="store.admin">
             <div><label for="llmCompaction">Dropped turns</label>
               <select id="llmCompaction" v-model="draft.form.llmCompaction" :disabled="locked('llmCompaction')"><option value="true">Summarise with the chat's model</option><option value="false">Drop without a summary</option></select></div>

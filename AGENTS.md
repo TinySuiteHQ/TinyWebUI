@@ -27,9 +27,11 @@ server/
   harness/       model-facing core, imports nothing from the app: agent.ts (the loop),
                  provider.ts (request shape, caching, retries, SSE), prompt.ts (harness
                  rules, budget footer), history.ts (valid tool history), attribution.ts,
+                 model_info.ts (a model's context window, as its endpoint says),
                  types.ts (messages, tool defs, request body: the wire shapes)
   chat/          a turn wired to the app: llm.ts (runChat: store, compaction, window),
-                 tool_executor.ts, runs.ts (turns in flight + streaming), compact.ts
+                 tool_executor.ts, runs.ts (turns in flight + streaming), compact.ts,
+                 context.ts (the next request weighed, for the context meter)
   tools/         built-in tools the model can call (read_document, search_chats, ask_user, ...);
                  types.ts (the tool contract)
   retrieval/     hybrid search engine (BM25 + embeddings, RRF) over any registered corpus
@@ -65,13 +67,14 @@ web/             the page: Vue 3 + TS, built by Vite (vite.config.ts) into dist/
                  (history replays through it too); no Vue, no DOM
   src/stores/    Pinia: session (who, can()), config, chats (sidebar), chat (the open chat,
                  its run, queue, held input), attachments, panels (PANEL), ui, theme, admin,
-                 viewer (the file open in the in-app viewer)
+                 viewer (the file open in the in-app viewer), context (how full the open
+                 chat's context is)
   src/chat/      ChatView.vue (the chat screen), Markdown.vue (also used by panels), and
                  sidebar/ (chat list with forks under their originals, folders and their
                  instructions (FolderDialog), account menu),
                  transcript/ (turns, activity, approvals, questions, outline, HistoryDialog: what an
                  edit, delete or fork will do, counted, before it is done),
-                 composer/ (input, ComposerBar: the attach, tools and model menus, shared with a question
+                 composer/ (input, ComposerBar: the attach, tools and model menus and the context ring, shared with a question
                  edited in place; queue, attachments in two lanes, tasks),
                  viewer/ (FileViewer: images and files over the app, never a new tab)
                  assistant/ (the Assistants list the sidebar swaps in, a thread's

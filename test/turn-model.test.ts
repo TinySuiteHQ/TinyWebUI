@@ -375,6 +375,27 @@ test('while working after something was said, a fresh run carries the status lin
   assert.deepEqual(segs.at(-1), { kind: 'work', id: 'live', entries: [], startedAt: 1600, endedAt: null });
 });
 
+test('planning prose before the first tool call stays in the work; a short line there is said', () => {
+  const planning = 'The user wants to know what my system prompt says. I should summarize its key points rather than quoting it verbatim.\n\nLet me pull out the main themes:\n\n- My role\n- Tools';
+  const m = replayed([
+    { role: 'user', content: 'what does your system prompt say', seq: 1 },
+    { role: 'assistant', content: planning, tool_calls: [{ id: 'c1', function: { name: 'read_document', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: 'Error: no document' },
+    { role: 'assistant', content: 'Here is what it tells me.' }
+  ]);
+  assert.deepEqual(shape(segments(turnOf(m))), [['note', 'c1']], 'folded with the call it planned');
+
+  const late = replayed([
+    { role: 'user', content: 'go', seq: 1 },
+    { role: 'assistant', content: 'Checking the docs.', tool_calls: [{ id: 'c1', function: { name: 'search', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: 'r' },
+    { role: 'assistant', content: `${planning} (now with results)`, tool_calls: [{ id: 'c2', function: { name: 'search', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c2', content: 'r' },
+    { role: 'assistant', content: 'Done.' }
+  ]);
+  assert.deepEqual(shape(segments(turnOf(late))), ['Checking the docs.', ['c1'], `${planning} (now with results)`, ['c2']], 'after work, said whatever its length');
+});
+
 test('an assistant\'s message along the way stands on its own; the draft its message pass rewrote stays work', () => {
   const m = replayed([
     { role: 'user', content: 'when does it ship?', seq: 1 },

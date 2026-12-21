@@ -236,7 +236,8 @@ export function finishTurn(m: Model, now = Date.now()) {
 /**
  * A turn's activity as the page lays it out: runs of work, folded, with what
  * the model said to the person between them left readable (in a messenger
- * thread, a message of its own; a draft its message pass rewrote stays work). A run's times are
+ * thread, a message of its own; a draft its message pass rewrote stays work,
+ * as does planning prose before the first tool call). A run's times are
  * from the moment it began (the question, or the note before it) to the end of
  * its last timed step; null where that is not known.
  */
@@ -244,12 +245,22 @@ export type Segment =
   | { kind: 'work', id: string, entries: Entry[], startedAt: number | null, endedAt: number | null }
   | { kind: 'note', id: string, text: string };
 
+/** One short line, as a person would send before getting on with it. */
+const brief = (text: string) => text.trim().length <= 160 && !text.trim().includes('\n');
+
 export function segments(turn: Turn): Segment[] {
   const out: Segment[] = [];
   let work: Extract<Segment, { kind: 'work' }> | null = null;
   let from = turn.startedAt;
+  // Before the first tool call, a line to the person ("On it, checking the
+  // tracker.") is said; longer prose there is the model planning ("The user
+  // wants… I should…"), often its reasoning sent as plain text by an endpoint
+  // with no reasoning field, and stays in the work. Once work has been done,
+  // what it says is said to the person.
+  let worked = false;
   for (const e of turn.activity) {
-    if (e.kind === 'note' && !e.draft) {
+    if (e.kind === 'tool') worked = true;
+    if (e.kind === 'note' && !e.draft && (worked || brief(e.text))) {
       out.push({ kind: 'note', id: e.id, text: e.text });
       work = null;
       if (e.at != null) from = e.at;

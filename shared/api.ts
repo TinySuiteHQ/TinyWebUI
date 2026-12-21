@@ -155,6 +155,8 @@ export interface ModelEntryView {
   connector?: string;
   images?: boolean;
   tools?: boolean;
+  /** Tokens one request may hold; unset: read from the endpoint. */
+  contextWindow?: number;
   /** Older form of images/tools; still read. */
   tags?: string[];
   systemPrompt?: string;
@@ -443,6 +445,38 @@ export interface AdminConnectorsReply {
 }
 
 export interface DocumentTextReply { filename: string, mime: string | null, content: string }
+
+/* ---------- context: GET /api/context ---------- */
+
+/**
+ * One share of the request a chat's next turn would send: its conversation,
+ * the tool output in it, the summary standing in for older messages, the
+ * system prompt, or one server's tool definitions.
+ */
+export type ContextPartKind = 'messages' | 'results' | 'summary' | 'system' | 'tools';
+
+export interface ContextPart {
+  kind: ContextPartKind;
+  /** For tools: the MCP server whose they are, or null for the built-ins. */
+  server: string | null;
+  tokens: number;
+}
+
+/** How full a chat's context is (the composer's context meter). */
+export interface ContextReply {
+  /** Tokens the next request holds before the new message: estimated, and scaled to the provider's own count when it gave one. */
+  used: number;
+  parts: ContextPart[];
+  /** How many tokens a request to this model may hold, or null when neither its setting nor its endpoint says. */
+  window: number | null;
+  windowFrom: 'setting' | 'endpoint' | null;
+  /** The estimate was scaled to what the provider counted for this chat's last request. */
+  calibrated: boolean;
+  /** Past this much conversation the oldest messages stop being sent: maxHistoryTokens, fitted under the window; 0: never. */
+  historyLimit: number;
+  /** Tokens kept for the reply (the model's max output), when one is set. */
+  reply: number | null;
+}
 
 /* ---------- usage: GET /api/usage ---------- */
 
