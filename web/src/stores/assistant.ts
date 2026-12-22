@@ -61,7 +61,10 @@ export const useAssistant = defineStore('assistant', () => {
   }
 
   /** Opens the person's thread with an assistant, making it (and its check-in, in this browser's timezone) the first time. */
+  let openRequest = 0;
   async function open(id: string) {
+    const request = ++openRequest;
+    const origin = chat.navigationVersion;
     let row = list.value.find((a) => a.id === id);
     if (!row?.chatId) {
       try {
@@ -69,6 +72,7 @@ export const useAssistant = defineStore('assistant', () => {
         put(row);
       } catch (err) { chat.addError(`Could not open the assistant (${err.message})`); return; }
     }
+    if (request !== openRequest || origin !== chat.navigationVersion) return;
     const chatId = row.chatId!;
     await chat.openChat(chatId);
   }

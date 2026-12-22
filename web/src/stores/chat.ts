@@ -155,7 +155,9 @@ export const useChat = defineStore('chat', () => {
   }
 
   /** Cancels whatever stream read the view on screen owns. */
+  const uploading = ref(false);
   function leaveView() {
+    uploading.value = false;
     viewCtrl?.abort();
     viewCtrl = null;
     busy.value = false;
@@ -238,6 +240,12 @@ export const useChat = defineStore('chat', () => {
 
   /* ---------- switching chats ---------- */
 
+  function restoreDraft(id: string, text: string) {
+    if (!text) return;
+    if (chatId.value === id) draft.value = [text, draft.value].filter(Boolean).join('\n\n');
+    else drafts.set(id, [text, drafts.get(id)].filter(Boolean).join('\n\n'));
+  }
+
   /** Puts what is typed aside for the chat on screen and brings back `next`'s. */
   function swapDraft(next: string) {
     const here = chatId.value ?? '';
@@ -247,7 +255,10 @@ export const useChat = defineStore('chat', () => {
     drafts.delete(next);
   }
 
+  const navigationVersion = ref(0);
+  const transcriptTarget = ref<string | null>(null);
   function newChat({ url = true, folder = null as string | null } = {}) {
+    navigationVersion.value++;
     cancelLoad();
     leaveView();
     swapDraft('');
@@ -272,6 +283,7 @@ export const useChat = defineStore('chat', () => {
    * the person is doing around it (a search, staged files, the drawer) stays.
    */
   async function openChat(id: string, { url = 'push' as 'push' | 'replace' | false, resume = false } = {}) {
+    if (!resume) navigationVersion.value++;
     cancelLoad();
     const ctrl = new AbortController();
     loadCtrl = ctrl;
@@ -307,7 +319,7 @@ export const useChat = defineStore('chat', () => {
     m.queue = found.queued || [];
     m.tasks = found.tasks || [];
     m.unreadThrough = found.unreadThrough ?? 0;
-    m.firstUnreadAt = resume ? model.value.firstUnreadAt : typeof found.firstUnreadAt === 'number' ? found.firstUnreadAt : null;
+    m.firstUnreadSeq = typeof found.firstUnreadSeq === 'number' ? found.firstUnreadSeq : null;
     model.value = m;
     kind.value = found.kind ?? null;
     assistantId.value = found.assistantId ?? null;
@@ -319,7 +331,7 @@ export const useChat = defineStore('chat', () => {
       .flatMap((msg: StoredMessage) => msg.images as Img[]);
     if (resume) useAttachments().setChatFiles(found.documents || [], images);
     else {
-      useAttachments().reset(found.documents || [], images);
+      useAttachments().reset(found.documents || [], images, found.id);
       useChats().clearSearch();
       useUi().closeDrawer();
     }
@@ -332,6 +344,7 @@ export const useChat = defineStore('chat', () => {
 
   async function send() {
     if (busy.value) {
+      if (uploading.value) return stop();
       if (draft.value.trim()) return queueInput('steer');
       return stop();
     }
@@ -341,7 +354,13 @@ export const useChat = defineStore('chat', () => {
     if (!text && !hasAttachments) return undefined;
     // A message must never go out without an attachment the person thinks is
     // on it: the model would act on the text alone.
+    const origin = model.value;
+    const originalDraft = draft.value;
+    const stagedBefore = [...attachments.pending];
     const invalid = hasAttachments ? await attachments.invalid() : [];
+    if (model.value !== origin || busy.value || draft.value !== originalDraft
+      || stagedBefore.length !== attachments.pending.length
+      || stagedBefore.some((entry, index) => entry !== attachments.pending[index])) return;
     if (invalid.length) {
       addError(`remove ${invalid.map((a) => `"${stagedName(a)}"`).join(', ')} before sending`);
       return undefined;
@@ -358,6 +377,7 @@ export const useChat = defineStore('chat', () => {
     const folder = m.chat.id ? null : draftFolder.value;
     if (!m.chat.id) m.chat.id = newId();
     const id = m.chat.id;
+    attachments.identify(id);
     // The question shows at once. A document is read on the server before it
     // can go with the message, which can take a while, so its chip says it is
     // still uploading until then, rather than nothing showing at all.
@@ -372,12 +392,21 @@ export const useChat = defineStore('chat', () => {
     const shown = m.items[m.items.length - 1];
     const takeBack = () => { const at = m.items.indexOf(shown); if (at >= 0) m.items.splice(at, 1); };
 
-    const { docs, images, failed } = await attachments.commit(id, addError);
-    if (failed.length || (!text && !docs.length && !images.length)) {
+    uploading.value = staged.length > 0;
+    const { docs, images, failed } = await attachments.commit(id, (message) => modelError(m, message), 'compose', ctrl.signal);
+    if (viewCtrl === ctrl) uploading.value = false;
+    if (!ctrl.signal.aborted && (failed.length || (!text && !docs.length && !images.length))) {
       takeBack();
-      if (failed.length) draft.value = text;
+      if (failed.length) restoreDraft(id, text);
       if (viewCtrl === ctrl) { viewCtrl = null; busy.value = false; }
       return undefined;
+    }
+    if (ctrl.signal.aborted || viewCtrl !== ctrl || model.value !== m) {
+      takeBack();
+      restoreDraft(id, text);
+      attachments.restore(id, staged);
+      if (viewCtrl === ctrl) { viewCtrl = null; busy.value = false; }
+      return;
     }
     if (shown.kind === 'user') { shown.docs = docs; shown.images = images; }
 
@@ -416,6 +445,7 @@ export const useChat = defineStore('chat', () => {
 
   /** Closing the tab no longer stops a turn, so there has to be a way to actually mean it. */
   async function stop() {
+    if (uploading.value) { viewCtrl?.abort(); return; }
     if (!chatId.value) return;
     try { await api.post(`/api/chats/${chatId.value}/stop`); } catch (err) { addError(`couldn't stop: ${err.message}`); }
   }
@@ -428,11 +458,18 @@ export const useChat = defineStore('chat', () => {
     if (!text || !chatId.value) return;
     draft.value = '';
     // false: the turn finished in the meantime, so this is just the next message.
-    if (!(await enqueue(kind, text))) {
+    const origin = model.value;
+    const id = chatId.value;
+    const run = viewCtrl;
+    const queued = await enqueue(kind, text);
+    if (queued === true) return;
+    if (queued === false && model.value === origin && (!busy.value || viewCtrl === run) && !draft.value.trim() && !useAttachments().pending.length) {
       draft.value = text;
       busy.value = false;
       await send();
+      return;
     }
+    held.set(id, [...(held.get(id) || []), { id: newId(), content: text }]);
   }
 
   /**
@@ -441,19 +478,20 @@ export const useChat = defineStore('chat', () => {
    * and lines sent quickly in parallel can arrive in any order.
    */
   let enqueuing: Promise<unknown> = Promise.resolve();
-  function enqueue(kind: string, text: string): Promise<boolean> {
+  function enqueue(kind: string, text: string): Promise<boolean | null> {
     const m = model.value;
     const done = enqueuing.then(() => postQueued(m, kind, text));
     enqueuing = done.catch(() => {});
     return done;
   }
-  async function postQueued(m: Model, kind: string, text: string): Promise<boolean> {
+  async function postQueued(m: Model, kind: string, text: string): Promise<boolean | null> {
     try {
       const out = await api.post(`/api/chats/${m.chat.id}/queue`, { id: newId(), kind, message: text });
       m.queue = out.items;
     } catch (err) {
       if (err.status === 409) return false;
       modelError(m, err.message);
+      return null;
     }
     return true;
   }
@@ -519,8 +557,12 @@ export const useChat = defineStore('chat', () => {
   async function rewind(payload: Record<string, unknown>) {
     const id = chatId.value;
     if (busy.value || !id) return;
-    try { await api.post(`/api/chats/${id}/edit`, { ...payload, thinking: useSession().thinkingPick }); } catch (err) { addError(err.message); return; }
-    await openChat(id, { url: false });
+    const origin = navigationVersion.value;
+    const view = model.value;
+    try { await api.post(`/api/chats/${id}/edit`, { ...payload, thinking: useSession().thinkingPick }); }
+    catch (err) { modelError(view, err.message); return; }
+    if (navigationVersion.value === origin) await openChat(id, { url: false });
+    else void useChats().load();
   }
 
   /**
@@ -587,13 +629,15 @@ export const useChat = defineStore('chat', () => {
     settle?.(true);
     settle = null;
     if (!a || !id || busy.value) return;
+    const origin = navigationVersion.value;
+    const view = model.value;
     const base = `/api/chats/${encodeURIComponent(id)}/questions/${a.seq}`;
     try {
       if (a.kind === 'edit-question') {
         // Files added while editing are uploaded only now, the edit being certain.
         const attachments = useAttachments();
-        const added = await attachments.commit(id, addError, 'edit');
-        if (added.failed.length) return;
+        const added = await attachments.commit(id, (message) => modelError(view, message), 'edit');
+        if (added.failed.length || navigationVersion.value !== origin) return;
         const payload = a.payload as { documentIds?: string[], images?: unknown[] };
         await rewind({
           ...a.payload,
@@ -606,14 +650,14 @@ export const useChat = defineStore('chat', () => {
       if (a.kind === 'fork') {
         const out = await api.post(`${base}/fork`, { at: a.at, withFiles });
         await useChats().load();
-        await openChat(out.chat.id);
+        if (navigationVersion.value === origin) await openChat(out.chat.id);
         return;
       }
       if (a.kind === 'delete-question') await api.del(base);
       else if (a.kind === 'delete-answer') await api.del(`${base}/answer`);
       else await api.patch(`${base}/answer`, { content: a.content });
-    } catch (err) { addError(err.message); return; }
-    await openChat(id, { url: false, resume: true });
+    } catch (err) { modelError(view, err.message); return; }
+    if (navigationVersion.value === origin) await openChat(id, { url: false, resume: true });
     useChats().load();
   }
 
@@ -671,7 +715,7 @@ export const useChat = defineStore('chat', () => {
 
   return {
     kind, messenger, assistantId, replyTo, react, hasDraft,
-    model, busy, loading, draft, draftFolder, focusTick, chatId, empty, heldHere,
+    model, busy, uploading, loading, navigationVersion, transcriptTarget, draft, draftFolder, focusTick, chatId, empty, heldHere,
     addError, newChat, openChat, send, stop, queueInput, holdInput, dropHeld, sendHeld, removeQueued,
     approve, answer, rewind, failedQuestion, retryFailed, init, start,
     action, askAction, cancelAction, confirmAction, editing, beginEdit

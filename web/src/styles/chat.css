@@ -688,6 +688,8 @@ button.live-shot:active:not(:disabled) { transform: none; }
 }
 #log.messenger .day-divider span { background: transparent; border: 0; }
 .usage-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+.usage-secondary-filters { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: .6rem; }
+.transcript-page { align-self: center; }
 .usage-filters label { display: grid; flex: 1 1 9rem; min-width: 0; gap: .2rem; }
 .usage-filters label > * { width: 100%; min-width: 0; }
 

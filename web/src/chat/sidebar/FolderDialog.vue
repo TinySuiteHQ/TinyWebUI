@@ -15,6 +15,8 @@
  * (search_chats), so both are said where the instructions are written.
  */
 import { computed, nextTick, onMounted, ref } from 'vue';
+import { api } from '../../core/api.ts';
+import type { ChatRow } from '../../stores/chats.ts';
 import { useChats } from '../../stores/chats.ts';
 import { useChat } from '../../stores/chat.ts';
 import Modal from '../../ui/Modal.vue';
@@ -38,18 +40,22 @@ const findEl = ref<HTMLInputElement>();
 /* ---------- the chats in it ---------- */
 
 const inFolder = (folder: string | null | undefined) => Boolean(props.folder) && folder === props.folder;
-const before = chats.chats.filter((c) => inFolder(c.folder)).map((c) => c.id);
+const allChats = ref<ChatRow[]>([]);
+const needsList = props.mode !== 'edit';
+const loading = ref(needsList);
+const listReady = ref(!needsList);
+const before = computed(() => allChats.value.filter((c) => inFolder(c.folder)).map((c) => c.id));
 /** In the order they were added, the ones already in it first. */
-const picked = ref<string[]>([...before]);
+const picked = ref<string[]>([]);
 const filter = ref('');
-const byId = computed(() => new Map(chats.chats.map((c) => [c.id, c])));
+const byId = computed(() => new Map(allChats.value.map((c) => [c.id, c])));
 const pickedRows = computed(() => picked.value.map((id) => byId.value.get(id)).filter((c) => c !== undefined));
 const available = computed(() => {
   const q = filter.value.trim().toLowerCase();
   const taken = new Set(picked.value);
-  return chats.chats.filter((c) => !taken.has(c.id) && (!q || c.title.toLowerCase().includes(q)));
+  return allChats.value.filter((c) => !taken.has(c.id) && (!q || c.title.toLowerCase().includes(q)));
 });
-const sameChats = computed(() => before.length === picked.value.length && before.every((id) => picked.value.includes(id)));
+const sameChats = computed(() => before.value.length === picked.value.length && before.value.every((id) => picked.value.includes(id)));
 const n = (count: number) => `${count} chat${count === 1 ? '' : 's'}`;
 
 function add(id: string) { picked.value.push(id); }
@@ -65,12 +71,12 @@ const title = computed(() => {
 const subtitle = computed(() => {
   if (props.mode === 'new') return step.value === 1 ? 'Step 1 of 2: what it is' : 'Step 2 of 2: bring in chats, or skip this';
   if (props.mode === 'edit') return props.folder || '';
-  if (props.mode === 'delete') return before.length ? `${n(before.length)} in it` : 'It has no chats';
+  if (props.mode === 'delete') return before.value.length ? `${n(before.value.length)} in it` : 'It has no chats';
   return `${n(picked.value.length)} in it`;
 });
 const submitLabel = computed(() => {
   if (props.mode === 'new') return step.value === 1 ? 'Next' : picked.value.length ? `Create with ${n(picked.value.length)}` : 'Create folder';
-  if (props.mode === 'delete') return deleteChats.value && before.length ? `Delete folder and ${n(before.length)}` : 'Delete folder';
+  if (props.mode === 'delete') return deleteChats.value && before.value.length ? `Delete folder and ${n(before.value.length)}` : 'Delete folder';
   return 'Save';
 });
 const icon = computed(() => ({ new: 'folderPlus', edit: 'folder', chats: 'folderOpen', delete: 'trash' })[props.mode]);
@@ -80,6 +86,7 @@ const icon = computed(() => ({ new: 'folderPlus', edit: 'folder', chats: 'folder
 function focusStep() { nextTick(() => (step.value === 1 ? nameEl.value : findEl.value)?.focus()); }
 
 async function submit() {
+  if (!listReady.value || saving.value) return;
   error.value = '';
   if (step.value === 1) {
     if (!name.value.trim()) { error.value = 'Give the folder a name.'; nameEl.value?.focus(); return; }
@@ -94,15 +101,15 @@ async function submit() {
   try {
     if (props.mode === 'delete' && props.folder) {
       const folder = props.folder;
-      const gone = deleteChats.value && before.length > 0;
-      await chats.deleteFolder(folder, gone);
+      const gone = deleteChats.value && before.value.length > 0;
+      await chats.deleteFolder(folder, gone, before.value);
       // The chat on screen went with it, or was about to start in it: start over outside any folder.
-      if ((gone && current.chatId && before.includes(current.chatId)) || (!current.chatId && current.draftFolder === folder)) current.newChat();
+      if ((gone && current.chatId && before.value.includes(current.chatId)) || (!current.chatId && current.draftFolder === folder)) current.newChat();
     } else if (props.mode === 'edit' && props.folder) {
       const unchanged = name.value.trim() === props.folder && prompt.value.trim() === (chats.prompts[props.folder] || '');
       if (!unchanged) await chats.saveFolder(props.folder, { rename: name.value.trim(), prompt: prompt.value });
     } else if (props.mode === 'chats' && props.folder) {
-      if (!sameChats.value) await chats.setFolderChats(props.folder, picked.value);
+      if (!sameChats.value) await chats.setFolderChats(props.folder, picked.value, before.value);
     } else {
       const folder = await chats.createFolder(name.value.trim(), prompt.value);
       if (picked.value.length) await chats.setFolderChats(folder, picked.value);
@@ -123,7 +130,17 @@ const modal = ref<InstanceType<typeof Modal>>();
 
 function back() { step.value = 1; error.value = ''; focusStep(); }
 
-onMounted(() => { if (props.mode !== 'delete') focusStep(); });
+onMounted(async () => {
+  if (props.mode !== 'delete') focusStep();
+  if (!needsList) return;
+  try {
+    allChats.value = (await api.get<{ chats: ChatRow[] }>('/api/folders/chat-list')).chats;
+    picked.value = [...before.value];
+    listReady.value = true;
+  } catch (err) {
+    error.value = err.message || 'Could not load folder chats.';
+  } finally { loading.value = false; }
+});
 </script>
 
 <template>
@@ -195,7 +212,7 @@ onMounted(() => { if (props.mode !== 'delete') focusStep(); });
       <div class="dialog-actions">
         <button v-if="mode === 'new' && step === 2" type="button" class="dialog-back" @click="back"><Icon name="arrowLeft" /> Back</button>
         <button type="button" @click="modal?.requestClose()">Cancel</button>
-        <button type="submit" class="primary" :class="{ 'danger-solid': mode === 'delete' }" :disabled="saving">{{ submitLabel }}</button>
+        <button type="submit" class="primary" :class="{ 'danger-solid': mode === 'delete' }" :disabled="saving || !listReady">{{ loading ? 'Loading chats...' : submitLabel }}</button>
       </div>
     </form>
   </Modal>

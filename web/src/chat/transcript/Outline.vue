@@ -14,6 +14,7 @@
  * day chips, and a tick per message there is noise rather than a map.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { revealThreadItem } from '../assistant/thread_navigation.ts';
 import { useChat } from '../../stores/chat.ts';
 
 const chat = useChat();
@@ -32,7 +33,8 @@ const tip = ref<{ text: string, y: number } | null>(null);
 const logEl = () => document.getElementById('log');
 const itemEl = (id: string) => logEl()?.querySelector<HTMLElement>(`[data-item="${id}"]`) ?? null;
 
-function jump(id: string) {
+async function jump(id: string) {
+  await revealThreadItem(id);
   const el = itemEl(id);
   if (!el) return;
   el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -48,7 +50,8 @@ function jump(id: string) {
 // halving: a scroll frame reads a handful of positions, not every question's.
 function locate() {
   const log = logEl();
-  const list = questions.value;
+  const mounted = new Set(Array.from(log?.querySelectorAll<HTMLElement>('.msg.user[data-item]') ?? [], (el) => el.dataset.item));
+  const list = questions.value.filter((q) => mounted.has(q.id));
   if (!log || !list.length) return;
   const line = log.getBoundingClientRect().top + log.clientHeight / 3;
   let lo = 0;

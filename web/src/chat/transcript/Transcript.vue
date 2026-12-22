@@ -23,6 +23,28 @@ const wrap = ref<HTMLElement>();
 const { pinned, pin, atEnd } = useStickToBottom(log, wrap);
 // Which stored question each answer belongs to: edit, delete and fork name it.
 const seqs = computed(() => questionSeqs(chat.model));
+const PAGE_SIZE = 120;
+const historyStart = ref<number | null>(null);
+const latestStart = computed(() => Math.max(0, chat.model.items.length - PAGE_SIZE));
+const start = computed(() => historyStart.value ?? latestStart.value);
+const rows = computed(() => chat.model.items.slice(start.value, historyStart.value == null ? undefined : start.value + PAGE_SIZE));
+watch(() => chat.transcriptTarget, (id) => {
+  if (!id || rows.value.some((item) => item.id === id)) return;
+  const index = chat.model.items.findIndex((item) => item.id === id);
+  if (index >= 0) {
+    pinned.value = false;
+    historyStart.value = Math.min(latestStart.value, Math.max(0, index - Math.floor(PAGE_SIZE / 2)));
+  }
+}, { flush: 'sync' });
+
+function showPage(offset: number) {
+  const next = Math.max(0, start.value + offset);
+  pinned.value = false;
+  historyStart.value = next >= latestStart.value ? null : next;
+  if (log.value) log.value.scrollTop = 0;
+}
+
+function latest() { historyStart.value = null; nextTick(pin); }
 
 // The assistant chat reads like a messenger: a check-in's prompt is not shown,
 // and one that found nothing to say leaves no trace at all.
@@ -58,10 +80,10 @@ const dividers = computed(() => {
 
 // A chat switch always lands on the newest message, whatever the chat before
 // it was scrolled to; so does sending, which is a clear "show me the reply".
-watch(() => chat.model.chat.id, () => nextTick(pin));
+watch(() => chat.model.chat.id, () => { chat.transcriptTarget = null; latest(); });
 watch(() => chat.model.items.length, (n, before) => {
   const last = chat.model.items[n - 1];
-  if (n > before && last?.kind === 'user') pin();
+  if (n > before && last?.kind === 'user') latest();
 });
 
 const chats = useChats();
@@ -85,12 +107,12 @@ watch([remoteDelivery, () => chat.busy, visible, () => chats.chats], () => {
   }
 });
 
-const canRead = computed(() => visible.value && pinned.value && !chat.loading && !chat.busy
+const canRead = computed(() => historyStart.value == null && visible.value && pinned.value && !chat.loading && !chat.busy
   && panels.open === null && !viewer.current && !(ui.narrow && (ui.drawerOpen || ui.threadInfo)));
 const unreadMarker = computed(() => {
-  const at = chat.model.firstUnreadAt;
-  if (!messenger.value || at == null) return null;
-  return chat.model.items.find((item) => item.kind === 'turn' && item.done && shown(item) && (atOf(item) ?? -Infinity) >= at)?.id;
+  const seq = chat.model.firstUnreadSeq;
+  if (!messenger.value || seq == null) return null;
+  return chat.model.items.find((item) => item.kind === 'turn' && item.done && shown(item) && item.answerSeq === seq)?.id;
 });
 let acknowledging = false;
 let acknowledged: { id: string; through: number } | undefined;
@@ -127,7 +149,8 @@ defineExpose({ log });
           <p v-if="assistants.current?.description">{{ assistants.current.description }}</p>
           <p v-else>Send a message to get started.</p>
         </div>
-        <template v-for="item in chat.model.items" :key="item.id">
+        <button v-if="start > 0" type="button" class="transcript-page" @click="showPage(-PAGE_SIZE)">Earlier messages</button>
+        <template v-for="item in rows" :key="item.id">
           <div v-if="dividers.has(item.id)" class="day-divider" role="separator"><span>{{ dividers.get(item.id) }}</span></div>
           <div v-if="unreadMarker === item.id" class="thread-unread-divider" role="separator" aria-label="New messages">New messages</div>
           <template v-if="!shown(item)" />
@@ -136,10 +159,11 @@ defineExpose({ log });
           <AssistantTurn v-else-if="item.kind === 'turn'" :turn="item" :question-seq="seqs.get(item.id) ?? null" />
           <div v-else class="err">{{ item.text }}</div>
         </template>
+        <button v-if="historyStart != null" type="button" class="transcript-page" @click="showPage(PAGE_SIZE)">Newer messages</button>
       </div>
     </div>
     <Transition name="fade">
-      <button v-if="!pinned && !chat.empty" type="button" class="jump-latest" @click="pin">
+      <button v-if="(!pinned || historyStart != null) && !chat.empty" type="button" class="jump-latest" @click="latest">
         <Icon name="arrowDown" size="1rem" /><span>{{ chat.busy ? 'Jump to latest' : 'Back to bottom' }}</span>
       </button>
     </Transition>

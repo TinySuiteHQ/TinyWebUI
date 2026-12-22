@@ -318,7 +318,7 @@ async function exportIt() {
           </div>
         </details>
         <details class="assistant-section">
-          <summary>Memory <span class="meta">{{ form.memory === 'own' ? 'Separate' : 'Shared' }}</span></summary>
+          <summary>Memory <span class="meta">{{ form.memory === 'own' ? 'Remembers separately' : 'Shares memory' }}</span></summary>
           <div class="field">
             <span id="assistantMemoryLabel" class="field-label">Memory</span>
             <div role="radiogroup" aria-labelledby="assistantMemoryLabel" class="assistant-tools-mode">
@@ -331,7 +331,7 @@ async function exportIt() {
 
         <!-- How it writes, and when it writes first -->
         <details class="assistant-section">
-          <summary>Replies</summary>
+          <summary>Replies <span class="meta">{{ form.replyPass === 'on' ? 'Short replies' : form.replyPass === 'off' ? 'Full replies' : 'Workspace style' }}</span></summary>
           <div class="assistant-tri">
             <label for="assistantReplyPass">Short replies</label>
             <select id="assistantReplyPass" v-model="form.replyPass"><option value="default">Default</option><option value="on">Rewrite a long answer as a text</option><option value="off">Send the answer as written</option></select>

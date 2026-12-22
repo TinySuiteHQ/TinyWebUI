@@ -276,7 +276,7 @@ export class UsageStore {
             UNION ALL SELECT chat_id, created_at, model, usage_json, NULL, kind FROM aux_usage) m
       JOIN chats c ON c.id = m.chat_id
       LEFT JOIN assistants a ON a.id = c.assistant_id AND (a.user_id IS c.user_id OR a.shared = 1)
-      WHERE ${s.sql} AND (m.request != 'reply' OR c.fork_seq IS NULL OR m.seq > c.fork_seq)
+      WHERE ${s.sql} AND (m.request != 'reply' OR c.fork_seq IS NULL OR m.seq > c.fork_seq OR m.usage_json IS NOT NULL)
     `).iterate(...s.params) as Iterable<{
       id: string; title: string; assistant_id: string | null; kind: string | null; assistant_definition: string | null;
       created_at: number | null; model: string | null; usage_json: string | null; request: UsageRequest;
@@ -339,7 +339,7 @@ export class UsageStore {
     const s = scope(userId, 'c.user_id');
     const chats = chatFilter(filter);
     const rows = this.db.prepare(`SELECT m.chat_id,m.seq,m.role,m.content,m.tool_calls_json,m.model,m.usage_json,m.created_at
-      FROM messages m JOIN chats c ON c.id=m.chat_id WHERE ${s.sql}${chats.sql} AND (NOT ? OR c.fork_seq IS NULL OR m.seq > c.fork_seq) ORDER BY m.chat_id,m.seq`).all(...s.params, ...chats.params, Number(Boolean(filter.report))) as unknown as StatisticsRow[];
+      FROM messages m JOIN chats c ON c.id=m.chat_id WHERE ${s.sql}${chats.sql} AND (NOT ? OR c.fork_seq IS NULL OR m.seq > c.fork_seq OR m.usage_json IS NOT NULL) ORDER BY m.chat_id,m.seq`).all(...s.params, ...chats.params, Number(Boolean(filter.report))) as unknown as StatisticsRow[];
     const models = new Map<string, ModelStatistics>();
     const tools = new Map<string, number>();
     const summary: Record<string, number> = { rounds: 0, pricedRounds: 0, reportedCost: 0, completedAnswers: 0,

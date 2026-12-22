@@ -110,7 +110,9 @@ function useDoc(d: DocRow) {
 // document or an image, by its type.
 async function useOutput(o: OutputSummary) {
   try {
+    const origin = chat.navigationVersion;
     const blob = await api.blob(outputUrl(o.id, true));
+    if (origin !== chat.navigationVersion || !isOpen.value) return;
     const problem = attachments.stage(new File([blob], o.filename, { type: o.mime }));
     if (problem) { error.value = problem; return; }
     if (panels.closeAll()) chat.focusTick++;
@@ -120,7 +122,9 @@ async function useOutput(o: OutputSummary) {
 }
 async function useImage(i: ImageSummary) {
   try {
+    const origin = chat.navigationVersion;
     const blob = await api.blob(imageUrl(i));
+    if (origin !== chat.navigationVersion || !isOpen.value) return;
     const ext = i.mime.split('/')[1] || 'png';
     const problem = attachments.stage(new File([blob], i.filename || `image.${ext}`, { type: i.mime }));
     if (problem) { error.value = problem; return; }

@@ -91,8 +91,8 @@ export const useChats = defineStore('chats', () => {
   }
 
   /** Makes these the folder's chats: listed ones join, the rest of its chats leave it. */
-  async function setFolderChats(name: string, chatIds: string[]) {
-    await api.patch('/api/folders/chats', { name, chatIds });
+  async function setFolderChats(name: string, chatIds: string[], expectedIds?: string[]) {
+    await api.patch('/api/folders/chats', { name, chatIds, expectedIds });
     await load();
   }
 
@@ -123,8 +123,8 @@ export const useChats = defineStore('chats', () => {
   }
 
   /** Deletes a folder; its chats move to no folder, or with `deleteChats` go with it. */
-  async function deleteFolder(name: string, deleteChats: boolean) {
-    await api.post('/api/folders/delete', { name, deleteChats });
+  async function deleteFolder(name: string, deleteChats: boolean, expectedIds?: string[]) {
+    await api.post('/api/folders/delete', { name, deleteChats, expectedIds });
     expanded.value.delete(name);
     await load();
   }

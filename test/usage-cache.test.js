@@ -139,3 +139,35 @@ test('usage reports reconcile scoped reply and background rows across filters', 
   assert.equal(store.usage.report(ALL_USERS, { ...filter, start: timestamp + 1, end: timestamp + 2 }).total.requests, 0);
   store.close();
 });
+
+test('usage includes new requests after a fork is rewound into copied history', () => {
+  const store = new Store(':memory:');
+  try {
+    const source = store.chats.create({ title: 'Source' });
+    store.messages.add(source.id, { role: 'user', content: 'Old question' });
+    const answer = store.messages.add(source.id, { role: 'assistant', content: 'Old answer', usage: { cost: 0.1 } });
+    const fork = store.chats.fork(source.id, answer, { userId: null, withFiles: false }).chat;
+    store.chats.truncateFrom(fork.id, answer);
+    store.messages.add(fork.id, { role: 'assistant', content: 'New answer', usage: { cost: 0.23, prompt_tokens: 123 } });
+    const filter = { report: true, conversation: fork.id };
+    assert.equal(store.usage.report(null, filter).total.cost, 0.23);
+    assert.equal(store.usage.statistics(null, filter).rounds, 1);
+    assert.equal(store.usage.rollup(null, filter)[0].in, 123);
+  } finally { store.close(); }
+});
+
+test('folder membership changes reject a stale snapshot that hides an old chat', () => {
+  const store = new Store(':memory:');
+  try {
+    store.chats.createFolder('Research', null);
+    for (let i = 0; i <= 200; i++) store.chats.create({ id: 'chat-' + i, title: 'Chat', createdAt: 1000 + i });
+    store.chats.setFolderChats('Research', ['chat-0', 'chat-200'], null);
+    const visible = store.chats.list(200, null).filter((chat) => chat.folder === 'Research').map((chat) => chat.id);
+    assert.deepEqual(visible, ['chat-200']);
+    assert.equal(store.chats.setFolderChats('Research', ['chat-200', 'chat-199'], null, visible), 'changed');
+    assert.equal(store.chats.deleteFolder('Research', null, { withChats: true, expectedIds: visible }), 'changed');
+    const complete = store.chats.list(-1, null).filter((chat) => chat.folder === 'Research').map((chat) => chat.id);
+    assert.equal(store.chats.setFolderChats('Research', [...complete, 'chat-199'], null, complete), 3);
+    assert.equal(store.chats.get('chat-0', null).folder, 'Research');
+  } finally { store.close(); }
+});

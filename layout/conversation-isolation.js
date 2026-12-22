@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium } from 'playwright-core';
+import { start } from '../server/server.ts';
+import { Store } from '../server/store/index.ts';
+import { layoutProvider } from './provider.js';
+
+const dir = mkdtempSync(join(tmpdir(), 'tinywebui-isolation-'));
+const dbPath = join(dir, 'test.db');
+let app, provider, browser;
+try {
+  const store = new Store(dbPath);
+  for (const id of ['one', 'two']) store.chats.create({ id, title: id });
+  const history = store.chats.create({ id: 'history', title: 'history' });
+  for (let turn = 0; turn < 125; turn++) {
+    store.messages.add(history.id, { role: 'user', content: 'Question ' + turn });
+    store.messages.add(history.id, { role: 'assistant', content: 'Answer ' + turn });
+  }
+  store.close();
+
+  provider = await layoutProvider();
+  app = await start({
+    port: 0, host: '127.0.0.1', configFile: false, dbPath, mcpServers: {},
+    config: { authMode: 'local', baseUrl: provider.url, apiKey: 'fixture', model: 'layout-model',
+      autoTitle: false, retrieval: { mode: 'lexical' } }
+  });
+  const chrome = process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' };
+  browser = await chromium.launch({ ...chrome, headless: true });
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
+  const base = 'http://127.0.0.1:' + app.address().port;
+  await page.goto(base + '/?chat=one');
+  await page.locator('#input').waitFor();
+  async function send(text) {
+    await page.fill('#input', text);
+    await page.press('#input', 'Enter');
+  }
+  async function open(id) {
+    await page.locator('#side .chat-item', { hasText: new RegExp('^' + id + '$') }).first().click();
+    await page.waitForURL('**/?chat=' + id);
+  }
+
+  const posts = [];
+  page.on('request', (req) => {
+    if (!req.url().endsWith('/api/chat')) return;
+    const { chatId, message } = req.postDataJSON();
+    posts.push({ chatId, message });
+  });
+
+  // Release the queue response only after the user is in the other chat.
+  const queueGate = Promise.withResolvers();
+  await page.route('**/queue', async (route) => {
+    await queueGate.promise;
+    await route.fulfill({ status: 409, json: { error: 'run ended' } });
+  });
+  await send('long layout reply');
+  await page.locator('.answer.streaming').waitFor();
+  const queued = page.waitForRequest((req) => req.url().endsWith('/queue'));
+  await send('for one only');
+  await queued;
+  await open('two');
+  await page.fill('#input', 'draft in two');
+  queueGate.resolve();
+  await open('one');
+  await page.getByText('for one only', { exact: true }).waitFor();
+  assert.deepEqual(posts, [{ chatId: 'one', message: 'long layout reply' }]);
+
+  await page.getByRole('button', { name: 'Send', exact: true }).waitFor();
+  const uploadGate = Promise.withResolvers();
+  await page.route('**/documents', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await uploadGate.promise;
+    await route.fulfill({ status: 400, json: { error: 'fixture upload failure' } }).catch(() => {});
+  });
+  await page.locator('#form input[type=file]').first().setInputFiles({
+    name: 'one.txt', mimeType: 'text/plain', buffer: Buffer.from('abc')
+  });
+  await page.locator('.attachment-card').waitFor();
+  const uploading = page.waitForRequest((req) => req.url().endsWith('/documents') && req.method() === 'POST');
+  await send('private draft for one');
+  await uploading;
+  await open('two');
+  uploadGate.resolve();
+  assert.equal(await page.inputValue('#input'), 'draft in two');
+  assert.equal(await page.locator('.attachment-card').count(), 0);
+  await open('one');
+  await page.locator('.attachment-card').waitFor();
+  assert.equal(await page.inputValue('#input'), 'private draft for one');
+  await open('history');
+  await page.getByText('Answer 124', { exact: true }).waitFor();
+  assert.ok(await page.locator('#log .msg.assistant.answer').count() <= 60);
+  await page.getByRole('button', { name: 'Earlier messages' }).click();
+  await page.getByText('Answer 64', { exact: true }).waitFor();
+  await page.locator('#chatOutline').getByRole('button', { name: 'Question 0', exact: true }).click();
+  await page.getByText('Answer 0', { exact: true }).waitFor();
+  console.log('Conversation isolation and transcript navigation checks passed');
+} finally {
+  await browser?.close();
+  await app?.shutdown();
+  provider?.close();
+  rmSync(dir, { recursive: true, force: true });
+}

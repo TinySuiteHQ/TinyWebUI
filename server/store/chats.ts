@@ -295,14 +295,14 @@ export class ChatStore {
     return { through: Number(row?.through ?? 0), count: Number(row?.count ?? 0) };
   }
 
-  firstUnreadAt(id: string, userId: Scope): number | null {
+  firstUnreadSeq(id: string, userId: Scope): number | null {
     const s = scope(userId, 'c.user_id');
     const row = this.db.prepare(
-      `SELECT m.created_at FROM chat_deliveries d
+      `SELECT m.seq FROM chat_deliveries d
        JOIN chats c ON c.id = d.chat_id JOIN messages m ON m.id = d.message_id
        WHERE d.chat_id = ? AND ${s.sql} ORDER BY d.id LIMIT 1`
     ).get(id, ...s.params);
-    return typeof row?.created_at === 'number' ? row.created_at : null;
+    return typeof row?.seq === 'number' ? row.seq : null;
   }
 
   /** Aggregate across the owner's history, including chats outside the sidebar page. */
@@ -403,10 +403,15 @@ export class ChatStore {
    * are not the owner's are skipped. Neither move counts as activity, so the
    * list order stays. 'missing' when there is no such folder.
    */
-  setFolderChats(name: string, ids: string[], userId: Scope): number | 'missing' {
+  setFolderChats(name: string, ids: string[], userId: Scope, expectedIds?: string[]): number | 'missing' | 'changed' {
     const owner = ownerOf(userId);
     const s = scope(owner);
     if (!this.db.prepare(`SELECT 1 FROM folders WHERE name = ? AND ${s.sql}`).get(name, ...s.params)) return 'missing';
+    if (expectedIds) {
+      const current = this.db.prepare('SELECT id FROM chats WHERE folder = ? AND ' + s.sql).all(name, ...s.params);
+      const expected = new Set(expectedIds);
+      if (current.length !== expected.size || current.some((row) => !expected.has(String(row.id)))) return 'changed';
+    }
     const keep = [...new Set(ids)];
     const marks = keep.map(() => '?').join(', ');
     this.db.exec('BEGIN');
@@ -426,11 +431,15 @@ export class ChatStore {
    * are deleted with it (each as a chat delete is). 'missing' when there is no
    * such folder of the owner's.
    */
-  deleteFolder(name: string, userId: Scope, { withChats = false } = {}): { chats: number } | 'missing' {
+  deleteFolder(name: string, userId: Scope, { withChats = false, expectedIds }: { withChats?: boolean; expectedIds?: string[] } = {}): { chats: number } | 'missing' | 'changed' {
     const owner = ownerOf(userId);
     const s = scope(owner);
     if (!this.db.prepare(`SELECT 1 FROM folders WHERE name = ? AND ${s.sql}`).get(name, ...s.params)) return 'missing';
     const ids = this.db.prepare(`SELECT id FROM chats WHERE folder = ? AND ${s.sql}`).all(name, ...s.params).map((r) => r.id as string);
+    if (withChats && expectedIds) {
+      const expected = new Set(expectedIds);
+      if (expected.size !== ids.length || ids.some((id) => !expected.has(id))) return 'changed';
+    }
     if (withChats) for (const id of ids) this.delete(id, owner);
     else this.db.prepare(`UPDATE chats SET folder = NULL WHERE folder = ? AND ${s.sql}`).run(name, ...s.params);
     this.db.prepare(`DELETE FROM folders WHERE name = ? AND ${s.sql}`).run(name, ...s.params);
@@ -571,6 +580,9 @@ export class ChatStore {
       // A frozen compaction boundary inside the cut no longer describes anything,
       // so the pinned cache breakpoint it drives has to go with it.
       const chat = this.byId(chatId);
+      if (chat?.fork_seq != null && chat.fork_seq >= seq) {
+        this.db.prepare('UPDATE chats SET fork_seq = ? WHERE id = ?').run(seq - 1, chatId);
+      }
       if (chat && chat.boundary_seq >= seq) this.touch(chatId, { boundary_seq: -1 });
       // Same for the hard window: a cut at or past the rewind point would hide
       // the very question being asked again. A checkpoint summarises what that

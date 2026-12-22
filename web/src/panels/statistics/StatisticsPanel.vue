@@ -25,6 +25,8 @@ const loading = ref(false);
 const period = ref('Last 30 days');
 const periods = ['Today', 'Yesterday', 'Last 7 days', 'Last 30 days', 'This month', 'Previous month', 'All time', 'Custom'];
 const start = ref('');
+const moreFilters = ref(false);
+const activeExtras = computed(() => Object.entries(filters.value).filter(([key, value]) => key !== 'activity' && (key === 'provider' ? value !== '*' : Boolean(value))).length);
 const end = ref('');
 const filters = ref({ activity: '', conversation: '', assistant: '', model: '', provider: '*', request: '' });
 const filterHistory: { period: string; start: string; end: string; filters: typeof filters.value }[] = [];
@@ -275,12 +277,15 @@ const attribution = computed(() => {
           <label>Through<input v-model="end" type="date"></label>
         </template>
         <label>Activity<select id="usageActivity" v-model="filters.activity"><option value="">All activity</option><option value="chat">Ordinary chats</option><option value="assistant">Assistants</option></select></label>
+        <button type="button" :aria-expanded="moreFilters" aria-controls="usageSecondaryFilters" @click="moreFilters = !moreFilters">Filters{{ activeExtras ? ' (' + activeExtras + ')' : '' }}</button>
+        <div v-show="moreFilters" id="usageSecondaryFilters" class="usage-secondary-filters">
         <label>Model<select v-model="filters.model"><option value="">All models</option><option v-for="item in report?.choices.model" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
         <label>Provider<select v-model="filters.provider"><option value="*">All providers</option><option v-for="item in report?.choices.provider" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
         <label>Request type<select v-model="filters.request"><option value="">All requests</option><option value="reply">Conversation replies</option><option value="title">Titles</option><option value="checkpoint">Conversation summaries</option></select></label>
         <label>Assistant<select v-model="filters.assistant"><option value="">All assistants</option><option v-for="item in report?.choices.assistant" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
         <label>Find conversation<input v-model="findConversation" type="search" placeholder="Search titles"></label>
         <label>Conversation<select v-model="filters.conversation"><option value="">All conversations</option><option v-for="item in conversations" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
+        </div>
         <button type="button" @click="reset">Reset</button><button v-if="canGoBack" type="button" @click="back">Back to previous filters</button>
       </div>
       <p v-if="error" class="page-error" role="alert">{{ error }}</p>

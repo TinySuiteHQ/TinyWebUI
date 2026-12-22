@@ -14,6 +14,7 @@ const emit = defineEmits<{ close: [] }>();
 const input = ref<HTMLInputElement>();
 const query = ref('');
 const selected = ref(0);
+const showResults = ref(true);
 const messages = computed(() => chat.model.items.flatMap((item) => {
   if (item.kind === 'user') return [{ id: item.id, who: 'You', at: item.at, text: item.text }];
   if (item.kind !== 'turn' || !item.done || isNothingToday(item.answer)) return [];
@@ -31,14 +32,17 @@ const results = computed(() => {
   });
 });
 const offset = computed(() => Math.floor(selected.value / 8) * 8);
-watch(query, () => { selected.value = 0; });
+watch(query, () => { selected.value = 0; showResults.value = true; });
 onMounted(() => input.value?.focus());
 function move(delta: number) {
   if (results.value.length) selected.value = (selected.value + delta + results.value.length) % results.value.length;
 }
-function jump(index: number) {
+async function jump(index: number) {
   const hit = results.value[index];
-  if (hit && showThreadItem(hit.id)) selected.value = index;
+  if (!hit) return;
+  selected.value = index;
+  showResults.value = false;
+  await showThreadItem(hit.id, hit.match);
 }
 </script>
 
@@ -52,7 +56,8 @@ function jump(index: number) {
       <button type="button" @click="emit('close')">Close</button>
     </form>
     <p v-if="query.trim()" class="meta" role="status">{{ results.length ? (selected + 1) + ' of ' + results.length : 'No matches' }}</p>
-    <ul class="thread-search-results">
+    <button v-if="!showResults && results.length" type="button" @click="showResults = true">Show results</button>
+    <ul v-if="showResults" class="thread-search-results">
       <li v-for="(hit, i) in results.slice(offset, offset + 8)" :key="offset + i">
         <button type="button" :aria-current="offset + i === selected ? 'true' : undefined" @click="jump(offset + i)">
           <strong>{{ hit.who }}</strong><span v-if="hit.at != null" class="meta"> {{ dayLabel(hit.at) }}</span>

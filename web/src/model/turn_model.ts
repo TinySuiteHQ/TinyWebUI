@@ -79,6 +79,7 @@ export type Turn = {
   shot: { id: string, src: string } | null,
   /** When its answer was written (ms): stored for a replayed one, the end of the run for a live one. */
   answeredAt: number | null,
+  answerSeq?: number,
   pending: Pending[],
   /** Files the turn's tools made (create_file, generate_image), shown under the answer. */
   outputs: OutputRef[],
@@ -117,7 +118,7 @@ export type Model = {
   items: Item[],
   chat: { id: string | null, title: string },
   unreadThrough: number,
-  firstUnreadAt: number | null,
+  firstUnreadSeq: number | null,
   queue: QueueItem[],
   tasks: Task[] | null,
   /** Set by next_run: a queued follow-up started a run of its own. */
@@ -137,7 +138,7 @@ export type Model = {
 export type StreamEvent = { type: string, [field: string]: any };
 
 export function createModel(chat: { id: string | null, title: string } = { id: null, title: 'New chat' }): Model {
-  return { items: [], chat: { ...chat }, unreadThrough: 0, firstUnreadAt: null, queue: [], tasks: null, nextRun: false, replaying: false, cur: null, thought: null, seq: 0 };
+  return { items: [], chat: { ...chat }, unreadThrough: 0, firstUnreadSeq: null, queue: [], tasks: null, nextRun: false, replaying: false, cur: null, thought: null, seq: 0 };
 }
 
 const nextId = (m: Model, prefix: string) => `${prefix}${++m.seq}`;
@@ -353,6 +354,7 @@ const HANDLERS: Record<EventType, Handler> = {
     if (!turn.answer) turn.answerAt = turn.activity.length;
     turn.answer += ev.delta ?? '';
     if (typeof ev.at === 'number') turn.answeredAt = ev.at;
+    if (typeof ev.seq === 'number') turn.answerSeq = ev.seq;
     if (turn.answer.trim()) turn.status = 'Writing…';
   },
   // The assistant's message starts: everything it wrote before was its work.
@@ -539,7 +541,7 @@ export function historyToEvents(messages: StoredMessage[], documents: Doc[] = []
       // An answer right after another answer is the assistant's message to the
       // person (the reply pass, llm.ts): the one before it was its work.
       if (prose && !msg.tool_calls?.length && before) out.push({ type: EVENT.REPLY });
-      if (prose && !msg.tool_calls?.length) out.push({ type: EVENT.TEXT, delta: prose, at: msg.at });
+      if (prose && !msg.tool_calls?.length) out.push({ type: EVENT.TEXT, delta: prose, at: msg.at, seq: msg.seq });
       // Per-round usage is stored on the message, so a reopened chat still
       // shows what each round cost.
       if (msg.usage) out.push({ type: EVENT.USAGE, usage: msg.usage });

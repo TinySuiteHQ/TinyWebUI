@@ -2,6 +2,21 @@
 
 What the page costs a browser. The latest measurement comes first; the one below it is the baseline from the move to Vue 3 + Vite. A change to how the transcript renders or streams is worth measuring again the same way.
 
+## Bounded transcript rendering
+
+The local Windows Chrome 160 run of `node layout/performance.js` measured the
+following initial opening times on disposable assistant threads.
+
+| Messages in thread | Median opening time | Browser nodes | JS heap |
+| --- | ---: | ---: | ---: |
+| 100 | 285 ms | 6,600 | 10.9 MB |
+| 1,000 | 342 ms | 7,796 | 16.8 MB |
+| 10,000 | 1,180 ms | 7,812 | 65.0 MB |
+
+The transcript renders at most 120 items at a time. The server still returns
+the full history and the client replays it into memory. Initial entry assets
+transferred about 101 kB.
+
 ## Assistant polish and Usage report
 
 The local Windows Chrome 160 run of `node layout/performance.js` used disposable assistant

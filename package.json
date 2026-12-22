@@ -47,7 +47,8 @@
     "clean": "tsc -b --clean tsconfig.build.json",
     "prepack": "npm run build",
     "eval": "node evals/run.js",
-    "test:layout": "node layout/run.js"
+    "test:layout": "node layout/run.js",
+    "test:conversation": "node layout/conversation-isolation.js"
   },
   "dependencies": {
     "@jsquash/avif": "^2.1.1",

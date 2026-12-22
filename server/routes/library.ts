@@ -60,6 +60,9 @@ export function libraryRoutes({ runs, store }: Pick<RouteDeps, 'runs' | 'store'>
 
     // Names stay a plain list (what moving a chat picks from); the folders
     // with instructions of their own come alongside, by name.
+    { method: 'GET', path: /^\/api\/folders\/chat-list$/, feature: FEATURE.FOLDERS, handle: ({ res, auth }) =>
+      json(res, 200, { chats: store.chats.list(-1, auth.userId) }) },
+
     { method: 'GET', path: /^\/api\/folders$/, feature: FEATURE.FOLDERS, handle: ({ res, auth }) =>
       json(res, 200, { folders: store.chats.listFolders(auth.userId), prompts: store.chats.folderPrompts(auth.userId) }) },
 
@@ -88,10 +91,14 @@ export function libraryRoutes({ runs, store }: Pick<RouteDeps, 'runs' | 'store'>
     // Which chats a folder holds, set in one go from its dialog: listed chats
     // join it, any it held that are not listed leave it for no folder.
     { method: 'PATCH', path: /^\/api\/folders\/chats$/, feature: FEATURE.FOLDERS, handle: async ({ req, res, auth }) => {
-      const { name, chatIds } = await readJson(req);
+      const { name, chatIds, expectedIds } = await readJson(req);
       if (typeof name !== 'string' || !name.trim()) return json(res, 400, { error: 'folder name required' });
       if (!Array.isArray(chatIds) || !chatIds.every((id) => typeof id === 'string')) return json(res, 400, { error: 'chatIds must be a list of chat ids' });
-      const moved = store.chats.setFolderChats(name, chatIds, auth.userId);
+      if (expectedIds !== undefined && (!Array.isArray(expectedIds) || !expectedIds.every((id) => typeof id === 'string'))) {
+        return json(res, 400, { error: 'expectedIds must be a list of chat ids' });
+      }
+      const moved = store.chats.setFolderChats(name, chatIds, auth.userId, expectedIds);
+      if (moved === 'changed') return json(res, 409, { error: 'Folder contents changed. Reopen this dialog and review the current list.' });
       if (moved === 'missing') return json(res, 404, { error: 'no such folder' });
       return json(res, 200, { folder: name, chats: moved });
     } },
@@ -99,10 +106,14 @@ export function libraryRoutes({ runs, store }: Pick<RouteDeps, 'runs' | 'store'>
     // A folder goes: its chats leave it for no folder, or with `deleteChats`
     // are deleted with it. POST, as the name rides in the body (any character).
     { method: 'POST', path: /^\/api\/folders\/delete$/, feature: FEATURE.FOLDERS, handle: async ({ req, res, auth }) => {
-      const { name, deleteChats } = await readJson(req);
+      const { name, deleteChats, expectedIds } = await readJson(req);
       if (typeof name !== 'string' || !name.trim()) return json(res, 400, { error: 'folder name required' });
       if (deleteChats !== undefined && typeof deleteChats !== 'boolean') return json(res, 400, { error: 'deleteChats must be true or false' });
-      const done = store.chats.deleteFolder(name, auth.userId, { withChats: deleteChats === true });
+      if (expectedIds !== undefined && (!Array.isArray(expectedIds) || !expectedIds.every((id) => typeof id === 'string'))) {
+        return json(res, 400, { error: 'expectedIds must be a list of chat ids' });
+      }
+      const done = store.chats.deleteFolder(name, auth.userId, { withChats: deleteChats === true, expectedIds });
+      if (done === 'changed') return json(res, 409, { error: 'Folder contents changed. Reopen this dialog and review the current list.' });
       if (done === 'missing') return json(res, 404, { error: 'no such folder' });
       return json(res, 200, { folder: name, chats: done.chats, chatsDeleted: deleteChats === true });
     } },

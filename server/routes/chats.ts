@@ -157,7 +157,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         messages: live ? messages.slice(0, run.baseCount) : messages,
         running: Boolean(live),
         unreadThrough: store.chats.unread(found.id).through,
-        firstUnreadAt: found.kind ? store.chats.firstUnreadAt(found.id, auth.userId) : null,
+        firstUnreadSeq: found.kind ? store.chats.firstUnreadSeq(found.id, auth.userId) : null,
         queued: store.chats.listQueued(found.id),
         tasks: store.chats.visibleTasks(found.id),
         documents: store.documents.list(found.id)

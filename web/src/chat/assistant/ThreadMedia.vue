@@ -82,7 +82,7 @@ function close() {
 async function jump(source: string) {
   ui.threadInfo = false;
   await nextTick();
-  if (!showThreadItem(source)) document.getElementById('threadMediaBtn')?.focus();
+  if (!(await showThreadItem(source))) document.getElementById('threadMediaBtn')?.focus();
 }
 const counts = computed<Record<Tab, number>>(() => ({ media: media.value.length, files: files.value.length, links: links.value.length }));
 const EMPTY: Record<Tab, string> = {
