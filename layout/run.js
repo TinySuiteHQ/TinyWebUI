@@ -108,7 +108,7 @@ async function seed(dbPath) {
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's1', content: '<results>...</results>' });
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's2', content: '<url_grounded_answers>...</url_grounded_answers>' });
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's3', content: '- Page URL: https://cooking.example.org/\n- Page Title: Cooking with what you have, a title long enough to be cut' });
-    store.messages.add(thread.id, { role: 'assistant', content: ANSWER(1) });
+    store.messages.add(thread.id, { role: 'assistant', content: ANSWER(1), model: 'layout-model', usage: { prompt_tokens: 120, completion_tokens: 35, cost: 0.02, provider: 'Test provider' } });
     const scout = store.chats.threadFor('tiny', 'Tiny', null).chat;
     for (let i = 0; i < 101; i++) {
       store.chats.deliver(scout.id, store.messages.add(scout.id, { role: 'assistant', content: 'An unread check-in' }));
@@ -258,8 +258,9 @@ const STATES = [
     return true;
   } },
   ...[false, true].map((dark) => ({ name: dark ? 'streaming reply in dark mode with reduced motion' : 'streaming reply', dark, run: async (page) => {
-    await page.fill('#input', 'short layout reply');
+    await page.fill('#input', 'short layout reply https://example.test');
     await page.click('#send');
+    await page.locator('#log .msg.user a[href="https://example.test"]').waitFor();
     await page.waitForSelector('.answer.streaming p');
     const positions = await page.evaluate(() => new Promise((resolve) => {
       const answer = document.querySelector('.answer.streaming');
@@ -415,6 +416,7 @@ const STATES = [
       await openSidebarItem(page, shape, '#open-assistants');
       await page.click('#newAssistant');
       await page.waitForSelector('dialog[open] .assistant-fields');
+      await page.getByText('Tools and permissions', { exact: true }).click();
       await page.locator('dialog[open] .assistant-tools-mode input[type=radio]').nth(1).check();
       await settle(page);
       return true;
@@ -440,6 +442,57 @@ const STATES = [
       await page.waitForSelector('#threadMedia');
       await page.locator('#threadMedia .side-tab', { hasText: 'Links' }).click();
       await settle(page);
+      return true;
+    }
+  },
+  {
+    name: 'assistant conversation search',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
+      await page.click('#threadSearchBtn');
+      const answer = await page.locator('.msg.assistant.answer .md').first().innerText();
+      await page.getByRole('searchbox', { name: 'Find in conversation' }).fill(answer.trim().split(/\s+/).slice(0, 3).join(' '));
+      await page.locator('.thread-search-results button').first().click();
+      await page.locator('#log .flash').waitFor();
+      return true;
+    }
+  },
+  {
+    name: 'assistant streaming completion',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
+      const link = 'https://example.test/shared/' + Date.now();
+      await page.locator('#input').fill('Short layout reply ' + link);
+      await page.locator('#input').press('Enter');
+      const message = '#log .msg.user:has(a[href="' + link + '"])';
+      const selector = message + ' ~ .turn .msg.assistant.answer';
+      await page.locator(message).waitFor();
+      await page.locator(selector).filter({ hasText: 'A reply that stays in place.' }).waitFor();
+      const bounds = await page.evaluate(async (selector) => {
+        const answer = document.querySelector(selector);
+        const first = answer.getBoundingClientRect().top + document.querySelector('#log').scrollTop;
+        for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+        return [first, answer.getBoundingClientRect().top + document.querySelector('#log').scrollTop];
+      }, selector);
+      assert.ok(Math.abs(bounds[0] - bounds[1]) <= 1, 'settled assistant reply retains its position');
+      return true;
+    }
+  },
+  {
+    name: 'usage filtered to assistants',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-statistics');
+      await page.locator('#statistics .kpis').waitFor();
+      const [response] = await Promise.all([
+        page.waitForResponse((response) => response.url().includes('activity=assistant')),
+        page.locator('#usageActivity').selectOption('assistant')
+      ]);
+      assert.equal(response.status(), 200, await response.text());
+      await page.locator('#statistics .kpis').waitFor();
+      assert.match(await page.locator('#statistics .data-table').first().innerText(), /Chef Luigi/);
       return true;
     }
   },
@@ -511,10 +564,10 @@ async function main() {
             await page.emulateMedia({ colorScheme: previousDark ? 'dark' : 'light',
               reducedMotion: previousDark ? 'reduce' : 'no-preference' });
           }
-          await page.goto(app.base + (state.path || '/'));
-          await page.waitForSelector('.composer-model');
-          if (state.path) await page.waitForSelector('#log .wrap');
           try {
+            await page.goto(app.base + (state.path || '/'));
+            await page.waitForSelector('#shell', { timeout: 15000 });
+            if (state.path) await page.waitForSelector('#log .wrap');
             if (state.many) {
               await openSettings(page, shape);
               // A phone shows one screen at a time: the list first, then each section with a way back to it.

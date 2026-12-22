@@ -1290,7 +1290,7 @@ button.primary { color: var(--bg); }
 #side {
   --side-control-gap: .875rem;
   border: 0; border-right: 1px solid var(--line); border-radius: 0; background: var(--panel);
-  box-shadow: none; padding: .5rem; overflow: hidden;
+  box-shadow: none; padding: .5rem; overflow: clip;
 }
 /* The brand row is as tall as a page header, so its toggle sits level with the titles beside it. */
 .brand { display: flex; align-items: center; gap: .25rem; height: 2rem; margin-bottom: .5rem; }

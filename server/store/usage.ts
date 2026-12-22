@@ -1,3 +1,4 @@
+import type { UsageActivity, UsageAmount, UsageBreakdown, UsageGroup, UsageReport, UsageRequest } from '../../shared/api.ts';
 import { parseColumn } from './wire.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { scope, type Scope } from './scope.ts';
@@ -25,7 +26,58 @@ interface AttributionSide { total: number; reported: number; buckets: Bucket[] }
 interface AttributionTotal { requests: number; input: AttributionSide; output: AttributionSide; cached: number }
 
 /** Which rounds a statistics view covers; see matches(). */
-export interface UsageFilter { model?: string; provider?: string | null }
+export interface UsageFilter {
+  model?: string;
+  provider?: string | null;
+  start?: number;
+  end?: number;
+  activity?: UsageActivity;
+  conversation?: string;
+  assistant?: string;
+  request?: UsageRequest;
+  report?: boolean;
+  zone?: string;
+  group?: UsageGroup;
+  sort?: 'requests' | 'input' | 'output' | 'cost';
+  ascending?: boolean;
+  page?: number;
+}
+
+function chatFilter(filter: UsageFilter) {
+  const conditions: string[] = [];
+  const params: string[] = [];
+  if (filter.activity === 'assistant') conditions.push("c.kind = 'assistant'");
+  if (filter.activity === 'chat') conditions.push("c.kind IS NOT 'assistant'");
+  if (filter.conversation != null) { conditions.push('c.id = ?'); params.push(filter.conversation); }
+  if (filter.assistant != null) { conditions.push("c.kind = 'assistant' AND coalesce(c.assistant_id, '') = ?"); params.push(filter.assistant); }
+  return { sql: conditions.length ? ' AND ' + conditions.join(' AND ') : '', params };
+}
+
+function inRange(at: number | null, filter: UsageFilter) {
+  return (filter.start == null || (at != null && at >= filter.start))
+    && (filter.end == null || (at != null && at < filter.end));
+}
+
+function reportedCost(usage: StoredUsage | null) {
+  const raw = usage?.cost ?? usage?.total_cost;
+  return raw != null && Number.isFinite(Number(raw)) ? Number(raw) : null;
+}
+
+function emptyAmount(): UsageAmount {
+  return { requests: 0, priced: 0, input: 0, output: 0, cached: 0, cost: null };
+}
+
+function addAmount(target: UsageAmount, usage: StoredUsage | null) {
+  target.requests++;
+  target.input += inputTokens(usage) ?? 0;
+  target.output += outputTokens(usage) ?? 0;
+  target.cached += cacheReads(usage) ?? 0;
+  const cost = reportedCost(usage);
+  if (cost != null) { target.priced++; target.cost = (target.cost ?? 0) + cost; }
+}
+
+const dateFormat = (zone?: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: zone ?? 'UTC', dateStyle: 'short' });
+
 
 /** Adds one stored attribution snapshot (see harness/attribution.js) into a running total. */
 function mergeAttribution(target: AttributionTotal | undefined, snapshot: Attribution | undefined): AttributionTotal | undefined {
@@ -34,15 +86,16 @@ function mergeAttribution(target: AttributionTotal | undefined, snapshot: Attrib
   target.requests++;
   for (const side of ['input', 'output'] as const) {
     const value = snapshot[side];
-    if (!value) continue;
-    if (value.total !== null) { target[side].total += value.total; target[side].reported++; }
-    for (const b of value.buckets || []) {
+    if (!value || !Array.isArray(value.buckets)) continue;
+    if (typeof value.total === 'number' && Number.isFinite(value.total)) { target[side].total += value.total; target[side].reported++; }
+    for (const b of value.buckets) {
+      if (!b || typeof b.category !== 'string' || !Number.isFinite(b.tokens)) continue;
       let existing = target[side].buckets.find((x) => x.category === b.category && x.source === b.source && x.capability === b.capability);
       if (!existing) target[side].buckets.push(existing = { ...b, tokens: 0 });
       existing.tokens += b.tokens;
     }
   }
-  target.cached += snapshot.cached || 0;
+  target.cached += typeof snapshot.cached === 'number' && Number.isFinite(snapshot.cached) ? snapshot.cached : 0;
   return target;
 }
 
@@ -125,7 +178,7 @@ interface StatisticsRow {
   model: string | null; usage_json: string | null; created_at: number | null;
 }
 interface ModelStatistics extends Tokens { model: string; rounds: number; pricedRounds: number; cost: number }
-interface AnswerTally { rounds: number; usageRounds: number; pricedRounds: number; cost: number; tokens: number; complete: boolean }
+interface AnswerTally { rounds: number; usageRounds: number; pricedRounds: number; cost: number; tokens: number; complete: boolean; excluded?: boolean }
 interface PricedGroup {
   model: string; provider: string | null; cost: number; discount: number; discounted: number;
   rounds: { fresh: number; cached: number; inputCost: number; cost: number | null }[];
@@ -166,16 +219,18 @@ export class UsageStore {
    */
   rollup(userId: Scope, filter: UsageFilter = {}) {
     const s = scope(userId, 'c.user_id');
+    const chats = chatFilter(filter);
+    const date = filter.report ? dateFormat(filter.zone) : null;
     const rows = this.db.prepare(`
       SELECT CASE WHEN m.created_at IS NOT NULL
                THEN strftime('%Y-%m-%d', m.created_at / 1000, 'unixepoch')
                ELSE 'unknown' END AS day,
-             m.model, m.usage_json
-      FROM (SELECT chat_id, created_at, model, usage_json FROM messages
-            UNION ALL SELECT chat_id, created_at, model, usage_json FROM aux_usage) m
+             m.model, m.usage_json, m.created_at, m.request
+      FROM (SELECT chat_id, created_at, model, usage_json, 'reply' AS request FROM messages
+            UNION ALL SELECT chat_id, created_at, model, usage_json, kind FROM aux_usage) m
       JOIN chats c ON c.id=m.chat_id
-      WHERE m.usage_json IS NOT NULL AND ${s.sql}
-    `).all(...s.params) as { day: string; model: string | null; usage_json: string }[];
+      WHERE m.usage_json IS NOT NULL AND ${s.sql}${chats.sql}
+    `).all(...s.params, ...chats.params) as { day: string; model: string | null; usage_json: string; created_at: number | null; request: string }[];
 
     const byDay = new Map<string, DayRollup>();
     for (const row of rows) {
@@ -186,7 +241,8 @@ export class UsageStore {
       const outTok = outputTokens(u) ?? 0;
       const cached = cacheReads(u) ?? 0;
       const model = row.model || u.model || 'unknown';
-      if (!matches(filter, model, u.provider)) continue;
+      if (!matches(filter, model, u.provider) || !inRange(row.created_at, filter) || (filter.request && row.request !== filter.request)) continue;
+      if (date && row.created_at != null) row.day = date.format(row.created_at);
 
       const cost = u.cost != null && Number.isFinite(Number(u.cost)) ? Number(u.cost) : null;
       if (!byDay.has(row.day)) byDay.set(row.day, { day: row.day, in: 0, out: 0, cached: 0, models: new Map() });
@@ -211,10 +267,79 @@ export class UsageStore {
       .sort((a, b) => a.day.localeCompare(b.day));
   }
 
+  report(userId: Scope, filter: UsageFilter): UsageReport {
+    const s = scope(userId, 'c.user_id');
+    const rows = this.db.prepare(`
+      SELECT c.id, c.title, c.assistant_id, c.kind, a.def_json AS assistant_definition,
+             m.created_at, m.model, m.usage_json, m.request
+      FROM (SELECT chat_id, created_at, model, usage_json, seq, 'reply' AS request FROM messages WHERE role = 'assistant'
+            UNION ALL SELECT chat_id, created_at, model, usage_json, NULL, kind FROM aux_usage) m
+      JOIN chats c ON c.id = m.chat_id
+      LEFT JOIN assistants a ON a.id = c.assistant_id AND (a.user_id IS c.user_id OR a.shared = 1)
+      WHERE ${s.sql} AND (m.request != 'reply' OR c.fork_seq IS NULL OR m.seq > c.fork_seq)
+    `).iterate(...s.params) as Iterable<{
+      id: string; title: string; assistant_id: string | null; kind: string | null; assistant_definition: string | null;
+      created_at: number | null; model: string | null; usage_json: string | null; request: UsageRequest;
+    }>;
+    const options = { conversation: new Map<string, string>(), assistant: new Map<string, string>(),
+      model: new Map<string, string>(), provider: new Map<string, string>() };
+    const total = emptyAmount();
+    const background = emptyAmount();
+    const groups = new Map<string, UsageBreakdown>();
+    const timeline = new Map<string, UsageBreakdown>();
+    const date = dateFormat(filter.zone);
+    function add(map: Map<string, UsageBreakdown>, key: string, label: string, usage: StoredUsage | null) {
+      let amount = map.get(key);
+      if (!amount) { amount = { key, label, ...emptyAmount() }; map.set(key, amount); }
+      addAmount(amount, usage);
+    }
+    for (const row of rows) {
+      const usage = parseColumn(row.usage_json, 'object') as StoredUsage | null;
+      const model = row.model || (typeof usage?.model === 'string' ? usage.model : 'unknown');
+      const provider = typeof usage?.provider === 'string' ? usage.provider : '';
+      const assistant = row.assistant_id ?? '';
+      const activity = row.kind === 'assistant' ? 'assistant' : 'chat';
+      const definition = parseColumn(row.assistant_definition, 'object');
+      const assistantName = typeof definition?.name === 'string' ? definition.name : activity === 'assistant' ? row.title : 'Ordinary chats';
+      const title = activity === 'assistant' ? assistantName : row.title;
+      options.conversation.set(row.id, title);
+      if (activity === 'assistant') options.assistant.set(assistant, assistantName);
+      options.model.set(model, model);
+      options.provider.set(provider, provider || 'Unknown provider');
+      if (!matches(filter, model, provider) || !inRange(row.created_at, filter)
+        || (filter.activity && filter.activity !== activity)
+        || (filter.conversation != null && filter.conversation !== row.id)
+        || (filter.assistant != null && (activity !== 'assistant' || filter.assistant !== assistant))
+        || (filter.request && filter.request !== row.request)) continue;
+      const day = row.created_at == null ? 'unknown' : date.format(row.created_at);
+      const dimensions: Record<UsageGroup, [string, string]> = {
+        conversation: [row.id, title], assistant: [assistant, assistantName],
+        activity: [activity, activity === 'assistant' ? 'Assistants' : 'Ordinary chats'],
+        model: [model, model], provider: [provider, provider || 'Unknown provider'],
+        request: [row.request, row.request === 'reply' ? 'Conversation replies' : row.request === 'title' ? 'Titles' : 'Conversation summaries'],
+        date: [day, day === 'unknown' ? 'Unknown date' : day]
+      };
+      addAmount(total, usage);
+      if (row.request !== 'reply') addAmount(background, usage);
+      add(timeline, day, dimensions.date[1], usage);
+      add(groups, ...dimensions[filter.group ?? 'conversation'], usage);
+    }
+    const list = [...groups.values()];
+    const sort = filter.sort ?? 'requests';
+    list.sort((a, b) => (((a[sort] ?? -Infinity) - (b[sort] ?? -Infinity)) * (filter.ascending ? 1 : -1))
+      || a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
+    const offset = (filter.page ?? 0) * 25;
+    const choices = Object.fromEntries(Object.entries(options).map(([field, values]) =>
+      [field, [...values].map(([key, label]) => ({ key, label })).sort((a, b) => a.label.localeCompare(b.label))])) as UsageReport['choices'];
+    return { total, background, timeline: [...timeline.values()].sort((a, b) => a.key.localeCompare(b.key)),
+      breakdown: list.slice(offset, offset + 25), breakdownCount: list.length, choices };
+  }
+
   statistics(userId: Scope, filter: UsageFilter = {}) {
     const s = scope(userId, 'c.user_id');
+    const chats = chatFilter(filter);
     const rows = this.db.prepare(`SELECT m.chat_id,m.seq,m.role,m.content,m.tool_calls_json,m.model,m.usage_json,m.created_at
-      FROM messages m JOIN chats c ON c.id=m.chat_id WHERE ${s.sql} ORDER BY m.chat_id,m.seq`).all(...s.params) as unknown as StatisticsRow[];
+      FROM messages m JOIN chats c ON c.id=m.chat_id WHERE ${s.sql}${chats.sql} AND (NOT ? OR c.fork_seq IS NULL OR m.seq > c.fork_seq) ORDER BY m.chat_id,m.seq`).all(...s.params, ...chats.params, Number(Boolean(filter.report))) as unknown as StatisticsRow[];
     const models = new Map<string, ModelStatistics>();
     const tools = new Map<string, number>();
     const summary: Record<string, number> = { rounds: 0, pricedRounds: 0, reportedCost: 0, completedAnswers: 0,
@@ -231,7 +356,7 @@ export class UsageStore {
     let answer: AnswerTally | null = null;
     const finishAnswer = () => {
       if (!answer) return;
-      if (answer.complete) {
+      if (answer.complete && !answer.excluded) {
         summary.completedAnswers++;
         summary.answerRoundsTotal = (summary.answerRoundsTotal || 0) + answer.rounds;
         if (answer.rounds && answer.pricedRounds === answer.rounds) {
@@ -247,9 +372,10 @@ export class UsageStore {
       if (row.role !== 'assistant') continue;
       // Loose on purpose: usage is whatever the provider reported, read field by field below.
       const usage: any = parseColumn(row.usage_json, 'object') ?? null;
-      const model = row.model || usage?.model || 'unknown';
+      const model = row.model || (typeof usage?.model === 'string' ? usage.model : 'unknown');
       addTarget(targets, model, usage?.provider);
-      if (!matches(filter, model, usage?.provider)) {
+      if (!matches(filter, model, usage?.provider) || !inRange(row.created_at, filter) || (filter.request && filter.request !== 'reply')) {
+        if (answer && filter.report) answer.excluded = true;
         // Still the round the next one is judged against: a filtered-out
         // upstream in between is exactly what makes the next one a switch.
         if (usage) prevRound = { input: tally([usage]).in, provider: usage.provider ?? null, at: row.created_at };
@@ -316,13 +442,13 @@ export class UsageStore {
     }
     // Kept out of rounds and answers: these are not turns, but they are spent.
     const aux = { requests: 0, pricedRequests: 0, cost: 0 };
-    for (const row of this.db.prepare(`SELECT a.model, a.usage_json FROM aux_usage a
-      JOIN chats c ON c.id=a.chat_id WHERE ${s.sql}`).all(...s.params) as { model: string | null; usage_json: string }[]) {
+    for (const row of this.db.prepare(`SELECT a.model, a.usage_json, a.created_at, a.kind FROM aux_usage a
+      JOIN chats c ON c.id=a.chat_id WHERE ${s.sql}${chats.sql}`).all(...s.params, ...chats.params) as { model: string | null; usage_json: string; created_at: number | null; kind: UsageRequest }[]) {
       const usage: any = parseColumn(row.usage_json, 'object');
       if (!usage) continue;
       const model = row.model || usage.model || 'unknown';
       addTarget(targets, model, usage.provider);
-      if (!matches(filter, model, usage.provider)) continue;
+      if (!matches(filter, model, usage.provider) || !inRange(row.created_at, filter) || (filter.request && filter.request !== row.kind)) continue;
       aux.requests++;
       const costValue = usage.cost ?? usage.total_cost;
       if (costValue != null && Number.isFinite(Number(costValue))) { aux.pricedRequests++; aux.cost += Number(costValue); }

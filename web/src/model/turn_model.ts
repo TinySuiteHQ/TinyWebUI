@@ -117,6 +117,7 @@ export type Model = {
   items: Item[],
   chat: { id: string | null, title: string },
   unreadThrough: number,
+  firstUnreadAt: number | null,
   queue: QueueItem[],
   tasks: Task[] | null,
   /** Set by next_run: a queued follow-up started a run of its own. */
@@ -136,7 +137,7 @@ export type Model = {
 export type StreamEvent = { type: string, [field: string]: any };
 
 export function createModel(chat: { id: string | null, title: string } = { id: null, title: 'New chat' }): Model {
-  return { items: [], chat: { ...chat }, unreadThrough: 0, queue: [], tasks: null, nextRun: false, replaying: false, cur: null, thought: null, seq: 0 };
+  return { items: [], chat: { ...chat }, unreadThrough: 0, firstUnreadAt: null, queue: [], tasks: null, nextRun: false, replaying: false, cur: null, thought: null, seq: 0 };
 }
 
 const nextId = (m: Model, prefix: string) => `${prefix}${++m.seq}`;

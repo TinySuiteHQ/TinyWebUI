@@ -87,6 +87,11 @@ watch([remoteDelivery, () => chat.busy, visible, () => chats.chats], () => {
 
 const canRead = computed(() => visible.value && pinned.value && !chat.loading && !chat.busy
   && panels.open === null && !viewer.current && !(ui.narrow && (ui.drawerOpen || ui.threadInfo)));
+const unreadMarker = computed(() => {
+  const at = chat.model.firstUnreadAt;
+  if (!messenger.value || at == null) return null;
+  return chat.model.items.find((item) => item.kind === 'turn' && item.done && shown(item) && (atOf(item) ?? -Infinity) >= at)?.id;
+});
 let acknowledging = false;
 let acknowledged: { id: string; through: number } | undefined;
 watch([canRead, () => chat.model, () => chat.model.unreadThrough, () => chats.chats], async (_, __, cleanup) => {
@@ -117,12 +122,14 @@ defineExpose({ log });
   <div class="log-area">
     <div id="log" ref="log" :class="{ loading: chat.loading, messenger }" :aria-busy="chat.loading ? 'true' : undefined">
       <div id="wrap" ref="wrap" class="wrap">
-        <div v-if="messenger && !chat.model.items.length" class="messenger-hello">
-          <p v-if="!assistants.current || assistants.current.builtin">Hi, I'm {{ assistants.name }}! Tell me about yourself and what you're into: I'll remember, keep an eye out, and message you when I find something good.</p>
-          <p v-else>Hi, I'm {{ assistants.name }}!{{ assistants.current.description ? ` ${assistants.current.description}.` : '' }} What can I do for you?</p>
+        <div v-if="messenger && !chat.loading && !chat.model.items.length" class="messenger-hello">
+          <p><strong>{{ assistants.name }}</strong></p>
+          <p v-if="assistants.current?.description">{{ assistants.current.description }}</p>
+          <p v-else>Send a message to get started.</p>
         </div>
         <template v-for="item in chat.model.items" :key="item.id">
           <div v-if="dividers.has(item.id)" class="day-divider" role="separator"><span>{{ dividers.get(item.id) }}</span></div>
+          <div v-if="unreadMarker === item.id" class="thread-unread-divider" role="separator" aria-label="New messages">New messages</div>
           <template v-if="!shown(item)" />
           <UserMessage v-else-if="item.kind === 'user'" :item="item" />
           <AutomationRun v-else-if="item.kind === 'automation'" :origin="item.origin" />

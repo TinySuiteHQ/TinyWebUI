@@ -1,5 +1,7 @@
 import { json, readJson } from '../http.ts';
 import { FEATURE } from '../../shared/features.ts';
+import { USAGE_GROUPS } from '../../shared/api.ts';
+import type { UsageFilter } from '../store/usage.ts';
 import type { SearchHitView, UsageReply } from '../../shared/api.ts';
 import type { Route, RouteDeps } from './types.ts';
 
@@ -27,7 +29,32 @@ export function libraryRoutes({ runs, store }: Pick<RouteDeps, 'runs' | 'store'>
     // upstream serving it.
     { method: 'GET', path: /^\/api\/usage$/, feature: FEATURE.STATISTICS, handle: ({ res, auth, url }) => {
       const q = url.searchParams;
-      const filter = { model: q.get('model') || undefined, provider: q.has('provider') ? q.get('provider') : undefined };
+      const filter: UsageFilter = { model: q.get('model') || undefined, provider: q.has('provider') ? q.get('provider') : undefined };
+      if (q.get('report') === '1') {
+        filter.report = true;
+        const activity = q.get('activity');
+        const request = q.get('request');
+        const sort = q.get('sort');
+        const zone = q.get('zone') ?? 'UTC';
+        const start = q.has('start') ? Number(q.get('start')) : undefined;
+        const end = q.has('end') ? Number(q.get('end')) : undefined;
+        const page = Number(q.get('page') ?? '0');
+        const validDate = (n: number | undefined) => n == null || (Number.isSafeInteger(n) && Math.abs(n) <= 8.64e15);
+        if (!validDate(start) || !validDate(end) || (start != null && end != null && start >= end)
+          || !Number.isSafeInteger(page) || page < 0 || page > 1_000_000) {
+          return json(res, 400, { error: 'Invalid Usage dates or page.' });
+        }
+        try { new Intl.DateTimeFormat('en', { timeZone: zone }); }
+        catch { return json(res, 400, { error: 'Invalid Usage time zone.' }); }
+        Object.assign(filter, { start, end, zone, page, ascending: q.get('order') === 'asc',
+          conversation: q.get('conversation') ?? undefined, assistant: q.get('assistant') ?? undefined });
+        filter.group = USAGE_GROUPS.find((group) => group === q.get('group'));
+        if (sort === 'requests' || sort === 'input' || sort === 'output' || sort === 'cost') filter.sort = sort;
+        if (activity === 'chat' || activity === 'assistant') filter.activity = activity;
+        if (request === 'reply' || request === 'title' || request === 'checkpoint') filter.request = request;
+        return json(res, 200, { days: store.usage.rollup(auth.userId, filter),
+          statistics: store.usage.statistics(auth.userId, filter), report: store.usage.report(auth.userId, filter) } satisfies UsageReply);
+      }
       return json(res, 200, { days: store.usage.rollup(auth.userId, filter), statistics: store.usage.statistics(auth.userId, filter) } satisfies UsageReply);
     } },
 

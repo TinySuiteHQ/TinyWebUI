@@ -2,17 +2,14 @@
 /** The earlier message a message answers, quoted above it; a click scrolls to it. */
 import { useAssistant } from '../../stores/assistant.ts';
 import type { ReplyRef } from '../../../../shared/assistant.ts';
+import { showMessage } from './thread_navigation.ts';
 const assistants = useAssistant();
 
 const props = defineProps<{ reply: ReplyRef }>();
 
 function jump() {
   const part = props.reply.to === 'assistant' ? 'answer' : 'question';
-  const el = document.querySelector<HTMLElement>(`[data-seq="${props.reply.seq}"][data-part="${part}"]`);
-  if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  el.classList.add('flash');
-  setTimeout(() => el.classList.remove('flash'), 1200);
+  showMessage((node) => node.dataset.seq === String(props.reply.seq) && node.dataset.part === part);
 }
 </script>
 

@@ -111,7 +111,7 @@ function onKey(e: KeyboardEvent) {
 </script>
 
 <template>
-  <div class="turn" :class="{ live: !turn.done, messenger }">
+  <div class="turn" :data-item="turn.id" :class="{ live: !turn.done, messenger }">
     <template v-for="(s, i) in segs" :key="s.id">
       <ActivityDrawer v-if="s.kind === 'work' && drawn(i)" :entries="s.entries" :started-at="s.startedAt" :ended-at="s.endedAt"
                       :live="newest(i) && !turn.answer.trim()" :working="newest(i)" :status="turn.status" />
@@ -139,9 +139,11 @@ function onKey(e: KeyboardEvent) {
       <Markdown :text="turn.answer" />
       <span v-if="messenger && myReaction" class="reaction-badge" :title="`You reacted ${myReaction}`">{{ myReaction }}</span>
     </div>
-    <time v-if="messenger && turn.done && turn.answer && turn.answeredAt && !editing" class="msg-time"
-          :datetime="new Date(turn.answeredAt).toISOString()" :title="full(turn.answeredAt)">{{ clock(turn.answeredAt) }}</time>
     <OutputCards v-if="turn.outputs.length && !editing" :outputs="turn.outputs" />
+    <div v-if="messenger && answerShown && turn.answer && !editing" class="msg-time">
+      <time v-if="turn.done && turn.answeredAt" :datetime="new Date(turn.answeredAt).toISOString()"
+            :title="full(turn.answeredAt)">{{ clock(turn.answeredAt) }}</time>
+    </div>
     <TurnCitations v-if="!messenger && !editing" :turn="turn" />
     <form v-if="editing" class="composer composer-inline answer-edit" @submit.prevent="save">
       <textarea ref="area" v-model="text" class="composer-input" rows="3" aria-label="Edit answer" spellcheck="true"
@@ -154,7 +156,7 @@ function onKey(e: KeyboardEvent) {
       </div>
     </form>
     <TurnError v-for="(e, i) in turn.errors" :key="`e${i}`" :error="e" :turn-id="turn.id" />
-    <div v-if="(turn.done ? (turn.answer || rounds || stored) : !messenger && turn.answer) && !editing" class="turn-meta">
+    <div v-if="(turn.done ? (turn.answer || rounds || stored) : answerShown && turn.answer) && !editing" class="turn-meta">
       <button v-if="turn.done && turn.answer" type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy answer'" aria-label="Copy answer" @click="copy">
         <Icon :name="copied ? 'check' : 'copy'" size="1rem" />
       </button>

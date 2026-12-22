@@ -1,0 +1,64 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue';
+import { useChat } from '../../stores/chat.ts';
+import { useAssistant } from '../../stores/assistant.ts';
+import { useConfig } from '../../stores/config.ts';
+import { dayLabel } from '../../core/when.ts';
+import { isNothingToday } from '../../../../shared/assistant.ts';
+import { showThreadItem } from './thread_navigation.ts';
+
+const chat = useChat();
+const assistant = useAssistant();
+const config = useConfig();
+const emit = defineEmits<{ close: [] }>();
+const input = ref<HTMLInputElement>();
+const query = ref('');
+const selected = ref(0);
+const messages = computed(() => chat.model.items.flatMap((item) => {
+  if (item.kind === 'user') return [{ id: item.id, who: 'You', at: item.at, text: item.text }];
+  if (item.kind !== 'turn' || !item.done || isNothingToday(item.answer)) return [];
+  const notes = config.cfg?.progressUpdates ? item.activity.flatMap((entry) => entry.kind === 'note' && !entry.draft ? [entry.text] : []) : [];
+  return [...notes, item.answer].filter(Boolean).map((text) => ({ id: item.id, who: assistant.name, at: item.answeredAt, text }));
+}).reverse());
+const results = computed(() => {
+  const term = query.value.trim().toLocaleLowerCase();
+  if (!term) return [];
+  return messages.value.flatMap((message) => {
+    const at = message.text.toLocaleLowerCase().indexOf(term);
+    if (at < 0) return [];
+    return [{ ...message, before: message.text.slice(Math.max(0, at - 45), at),
+      match: message.text.slice(at, at + term.length), after: message.text.slice(at + term.length, at + term.length + 75) }];
+  });
+});
+const offset = computed(() => Math.floor(selected.value / 8) * 8);
+watch(query, () => { selected.value = 0; });
+onMounted(() => input.value?.focus());
+function move(delta: number) {
+  if (results.value.length) selected.value = (selected.value + delta + results.value.length) % results.value.length;
+}
+function jump(index: number) {
+  const hit = results.value[index];
+  if (hit && showThreadItem(hit.id)) selected.value = index;
+}
+</script>
+
+<template>
+  <section id="threadSearch" class="thread-search" aria-label="Find in conversation" @keydown.esc.stop="emit('close')">
+    <form class="thread-search-bar" @submit.prevent="jump(selected)">
+      <input ref="input" v-model="query" type="search" aria-label="Find in conversation" placeholder="Find in conversation"
+             @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)">
+      <button type="button" aria-label="Previous result" :disabled="!results.length" @click="move(-1); jump(selected)">&#8593;</button>
+      <button type="button" aria-label="Next result" :disabled="!results.length" @click="move(1); jump(selected)">&#8595;</button>
+      <button type="button" @click="emit('close')">Close</button>
+    </form>
+    <p v-if="query.trim()" class="meta" role="status">{{ results.length ? (selected + 1) + ' of ' + results.length : 'No matches' }}</p>
+    <ul class="thread-search-results">
+      <li v-for="(hit, i) in results.slice(offset, offset + 8)" :key="offset + i">
+        <button type="button" :aria-current="offset + i === selected ? 'true' : undefined" @click="jump(offset + i)">
+          <strong>{{ hit.who }}</strong><span v-if="hit.at != null" class="meta"> {{ dayLabel(hit.at) }}</span>
+          <span class="thread-search-excerpt">{{ hit.before }}<mark>{{ hit.match }}</mark>{{ hit.after }}</span>
+        </button>
+      </li>
+    </ul>
+  </section>
+</template>

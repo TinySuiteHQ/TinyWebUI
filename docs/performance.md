@@ -2,6 +2,25 @@
 
 What the page costs a browser. The latest measurement comes first; the one below it is the baseline from the move to Vue 3 + Vite. A change to how the transcript renders or streams is worth measuring again the same way.
 
+## Assistant polish and Usage report
+
+The local Windows Chrome 160 run of `node layout/performance.js` used disposable assistant
+threads and a local model fixture. The Usage request selected one conversation and grouped its
+requests by model. Times include reading the HTTP response and parsing its JSON. Usage shows
+the median of five requests, and transcript reopening shows the median of three attempts.
+
+| Messages in thread | Transcript reopening | Filtered Usage |
+| --- | ---: | ---: |
+| 100 | 317 ms | 69 ms |
+| 1,000 | 1,189 ms | 71 ms |
+| 10,000 | Timed out at 30 s | 238 ms |
+
+The initial entry assets transferred 99.8 kB. For 1,000 messages, Chrome reported
+60,597 nodes and 78.9 MB of JavaScript heap. The layout suite was running at the
+same time, so use these timings as a local reference. Search and shared-media
+navigation depend on the loaded transcript, so the existing 10,000-message reopening
+limit applies to both.
+
 ## Chat hardening
 
 `node layout/performance.js <main checkout> <pre-hardening checkout> .`

@@ -295,6 +295,16 @@ export class ChatStore {
     return { through: Number(row?.through ?? 0), count: Number(row?.count ?? 0) };
   }
 
+  firstUnreadAt(id: string, userId: Scope): number | null {
+    const s = scope(userId, 'c.user_id');
+    const row = this.db.prepare(
+      `SELECT m.created_at FROM chat_deliveries d
+       JOIN chats c ON c.id = d.chat_id JOIN messages m ON m.id = d.message_id
+       WHERE d.chat_id = ? AND ${s.sql} ORDER BY d.id LIMIT 1`
+    ).get(id, ...s.params);
+    return typeof row?.created_at === 'number' ? row.created_at : null;
+  }
+
   /** Aggregate across the owner's history, including chats outside the sidebar page. */
   unreadChats(userId: Scope) {
     const s = scope(userId);

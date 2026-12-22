@@ -71,7 +71,8 @@ export const useChat = defineStore('chat', () => {
   const held = reactive(new Map<string, Held[]>());
   // Unsent text of the chats not on screen, by chat id ('' for a new chat).
   // Read only on a switch, so it need not be reactive.
-  const drafts = new Map<string, string>();
+  const drafts = reactive(new Map<string, string>());
+  function hasDraft(id: string) { return Boolean(drafts.get(id)?.trim()); }
 
   // The fetch reading a run's stream belongs to whichever view started it;
   // switching chats aborts it (the run goes on server-side).
@@ -306,6 +307,7 @@ export const useChat = defineStore('chat', () => {
     m.queue = found.queued || [];
     m.tasks = found.tasks || [];
     m.unreadThrough = found.unreadThrough ?? 0;
+    m.firstUnreadAt = resume ? model.value.firstUnreadAt : typeof found.firstUnreadAt === 'number' ? found.firstUnreadAt : null;
     model.value = m;
     kind.value = found.kind ?? null;
     assistantId.value = found.assistantId ?? null;
@@ -668,7 +670,7 @@ export const useChat = defineStore('chat', () => {
   }
 
   return {
-    kind, messenger, assistantId, replyTo, react,
+    kind, messenger, assistantId, replyTo, react, hasDraft,
     model, busy, loading, draft, draftFolder, focusTick, chatId, empty, heldHere,
     addError, newChat, openChat, send, stop, queueInput, holdInput, dropHeld, sendHeld, removeQueued,
     approve, answer, rewind, failedQuestion, retryFailed, init, start,

@@ -562,7 +562,30 @@ export interface UsageStatistics {
   tools: { name: string, calls: number }[];
 }
 
+export const USAGE_GROUPS = ['conversation', 'assistant', 'activity', 'model', 'provider', 'request', 'date'] as const;
+export type UsageGroup = (typeof USAGE_GROUPS)[number];
+export type UsageActivity = 'chat' | 'assistant';
+export type UsageRequest = 'reply' | 'title' | 'checkpoint';
+export interface UsageAmount {
+  requests: number;
+  priced: number;
+  input: number;
+  output: number;
+  cached: number;
+  cost: number | null;
+}
+export interface UsageBreakdown extends UsageAmount { key: string; label: string }
+export interface UsageReport {
+  total: UsageAmount;
+  background: UsageAmount;
+  timeline: UsageBreakdown[];
+  breakdown: UsageBreakdown[];
+  breakdownCount: number;
+  choices: Record<'conversation' | 'assistant' | 'model' | 'provider', { key: string; label: string }[]>;
+}
+
 export interface UsageReply {
+  report?: UsageReport;
   days: DayUsage[];
   statistics: UsageStatistics;
 }

@@ -40,17 +40,20 @@ const avatar = computed(() => current.value?.avatar ?? { kind: 'tiny' as const, 
 
 <template>
   <div class="panel-head chat-head messenger-head">
-    <PersonaAvatar class="messenger-face" :avatar="avatar" :mood="mood" />
-    <h2>{{ assistants.name }}</h2>
+    <h2><button v-if="current" type="button" class="messenger-info messenger-identity"
+                :title="`Settings for ${current.name}`" aria-haspopup="dialog" @click="editing = true">
+      <PersonaAvatar class="messenger-face" :avatar="avatar" :mood="mood" />
+      <span class="messenger-name">{{ assistants.name }}</span>
+    </button><span v-else>{{ assistants.name }}</span></h2>
     <span class="messenger-status" aria-live="polite">{{ MOOD_STATUS[mood] }}</span>
     <div class="messenger-actions">
+      <button id="threadSearchBtn" type="button" class="icon-btn" title="Find in conversation" aria-label="Find in conversation"
+              :aria-expanded="ui.threadSearch" @click="ui.threadSearch = !ui.threadSearch">
+        <Icon name="search" />
+      </button>
       <button id="threadMediaBtn" type="button" class="icon-btn" :class="{ on: ui.threadInfo }" title="Media, files and links" aria-label="Media, files and links"
               aria-controls="threadMedia" :aria-expanded="ui.threadInfo" @click="ui.threadInfo = !ui.threadInfo">
         <Icon name="image" size="1.125rem" />
-      </button>
-      <button v-if="current" type="button" class="icon-btn messenger-info" :title="current.editable ? `Edit ${current.name}` : `About ${current.name}`"
-              :aria-label="current.editable ? `Edit ${current.name}` : `About ${current.name}`" @click="editing = true">
-        <Icon :name="current.editable ? 'settings' : 'more'" size="1.125rem" />
       </button>
     </div>
     <AssistantDialog v-if="editing && current" :id="current.id" @close="editing = false" @saved="editing = false" />

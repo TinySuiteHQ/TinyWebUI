@@ -56,9 +56,11 @@ onMounted(() => { if (!ui.narrow) input.value?.focus(); });
     <ReplyBar />
     <QueueBar />
     <AttachmentTray />
-    <textarea id="input" ref="input" v-model="chat.draft" class="composer-input" rows="1" aria-label="Message"
-              :placeholder="chat.busy ? 'Add a message to this turn…' : chat.messenger ? `Message ${assistants.name}…` : 'Ask anything…'" @keydown="onKey" @paste="bar?.onPaste($event)" />
     <ComposerBar ref="bar" :centred="chat.empty">
+      <template #message>
+        <textarea id="input" ref="input" v-model="chat.draft" class="composer-input" rows="1" aria-label="Message"
+                  :placeholder="chat.messenger ? `Message ${assistants.name}…` : chat.busy ? 'Add a message to this turn…' : 'Ask anything…'" @keydown="onKey" @paste="bar?.onPaste($event)" />
+      </template>
       <button id="send" class="primary composer-send" type="submit" :class="{ stop }" :disabled="nothing" :aria-label="sendLabel"
               :title="chat.busy && !stop ? 'Enter: next step · Alt+Enter: hold for later' : ''">
         <Icon :name="stop ? 'stop' : 'send'" />

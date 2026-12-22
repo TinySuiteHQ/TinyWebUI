@@ -43,11 +43,16 @@ const attachBtn = ref<HTMLButtonElement>();
 const toolsBtn = ref<HTMLButtonElement>();
 const modelBtn = ref<HTMLButtonElement>();
 const contextBtn = ref<HTMLButtonElement>();
+const optionsBtn = ref<HTMLButtonElement>();
+const compact = computed(() => main.value && chat.messenger);
+const modelUnavailable = computed(() => config.cfg?.ready === false);
+const toolsUnavailable = computed(() => Boolean(config.cfg?.mcpErrors?.length || config.tools?.servers.some((s) => s.status === 'error')));
+const problems = computed(() => modelUnavailable.value || toolsUnavailable.value || Boolean(meter.report?.capacityWarning));
 const popover = ref<InstanceType<typeof Popover>>();
-type Menu = 'attach' | 'tools' | 'model' | 'context';
+type Menu = 'options' | 'attach' | 'tools' | 'model' | 'context';
 const menu = ref<Menu | null>(null);
 /** The button that opened each menu: where a click outside is judged from, and where focus goes back. */
-const opener = (m: Menu | null) => (m === 'attach' ? attachBtn.value : m === 'tools' ? toolsBtn.value : m === 'model' ? modelBtn.value
+const opener = (m: Menu | null) => (compact.value && m !== 'attach' ? optionsBtn.value : m === 'attach' ? attachBtn.value : m === 'tools' ? toolsBtn.value : m === 'model' ? modelBtn.value
   : m === 'context' ? contextBtn.value : undefined);
 const library = ref(false);
 const camera = ref(false);
@@ -156,20 +161,22 @@ defineExpose({ stageAll, onPaste });
   <input ref="docInput" type="file" multiple hidden :accept="DOC_ACCEPT" @change="onPicked">
   <input ref="imageInput" type="file" multiple hidden accept="image/*" @change="onPicked">
   <input ref="cameraInput" type="file" hidden accept="image/*" capture="environment" @change="onPicked">
-  <div class="composer-bar">
+  <slot v-if="!compact" name="message" />
+  <div class="composer-bar" :class="{ 'conversation-composer-bar': compact }">
     <button v-if="showAttach" :id="main ? 'attach' : undefined" ref="attachBtn" type="button" class="icon-btn composer-attach" title="Attach files"
             aria-label="Attach files" aria-haspopup="menu" :aria-expanded="menu === 'attach'" @click="toggleMenu('attach')">
       <Icon name="paperclip" />
     </button>
-    <button v-if="showTools" :id="main ? 'toolsBtn' : undefined" ref="toolsBtn" type="button" class="composer-tools"
+    <button v-if="showTools && !compact" :id="main ? 'toolsBtn' : undefined" ref="toolsBtn" type="button" class="composer-tools"
             :title="toolsOn == null ? 'Tools' : `Tools: ${toolsOn} on`" aria-haspopup="menu" :aria-expanded="menu === 'tools'" @click="toggleMenu('tools')">
       <Icon name="sliders" /><span>Tools</span>
       <span v-if="toolsOn" class="composer-tools-count" aria-hidden="true">{{ toolsOn }}</span>
     </button>
-    <span class="grow" />
+    <slot v-if="compact" name="message" />
+    <span v-else class="grow" />
     <!-- The chip still says which model answers when it cannot switch; it just stops being a menu. -->
     <!-- Tiny with a model its settings fix: nothing to pick, so no chip. -->
-    <button v-if="!(chat.messenger && assistant.model)" :id="main ? 'modelBtn' : undefined" ref="modelBtn" type="button" class="model-chip composer-model" :class="{ static: !picker }" :disabled="!picker"
+    <button v-if="!compact && !(chat.messenger && assistant.model)" :id="main ? 'modelBtn' : undefined" ref="modelBtn" type="button" class="model-chip composer-model" :class="{ static: !picker }" :disabled="!picker"
             :aria-haspopup="picker ? 'menu' : undefined" :aria-expanded="picker ? menu === 'model' : undefined" :title="picker ? 'Switch model' : 'The model that answers'" @click="toggleMenu('model')">
       <span :id="main ? 'status' : undefined" class="composer-status" :role="main ? 'status' : undefined" :aria-live="main ? 'polite' : undefined">{{ config.status }}</span>
       <span v-if="thinkTag" class="think-tag" :class="{ off: thinkTag === 'off' }" :title="`Thinking: ${levelName(thinkTag)}`">
@@ -177,18 +184,31 @@ defineExpose({ stageAll, onPaste });
       </span>
       <Icon class="chev" name="chevronDown" />
     </button>
-    <button v-if="showContext" id="contextBtn" ref="contextBtn" type="button" class="icon-btn composer-context" :class="ringLevel"
+    <button v-if="showContext && !compact" id="contextBtn" ref="contextBtn" type="button" class="icon-btn composer-context" :class="ringLevel"
             :title="ringTitle" :aria-label="ringTitle" aria-haspopup="dialog" :aria-expanded="menu === 'context'" @click="toggleMenu('context')">
       <svg viewBox="0 0 18 18" aria-hidden="true">
         <circle class="ring-track" cx="9" cy="9" r="7" />
         <circle class="ring-fill" cx="9" cy="9" r="7" :stroke-dasharray="ringDash" transform="rotate(-90 9 9)" />
       </svg>
     </button>
+    <button v-if="compact" ref="optionsBtn" type="button" class="icon-btn conversation-options"
+            aria-label="Conversation options" title="Conversation options" :aria-expanded="!!menu && menu !== 'attach'" @click="menu && menu !== 'attach' ? closeMenu() : toggleMenu('options')">
+      <Icon name="sliders" /><span v-if="problems" class="conversation-warning" aria-label="Needs attention">!</span>
+    </button>
     <slot />
   </div>
-  <Popover v-if="menu" ref="popover" :side="menu === 'model' || menu === 'context' ? 'right' : 'left'" :centred="centred">
+  <Popover v-if="menu" ref="popover" :side="compact && menu !== 'attach' || menu === 'model' || menu === 'context' ? 'right' : 'left'" :centred="centred">
     <AttachMenu v-if="menu === 'attach'" @pick-docs="closeMenu(); docInput?.click()" @pick-images="closeMenu(); imageInput?.click()"
                 @take-photo="closeMenu(); takePhoto()" @library="closeMenu(); library = true" />
+    <div v-else-if="menu === 'options'" class="conversation-controls">
+      <span>{{ assistant.model || session.me.modelLabel || session.me.model || config.model }}</span>
+      <span v-if="modelUnavailable" class="meta">No model is connected.</span>
+      <span v-if="toolsUnavailable" class="meta">Some tools could not connect.</span>
+      <span v-if="meter.report?.capacityWarning" class="meta">{{ meter.report.capacityWarning }}</span>
+      <button v-if="picker && !assistant.model" type="button" @click="menu = 'model'">Model and thinking</button>
+      <button v-if="showTools" type="button" @click="menu = 'tools'">Tools</button>
+      <button v-if="showContext" type="button" @click="menu = 'context'">Context usage</button>
+    </div>
     <ToolsMenu v-else-if="menu === 'tools'" @manage="closeMenu(); panels.openPanel(PANEL.MCP)" @close="closeMenu()" />
     <ContextUsage v-else-if="menu === 'context'" />
     <ModelMenu v-else @close="closeMenu()" />

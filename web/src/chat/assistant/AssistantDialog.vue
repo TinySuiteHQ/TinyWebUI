@@ -209,6 +209,11 @@ async function remove() {
   saving.value = false;
 }
 
+function revealInvalid(event: Event) {
+  const section = event.target instanceof HTMLElement ? event.target.closest('details') : null;
+  if (section) section.open = true;
+}
+
 async function exportIt() {
   if (!original.value) return;
   try { await api.download(`/api/assistants/${encodeURIComponent(original.value.id)}/export`, 'assistant.json'); }
@@ -218,7 +223,7 @@ async function exportIt() {
 
 <template>
   <Modal id="assistantDialog" ref="modal" :dirty="dirty" class="assistant-dialog" labelledby="assistantDialogTitle" icon="tiny" :title="title" :subtitle="subtitle" @close="emit('close')">
-    <form class="modal-body assistant-form" @submit.prevent="save">
+    <form class="modal-body assistant-form" @submit.prevent="save" @invalid.capture="revealInvalid">
       <p v-if="loading" class="field-hint">Loading…</p>
       <fieldset v-else :disabled="!editable || saving" class="assistant-fields">
         <!-- Who it is -->
@@ -259,14 +264,17 @@ async function exportIt() {
             <p class="field-hint">Added to the system prompt in its thread.
               {{ builtin ? 'Empty uses the workspace\'s persona for Tiny.' : 'It already knows to write like a messenger, react and keep it short.' }}</p>
           </div>
-          <div v-if="catalog.length" class="field">
-            <label class="field-label" for="assistantModel">Model</label>
-            <select id="assistantModel" v-model="form.model">
-              <option value="">Default (the workspace's, else the one picked in the composer)</option>
-              <option v-for="m in catalog" :key="m.id" :value="m.id">{{ m.name }}</option>
-              <option v-if="form.model && !catalog.some((m) => m.id === form.model)" :value="form.model">{{ form.model }} (not available to you)</option>
-            </select>
-          </div>
+          <details v-if="catalog.length" class="assistant-section">
+            <summary>Model <span class="meta">{{ catalog.find((item) => item.id === form.model)?.name || form.model || 'Default' }}</span></summary>
+            <div class="field">
+              <label class="field-label" for="assistantModel">Model</label>
+              <select id="assistantModel" v-model="form.model">
+                <option value="">Default (the workspace's, else the one picked in the composer)</option>
+                <option v-for="m in catalog" :key="m.id" :value="m.id">{{ m.name }}</option>
+                <option v-if="form.model && !catalog.some((m) => m.id === form.model)" :value="form.model">{{ form.model }} (not available to you)</option>
+              </select>
+            </div>
+          </details>
           <label v-if="!id && assistants.canShare" class="choice">
             <input v-model="form.shared" type="checkbox">
             <span><b>Share with everyone</b><small>Everyone in this workspace sees it and gets a thread of their own with it. Only people who may change the workspace can edit it.</small></span>
@@ -274,8 +282,8 @@ async function exportIt() {
         </section>
 
         <!-- What it can do -->
-        <section class="assistant-section">
-          <h3>Tools</h3>
+        <details class="assistant-section">
+          <summary><span>Tools and permissions</span> <span class="meta">{{ form.toolsAll ? 'All available' : 'Selected tools' }}</span></summary>
           <div class="assistant-tools-mode" role="radiogroup" aria-label="Tools">
             <label class="choice"><input v-model="form.toolsAll" type="radio" :value="true"><span><b>Everything you can use</b><small>Including tools added later.</small></span></label>
             <label class="choice"><input v-model="form.toolsAll" type="radio" :value="false"><span><b>Only these</b><small>The basics (asking you, tasks, reading attachments) always stay.</small></span></label>
@@ -308,6 +316,9 @@ async function exportIt() {
             </select>
             <p class="field-hint">Which of its tool calls wait for you. Tools that change the app itself (MCP servers, assistants) always ask.</p>
           </div>
+        </details>
+        <details class="assistant-section">
+          <summary>Memory <span class="meta">{{ form.memory === 'own' ? 'Separate' : 'Shared' }}</span></summary>
           <div class="field">
             <span id="assistantMemoryLabel" class="field-label">Memory</span>
             <div role="radiogroup" aria-labelledby="assistantMemoryLabel" class="assistant-tools-mode">
@@ -316,11 +327,11 @@ async function exportIt() {
             </div>
             <p class="field-hint">{{ perPerson.length ? `Kept apart on ${perPerson.join(', ')}, which keep data per person.` : 'No server here keeps memory per person, so this changes nothing yet.' }}</p>
           </div>
-        </section>
+        </details>
 
         <!-- How it writes, and when it writes first -->
-        <section class="assistant-section">
-          <h3>Replies</h3>
+        <details class="assistant-section">
+          <summary>Replies</summary>
           <div class="assistant-tri">
             <label for="assistantReplyPass">Short replies</label>
             <select id="assistantReplyPass" v-model="form.replyPass"><option value="default">Default</option><option value="on">Rewrite a long answer as a text</option><option value="off">Send the answer as written</option></select>
@@ -329,7 +340,9 @@ async function exportIt() {
             <label for="assistantScreenshots">Page screenshots</label>
             <select id="assistantScreenshots" v-model="form.screenshots"><option value="default">Default</option><option value="on">Show while browsing</option><option value="off">Don't show</option></select>
           </div>
-          <h3>Daily check-in</h3>
+        </details>
+        <details class="assistant-section">
+          <summary>Daily check-in <span class="meta">{{ form.checkIn === 'on' ? form.checkInTime : form.checkIn === 'off' ? 'Off' : 'Workspace default' }}</span></summary>
           <div class="field">
             <select id="assistantCheckIn" v-model="form.checkIn" aria-label="Daily check-in">
               <option v-if="builtin" value="default">The workspace's time</option>
@@ -343,7 +356,7 @@ async function exportIt() {
             </template>
             <p class="field-hint">It messages you only when it finds something worth it. Changes apply to your thread; each person's check-in is an automation of their own.</p>
           </div>
-        </section>
+        </details>
       </fieldset>
       <p v-if="error" class="organize-error" role="alert">{{ error }}</p>
       <div class="dialog-actions">

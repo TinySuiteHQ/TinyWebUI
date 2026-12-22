@@ -29,7 +29,7 @@ try {
         const role = n % 2 ? 'assistant' : 'user';
         store.messages.add(chat.id, { role, content: role === 'assistant'
           ? 'A paragraph with **emphasis** and a [source](https://example.org/a).\n\n- A point\n- Another point'
-          : 'Please explain the result.' });
+          : 'Please explain the result.', usage: role === 'assistant' ? { prompt_tokens: 1200, completion_tokens: 80, cost: 0.001 } : undefined });
       }
       if (size > 100) store.chats.touch(chat.id, { window_seq: size - 100 });
       return chat.id;
@@ -75,7 +75,16 @@ try {
         const start = performance.now();
         const response = await fetch(`${base}/api/context?chat=${id}`);
         await response.arrayBuffer();
-        current.results.push({ messages: sizes[i], openMs: median('openMs'), nodes: median('nodes'),
+        const usageTimes = [];
+        for (let trial = 0; trial < 5; trial++) {
+          const then = performance.now();
+          const query = new URLSearchParams({ report: '1', conversation: id, group: 'model', zone: 'UTC' });
+          const usage = await fetch(base + '/api/usage?' + query);
+          const data = await usage.json();
+          if (usage.ok && data.report?.total.requests === sizes[i] / 2) usageTimes.push(Math.round(performance.now() - then));
+        }
+        usageTimes.sort((a, b) => a - b);
+        current.results.push({ messages: sizes[i], openMs: median('openMs'), usageMs: usageTimes[Math.floor(usageTimes.length / 2)] ?? null, nodes: median('nodes'),
           heapMb: median('heapMb'), contextMs: median('contextMs') ?? (response.ok ? Math.round(performance.now() - start) : null) });
         await ctx.close();
         console.log(`${root} · ${sizes[i]} messages measured`);

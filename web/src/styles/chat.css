@@ -391,7 +391,7 @@ button.thread-media-row:active:not(:disabled) { transform: none; }
 .persona-row.unread .persona-row-name, .persona-row.unread .persona-row-preview { color: var(--fg); font-weight: 600; }
 .persona-row-unread { width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: var(--accent); }
 
-dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); }
+dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); overflow: auto; }
 .assistant-fields { margin: 0; padding: 0 .125rem 0 0; border: 0; min-width: 0; max-height: calc(100dvh - 15rem); overflow: auto; display: flex; flex-direction: column; gap: 1.25rem; }
 .assistant-section { display: flex; flex-direction: column; gap: .875rem; }
 .assistant-section + .assistant-section { padding-top: 1.125rem; border-top: 1px solid var(--line); }
@@ -575,7 +575,7 @@ button.live-shot:active:not(:disabled) { transform: none; }
    Tiny's on the left. */
 .msg-time { display: block; font-size: var(--fs-meta); color: var(--faint); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .msg.user .msg-time { text-align: right; margin-top: .2rem; }
-#log.messenger .turn > .msg-time { align-self: flex-start; margin: -.15rem 0 0 .75rem; }
+#log.messenger .turn > .msg-time { align-self: flex-start; min-height: 1.2em; margin: -.15rem 0 0 .75rem; }
 #log.messenger .msg.user .body:has(.reaction-badge) + .msg-time { margin-top: .1rem; }
 
 /* What day it is, over each day's first message. Sticky, so scrolling up
@@ -654,3 +654,56 @@ button.live-shot:active:not(:disabled) { transform: none; }
 .citation-found[open] > summary::before { transform: rotate(45deg); }
 .citation-found > summary:hover, .citation-found[open] > summary { color: var(--fg); background: var(--panel); }
 .citation-count { font-variant-numeric: tabular-nums; color: var(--muted); }
+
+.messenger-head, .thread-media-head { height: 6rem; min-height: 6rem; box-sizing: border-box; }
+.messenger-head h2 { max-width: calc(100% - 11rem); }
+.messenger-head .messenger-identity {
+  display: grid; justify-items: center; gap: .125rem; width: 100%; padding: .2rem .65rem;
+  background: transparent; border: 0; color: inherit; overflow-wrap: anywhere;
+}
+.messenger-head .messenger-identity:hover { background: var(--bg-soft); }
+.messenger-identity .messenger-face { width: 2.5rem; height: 2.5rem; }
+.messenger-status { min-height: 1.15em; }
+.assistant-section summary { cursor: pointer; font-weight: 600; }
+.assistant-section[open] > summary { margin-bottom: .75rem; }
+.thread-search { position: relative; z-index: 3; width: min(100% - 1rem, 42rem); align-self: center; }
+.thread-search-bar { display: flex; gap: .3rem; padding: .4rem 0; }
+.thread-search-bar input { flex: 1; min-width: 0; }
+.thread-search-results {
+  position: absolute; inset: auto 0 auto; margin: 0; padding: 0; list-style: none;
+  background: var(--bg); max-height: 45dvh; overflow: auto; box-shadow: var(--shadow);
+}
+.thread-search-results button { width: 100%; text-align: left; overflow-wrap: anywhere; }
+.thread-search-results button[aria-current] { background: var(--accent-soft); }
+.thread-search-excerpt { display: block; }
+.thread-media-filter { margin: .5rem; min-width: 0; }
+.thread-media-entry { min-width: 0; }
+.thread-media-source { display: block; font-size: var(--fs-meta); margin: .2rem .4rem .5rem; }
+.conversation-controls { display: grid; gap: .4rem; padding: .55rem; }
+.conversation-warning { color: var(--err); font-weight: 700; }
+#log.messenger .msg.user .body { background: color-mix(in srgb, var(--accent) 86%, var(--bg)); }
+#log.messenger .day-divider { position: static; align-items: center; gap: .55rem; }
+#log.messenger .day-divider::before, #log.messenger .day-divider::after {
+  content: ''; width: 2rem; border-block-start: 1px solid var(--line);
+}
+#log.messenger .day-divider span { background: transparent; border: 0; }
+.usage-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+.usage-filters label { display: grid; flex: 1 1 9rem; min-width: 0; gap: .2rem; }
+.usage-filters label > * { width: 100%; min-width: 0; }
+
+.thread-unread-divider { text-align: center; color: var(--muted); font-size: var(--fs-meta); border-block-end: 1px solid var(--line); padding: .2rem; }
+@media (prefers-reduced-motion: reduce) {
+  .flash { animation: none; outline: 2px solid var(--accent); }
+}
+
+.messenger-name { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.thread-media-day { grid-column: 1 / -1; margin: .55rem .45rem .25rem; font-size: var(--fs-meta); color: var(--muted); font-weight: 600; }
+
+#statistics .usage-bar-label { flex-basis: 7rem; }
+#statistics .usage-bar-count { flex-basis: 4.5rem; }
+
+.conversation-composer-bar { align-items: flex-end; gap: .35rem; }
+.conversation-composer-bar > .composer-input { flex: 1 1 0; min-width: 0; min-height: 2.125rem; padding: .3rem .25rem; }
+
+.msg.user .body a { color: inherit; text-decoration: underline; text-underline-offset: .15em; overflow-wrap: anywhere; }
