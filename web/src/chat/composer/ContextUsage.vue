@@ -29,8 +29,8 @@ const nameOf = (p: ContextPart) => (p.kind === 'tools' && p.server ? `${p.server
 /** The parts in the fixed chart order, so a part keeps its colour while the menu is open. */
 const rows = computed(() => (r.value?.parts ?? []).map((p, i) => ({ ...p, name: nameOf(p), colour: `var(--chart-${(i % 8) + 1})` })));
 /** What the reply may take, kept out of what is free (the model's max output). */
-const reply = computed(() => (r.value?.window && r.value.reply ? Math.min(r.value.reply, Math.max(0, r.value.window - r.value.used)) : 0));
-const free = computed(() => (r.value?.window ? Math.max(0, r.value.window - r.value.used - reply.value) : null));
+const reply = computed(() => (r.value?.window && r.value.replyReserved ? Math.min(r.value.replyReserved, Math.max(0, r.value.window - r.value.used)) : 0));
+const free = computed(() => (r.value?.remaining == null ? null : Math.max(0, r.value.remaining)));
 const conversation = computed(() => (r.value?.parts ?? []).filter((p) => p.kind === 'messages' || p.kind === 'results').reduce((n, p) => n + p.tokens, 0));
 
 const pct = (n: number) => (r.value?.window ? `${((n / r.value.window) * 100).toFixed(1)}%` : '');
@@ -78,6 +78,7 @@ const usedPct = computed(() => (r.value?.window ? `${Math.min(100, Math.round((r
         <template v-if="!r.window">The endpoint does not say how large this model's window is. Set Context window on the model in Settings to see how full it is.</template>
         <template v-else-if="r.windowFrom === 'setting'">Window from the model's settings.</template>
         <template v-else>Window as the endpoint reports it.</template>
+        <template v-if="r.capacityWarning">{{ r.capacityWarning }}</template>
         {{ r.calibrated ? 'The total follows the provider\'s count for the last reply; the split between parts is approximate.' : 'Sizes are estimates, at about four characters a token.' }}
         <template v-if="r.historyLimit && conversation >= r.historyLimit / 2">
           Nearing {{ tokenCount(r.historyLimit) }} of conversation, older tool output is compacted, then the oldest messages stop being sent.

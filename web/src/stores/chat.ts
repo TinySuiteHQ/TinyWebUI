@@ -305,6 +305,7 @@ export const useChat = defineStore('chat', () => {
     replay(m, (found.messages || []) as StoredMessage[], found.documents || []);
     m.queue = found.queued || [];
     m.tasks = found.tasks || [];
+    m.unreadThrough = found.unreadThrough ?? 0;
     model.value = m;
     kind.value = found.kind ?? null;
     assistantId.value = found.assistantId ?? null;
@@ -617,26 +618,9 @@ export const useChat = defineStore('chat', () => {
   /* ---------- wiring ---------- */
 
   function init() {
-    // An automation's result counts as seen once its chat is on screen, with
-    // the tab in view and nothing still running into it -- whichever of those
-    // comes last (opening it, coming back to the tab, the run ending).
     const chats = useChats();
-    const visible = ref(!document.hidden);
     addEventListener('visibilitychange', () => {
-      visible.value = !document.hidden;
-      // Back on the tab: whatever ran meanwhile shows at once, not at the next poll.
-      if (visible.value) chats.load();
-    });
-    watch(() => {
-      const id = chatId.value;
-      const unread = Boolean(id && chats.chats.some((c) => c.id === id && c.unread));
-      return [id, unread && visible.value && !busy.value && !loading.value] as const;
-    }, ([id, seen], [before]) => {
-      if (!id || !seen) return;
-      chats.markRead(id);
-      // Marked while already on screen: the run happened behind this view
-      // (between polls), so the transcript is reloaded to show it.
-      if (id === before) openChat(id, { url: false, resume: true });
+      if (!document.hidden) void chats.load();
     });
 
     // A run is the server's, so the dot in the sidebar can change without this

@@ -239,10 +239,10 @@ export function planWindow(rows: MessageRow[], { maxTokens, targetTokens, keepTu
  * first remaining message so the model knows the conversation did not start
  * there. Pure and deterministic, so every rebuild sends the same bytes.
  */
-export function windowRows(rows: MessageRow[], windowSeq: number, { summarized = false } = {}): MessageRow[] {
+export function windowRows(rows: MessageRow[], windowSeq: number, { summarized = false, omitted = 0 } = {}): MessageRow[] {
   if (!(windowSeq >= 0)) return rows;
   const kept = rows.filter((r) => r.seq >= windowSeq);
-  const dropped = rows.length - kept.length;
+  const dropped = omitted + rows.length - kept.length;
   if (!dropped || !kept.length || kept[0].role !== 'user') return kept;
   const note = `[Earlier conversation omitted: ${dropped} message${dropped === 1 ? '' : 's'} before this`
     + ' point were removed to keep the conversation within the context window. '
@@ -258,19 +258,36 @@ export function windowRows(rows: MessageRow[], windowSeq: number, { summarized =
  * good way off that (code, other scripts). Past a factor of two either way it
  * is more likely a different request than a different tokenizer, so it is not used.
  */
-export function calibration(rows: MessageRow[]): number | null {
+export function calibration(rows: MessageRow[], model?: string, entryId?: string | null): number | null {
   for (let i = rows.length - 1; i >= 0; i--) {
     if (rows[i].role !== 'assistant' || !rows[i].usage_json) continue;
+    if (model !== undefined && rows[i].model !== model) continue;
+    if (entryId !== undefined && (rows[i].entry_id ?? null) !== entryId) continue;
     // A stored column: each field is checked before it is used.
     const a = parseColumn(rows[i].usage_json, 'object')?.attribution as Partial<Attribution> | undefined;
     const input = a?.version === 1 ? a.input : undefined;
-    if (input?.source !== 'provider' || !(typeof input.total === 'number' && input.total > 0)) continue;
-    const estimated = (Array.isArray(input.buckets) ? input.buckets : []).filter((b) => b.category !== 'provider_delta').reduce((n, b) => n + b.tokens, 0);
+    if (input?.source !== 'provider' || typeof input.total !== 'number' || !Number.isSafeInteger(input.total) || input.total <= 0) continue;
+    if (!Array.isArray(input.buckets)) return null;
+    let estimated = 0;
+    for (const bucket of input.buckets) {
+      if (!bucket || typeof bucket.category !== 'string' || !bucket.category ||
+          !Number.isSafeInteger(bucket.tokens) || (bucket.category !== 'provider_delta' && bucket.tokens < 0)) return null;
+      if (bucket.category !== 'provider_delta') estimated += bucket.tokens;
+    }
     if (!(estimated > 0)) return null;
     const ratio = input.total / estimated;
     return ratio >= 0.5 && ratio <= 2 ? ratio : null;
   }
   return null;
+}
+
+export function replyReservation(window: number, maxTokens: unknown): number {
+  return typeof maxTokens === 'number' && Number.isFinite(maxTokens) && maxTokens > 0
+    ? Math.ceil(maxTokens) : Math.min(8192, Math.floor(window * 0.15));
+}
+
+export function remainingContext(window: number, maxTokens: unknown, estimatedInput: number): number {
+  return Math.floor(window * (1 - WINDOW_MARGIN)) - replyReservation(window, maxTokens) - estimatedInput;
 }
 
 /** Kept free of the window for the estimate being off. */
@@ -293,8 +310,8 @@ export function fitToWindow({ threshold, maxHistory, maxTokens }: { threshold: n
   { window, overhead }: { window: number | null; overhead: number }): { threshold: number; maxHistory: number } {
   if (!(window && window > 0)) return { threshold, maxHistory };
   // Unset, the reply's room is a guess: enough for a long answer without eating a small window.
-  const reply = maxTokens && maxTokens > 0 ? Math.min(maxTokens, Math.floor(window / 2)) : Math.min(8192, Math.floor(window * 0.15));
-  const budget = Math.max(1, Math.floor(window * (1 - WINDOW_MARGIN)) - overhead - reply);
+  const reply = replyReservation(window, maxTokens);
+  const budget = Math.max(1, remainingContext(window, reply, overhead));
   return {
     maxHistory: maxHistory > 0 ? Math.min(maxHistory, budget) : budget,
     threshold: threshold > 0 ? Math.min(threshold, Math.floor(budget * COMPACT_AT)) : threshold

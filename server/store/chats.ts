@@ -27,8 +27,6 @@ export interface ChatRow {
   /** The assistant a thread is with (kind 'assistant'), or NULL. */
   assistant_id: string | null;
   /** An automation run finished here and the owner has not opened it since. */
-  unread_at: number | null;
-  unread_count: number;
   /** A fork: the chat it was branched from (which may since be gone), and the last seq it copied. */
   parent_id: string | null;
   fork_seq: number | null;
@@ -38,7 +36,7 @@ export interface ChatRow {
   model: string | null;
 }
 
-export type ChatListing = Pick<ChatRow, 'id' | 'title' | 'updated_at' | 'epoch' | 'boundary_seq' | 'folder' | 'unread_at' | 'parent_id' | 'fork_seq' | 'pinned_at'>;
+export type ChatListing = Pick<ChatRow, 'id' | 'title' | 'updated_at' | 'epoch' | 'boundary_seq' | 'folder' | 'parent_id' | 'fork_seq' | 'pinned_at'>;
 export type ChatPatch = Partial<Pick<ChatRow, 'title' | 'epoch' | 'boundary_seq' | 'window_seq' | 'checkpoint_json'>>;
 
 export type TaskStatus = 'pending' | 'in_progress' | 'completed';
@@ -226,7 +224,7 @@ export class ChatStore {
     const s = scope(userId);
     return this.db.prepare(
       // Pinned first, so an old pinned chat is never cut off by the limit.
-      `SELECT id, title, updated_at, epoch, boundary_seq, folder, unread_at, parent_id, fork_seq, pinned_at FROM chats
+      `SELECT id, title, updated_at, epoch, boundary_seq, folder, parent_id, fork_seq, pinned_at FROM chats
        WHERE ${s.sql} AND kind IS NULL ORDER BY pinned_at IS NULL, updated_at DESC LIMIT ?`
     ).all(...s.params, limit) as unknown as ChatListing[];
   }
@@ -279,15 +277,56 @@ export class ChatStore {
     this.db.prepare('UPDATE chats SET model = ? WHERE id = ?').run(model, id);
   }
 
-  /** Unscoped: an automation run, which already holds the chat it ran in. */
-  markUnread(id: string, at = Date.now()): void {
-    this.db.prepare('UPDATE chats SET unread_at = ?, unread_count = unread_count + 1 WHERE id = ?').run(at, id);
+  /** The run already holds a chat id and the stored message that finished it. */
+  deliver(id: string, seq: number): number | null {
+    const message = this.messages.idAt(id, seq);
+    if (message == null) return null;
+    const row = this.db.prepare(`
+      INSERT INTO chat_deliveries(chat_id, message_id) VALUES (?, ?)
+      ON CONFLICT(message_id) DO NOTHING RETURNING id
+    `).get(id, message);
+    return row ? Number(row.id) : null;
   }
 
-  /** The owner has seen it. False when the chat is not theirs (or gone). */
-  markRead(id: string, userId: Scope): boolean {
+  unread(id: string): { through: number; count: number } {
+    const row = this.db.prepare(`
+      SELECT MAX(id) AS through, COALESCE(SUM(count), 0) AS count FROM chat_deliveries WHERE chat_id = ?
+    `).get(id);
+    return { through: Number(row?.through ?? 0), count: Number(row?.count ?? 0) };
+  }
+
+  /** Aggregate across the owner's history, including chats outside the sidebar page. */
+  unreadChats(userId: Scope) {
     const s = scope(userId);
-    return this.db.prepare(`UPDATE chats SET unread_at = NULL, unread_count = 0 WHERE id = ? AND ${s.sql}`).run(id, ...s.params).changes > 0;
+    const rows = this.db.prepare(`
+      SELECT id, folder, parent_id, pinned_at, (SELECT MAX(d.id) FROM chat_deliveries d WHERE d.chat_id = chats.id) AS through
+      FROM chats WHERE ${s.sql} AND kind IS NULL
+    `).all(...s.params) as unknown as (Pick<ChatRow, 'id' | 'folder' | 'parent_id' | 'pinned_at'> & { through: number | null })[];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const unread = new Map<string, number>();
+    const folders = new Map<string, number>();
+    for (const row of rows) {
+      if (row.through == null) continue;
+      unread.set(row.id, row.through);
+      if (row.pinned_at != null) continue;
+      let root = row;
+      const seen = new Set([root.id]);
+      while (root.parent_id) {
+        const parent = byId.get(root.parent_id);
+        if (!parent || parent.pinned_at != null || seen.has(parent.id)) break;
+        seen.add(parent.id);
+        root = parent;
+      }
+      if (root.folder) folders.set(root.folder, (folders.get(root.folder) ?? 0) + 1);
+    }
+    return { unread, folders: Object.fromEntries(folders) };
+  }
+
+  /** A concurrent delivery with a higher id stays unread. */
+  markRead(id: string, userId: Scope, through: number): boolean {
+    if (!this.get(id, userId)) return false;
+    this.db.prepare('DELETE FROM chat_deliveries WHERE chat_id = ? AND id <= ?').run(id, through);
+    return true;
   }
 
   organize(id: string, { folder = null, tags }: { folder?: unknown; tags?: unknown } = {}, userId: Scope): ChatRow | null {

@@ -13,7 +13,7 @@ import type { Route, RouteDeps } from './types.ts';
 import type { ServerResponse } from 'node:http';
 import type { Auth } from '../access/auth_gate.ts';
 import type { Scope } from '../store/scope.ts';
-import type { ContextReply } from '../../shared/api.ts';
+import type { ChatListReply, ContextReply } from '../../shared/api.ts';
 
 const MAX_IMAGES = 8;
 
@@ -56,7 +56,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       const chat = id ? store.chats.get(id, auth.userId) : null;
       if (id && !chat) return noChat(res);
       const model = modelFor(auth.user?.id, auth.role, chat);
-      const found = await runs.context({ chat, tools: toolsFor(auth.features), model, instructions: instructionsFor(auth.user?.id), role: auth.role });
+      const found = await runs.context({ chat, tools: toolsFor(auth.features), model, thinking: thinkingAsked({ thinking: url.searchParams.get('thinking') }), instructions: instructionsFor(auth.user?.id), role: auth.role });
       return json(res, 200, { ...found, used: found.parts.reduce((n, p) => n + p.tokens, 0) } satisfies ContextReply);
     } },
 
@@ -115,14 +115,25 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
     // `running` is what puts the dot in the sidebar: a turn belongs to the
     // server, so a chat can be working while nothing is watching it. `unread`:
     // an automation finished a run there that its owner has not opened yet.
-    { method: 'GET', path: /^\/api\/chats$/, feature: F, handle: ({ res, auth }) => json(res, 200, {
-      chats: store.chats.list(200, auth.userId).map(({ unread_at, ...c }) => ({ ...c, running: runs.isRunning(c.id), unread: unread_at != null }))
-    }) },
+    { method: 'GET', path: /^\/api\/chats$/, feature: F, handle: ({ res, auth }) => {
+      const { unread, folders } = store.chats.unreadChats(auth.userId);
+      return json(res, 200, {
+        chats: store.chats.list(200, auth.userId).map((c) => ({
+          ...c, running: runs.isRunning(c.id), unread: unread.has(c.id), unreadThrough: unread.get(c.id) ?? 0
+        })),
+        unreadCount: unread.size, unreadFolders: folders, unreadByChat: Object.fromEntries(unread)
+      } satisfies ChatListReply);
+    } },
 
     // Separate from GET /api/chats/:id, which reads a chat without meaning
     // its owner looked at it (a page reloading a chat to pick a run back up).
-    { method: 'POST', path: /^\/api\/chats\/([\w.-]+)\/read$/, feature: F, handle: ({ res, auth, params: [id] }) => {
-      if (!store.chats.markRead(id, auth.userId)) return noChat(res);
+    { method: 'POST', path: /^\/api\/chats\/([\w.-]+)\/read$/, feature: F, handle: async ({ req, res, auth, params: [id] }) => {
+      const { through } = await readJson(req);
+      if (typeof through !== 'number' || !Number.isSafeInteger(through) || through < 1) {
+        return json(res, 400, { error: 'Supply the delivery id that was displayed.' });
+      }
+      // A caller can acknowledge its own current deliveries but cannot set a future cursor.
+      if (!store.chats.markRead(id, auth.userId, through)) return noChat(res);
       return json(res, 200, { ok: true });
     } },
 
@@ -145,6 +156,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         // instead of rendering the same rounds twice.
         messages: live ? messages.slice(0, run.baseCount) : messages,
         running: Boolean(live),
+        unreadThrough: store.chats.unread(found.id).through,
         queued: store.chats.listQueued(found.id),
         tasks: store.chats.visibleTasks(found.id),
         documents: store.documents.list(found.id)

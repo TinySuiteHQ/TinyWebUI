@@ -8,13 +8,13 @@
  * thread, which narrows for it; on a phone it is the whole screen.
  */
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { useAttachments } from '../../stores/attachments.ts';
+import { useConfig } from '../../stores/config.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useUi } from '../../stores/ui.ts';
 import { useViewer, isPictureMime, outputUrl, type ViewItem } from '../../stores/viewer.ts';
 import { fileKind } from '../../core/file_kind.ts';
 import { formatSize } from '../../../../shared/output_note.ts';
-import type { Img } from '../../model/turn_model.ts';
+import { threadContents } from './thread_contents.ts';
 import Icon from '../../ui/Icon.vue';
 import SiteIcon from '../../ui/SiteIcon.vue';
 
@@ -22,7 +22,7 @@ type Tab = 'media' | 'files' | 'links';
 const TABS: { id: Tab, label: string }[] = [{ id: 'media', label: 'Media' }, { id: 'files', label: 'Files' }, { id: 'links', label: 'Links' }];
 
 const chat = useChat();
-const attachments = useAttachments();
+const config = useConfig();
 const ui = useUi();
 const viewer = useViewer();
 const tab = ref<Tab>('media');
@@ -36,61 +36,30 @@ onMounted(() => {
   nextTick(() => first.value.find((b) => b.getAttribute('aria-selected') === 'true')?.focus());
 });
 
-/** Every file the model made in the thread, oldest first, each once. */
-const made = computed(() => {
-  const seen = new Set<string>();
-  const out: { id: string, filename: string, mime: string, size: number }[] = [];
-  for (const item of chat.model.items) {
-    if (item.kind !== 'turn') continue;
-    for (const o of item.outputs) if (!seen.has(o.id)) { seen.add(o.id); out.push(o); }
-  }
-  return out;
-});
-
-const imageSrc = (img: Img) => `data:${img.mime};base64,${img.data ?? img.dataBase64 ?? ''}`;
-
+const contents = computed(() => threadContents(chat.model.items, config.cfg?.progressUpdates === true));
+const links = computed(() => contents.value.links);
 type Shown = { key: string, name: string, thumb: string, meta: string, icon: string, view: ViewItem };
-const media = computed<Shown[]>(() => [
-  ...attachments.chatImages.map((img, i): Shown => {
-    const name = img.filename || 'Image';
-    return { key: `i${i}`, name, thumb: imageSrc(img), meta: 'Sent by you', icon: 'image', view: { kind: 'image', name, src: imageSrc(img) } };
-  }),
-  ...made.value.filter((o) => isPictureMime(o.mime)).map((o): Shown => ({
-    key: `o${o.id}`, name: o.filename, thumb: outputUrl(o.id), meta: formatSize(o.size), icon: 'image', view: { kind: 'output', name: o.filename, id: o.id, mime: o.mime }
-  }))
-].reverse());
-
-const files = computed<Shown[]>(() => [
-  ...attachments.chatDocuments.map((d): Shown => ({
-    key: `d${d.id}`, name: d.filename, thumb: '', meta: `Sent by you · ${d.char_len.toLocaleString('en-US')} characters`,
-    icon: fileKind(d.filename).icon, view: { kind: 'document', name: d.filename, id: d.id }
-  })),
-  ...made.value.filter((o) => !isPictureMime(o.mime)).map((o): Shown => ({
-    key: `o${o.id}`, name: o.filename, thumb: '', meta: `Made in this chat · ${formatSize(o.size)}`,
-    icon: fileKind(o.filename, o.mime).icon, view: { kind: 'output', name: o.filename, id: o.id, mime: o.mime }
-  }))
-].reverse());
-
-// A markdown link keeps the words it was written with; a bare address is its own title.
-const MD_LINK = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s)]+)\)/g;
-const BARE = /https?:\/\/[^\s<>()[\]"'`]+/g;
-const hostOf = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
-const links = computed(() => {
-  const found = new Map<string, { url: string, title: string, host: string, mine: boolean }>();
-  const take = (text: string, mine: boolean) => {
-    for (const [, title, url] of text.matchAll(MD_LINK)) found.set(url, { url, title, host: hostOf(url), mine });
-    for (const [raw] of text.replace(MD_LINK, ' ').matchAll(BARE)) {
-      const url = raw.replace(/[.,;:!?]+$/, '');
-      if (!found.has(url)) found.set(url, { url, title: url.replace(/^https?:\/\/(www\.)?/, ''), host: hostOf(url), mine });
-    }
-  };
-  for (const item of chat.model.items) {
-    if (item.kind === 'user') take(item.text, true);
-    else if (item.kind === 'turn' && item.answer) take(item.answer, false);
+const entries = computed(() => contents.value.attachments.map(({ key, ...attachment }): Shown => {
+  if (attachment.kind === 'image') {
+    const { image } = attachment;
+    const name = image.filename || 'Image';
+    const src = `data:${image.mime};base64,${image.data ?? image.dataBase64 ?? ''}`;
+    return { key, name, thumb: src, meta: 'Sent by you', icon: 'image', view: { kind: 'image', name, src } };
   }
-  // Newest first, as the other tabs: a link written again counts where it was last written.
-  return [...found.values()].filter((l) => l.host).reverse();
-});
+  if (attachment.kind === 'document') {
+    const { document } = attachment;
+    const name = document.filename;
+    return { key, name, thumb: '', meta: `Sent by you · ${document.char_len.toLocaleString('en-US')} characters`,
+      icon: fileKind(name).icon, view: { kind: 'document', name, id: document.id } };
+  }
+  const { output } = attachment;
+  const name = output.filename;
+  const picture = isPictureMime(output.mime);
+  return { key, name, thumb: picture ? outputUrl(output.id) : '', meta: `Made in this chat · ${formatSize(output.size)}`,
+    icon: fileKind(name, output.mime).icon, view: { kind: 'output', name, id: output.id, mime: output.mime } };
+}));
+const media = computed(() => entries.value.filter((entry) => entry.thumb));
+const files = computed(() => entries.value.filter((entry) => !entry.thumb));
 
 const counts = computed<Record<Tab, number>>(() => ({ media: media.value.length, files: files.value.length, links: links.value.length }));
 const EMPTY: Record<Tab, string> = {

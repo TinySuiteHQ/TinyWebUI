@@ -9,11 +9,14 @@
  * `contextWindow` setting is the way to give one.
  */
 
+import { createHash } from 'node:crypto';
+
 export interface Endpoint { baseUrl: string; apiKey?: string }
 
 const TTL_MS = 10 * 60_000;
 /** A failure is asked again sooner: the runtime may just have been starting. */
 const MISS_TTL_MS = 60_000;
+const MAX_STALE_MS = 60 * 60_000;
 const TIMEOUT_MS = 5000;
 
 const whole = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : null);
@@ -89,7 +92,7 @@ async function detect(ep: Endpoint, model: string, fetchImpl: typeof fetch): Pro
   const list = await get(`${ep.baseUrl.replace(/\/+$/, '')}/models`) as Row;
   const rows = (Array.isArray(list?.data) ? list.data : Array.isArray(list?.models) ? list.models : []) as Row[];
   // A server with one model answers to any name (llama.cpp's single-model mode), so that one is the model.
-  const row = rows.find((r) => r?.id === model || r?.name === model) ?? (rows.length === 1 ? rows[0] : null);
+  const row = rows.find((r) => r?.id === model || r?.name === model) ?? (rows.length === 1 && rows[0]?.owned_by === 'llamacpp' ? rows[0] : null);
   if (!row || typeof row !== 'object') return null;
   const runtime = runtimeOf(row);
   if (runtime === 'llamacpp') return await llamaCpp(get, ep).catch(() => null);
@@ -101,8 +104,8 @@ async function detect(ep: Endpoint, model: string, fetchImpl: typeof fetch): Pro
   return null;
 }
 
-const cache = new Map<string, { at: number, ttl: number, value: Promise<number | null>, known?: number | null }>();
-const keyOf = (ep: Endpoint, model: string) => `${ep.baseUrl}|${Boolean(ep.apiKey)}|${model}`;
+const cache = new Map<string, { at: number, ttl: number, value: Promise<number | null>, known?: number | null; knownAt?: number }>();
+const keyOf = (ep: Endpoint, model: string) => JSON.stringify([ep.baseUrl, createHash('sha256').update(ep.apiKey ?? '').digest('hex'), model]);
 const MAX_CACHED = 100;
 
 /**
@@ -118,16 +121,20 @@ export function detectContextWindow(ep: Endpoint, model: string, { fetchImpl = f
   // What turns read (knownContextWindow) carries over while the answer is
   // asked again, and through a miss: a runtime busy generating can time out
   // its /props, and neither a turn nor the meter should lose the window over that.
-  const entry: { at: number, ttl: number, value: Promise<number | null>, known?: number | null } = { at: Date.now(), ttl: TTL_MS, value: Promise.resolve(null), known: hit?.known };
+  const entry: { at: number, ttl: number, value: Promise<number | null>, known?: number | null; knownAt?: number } = { at: Date.now(), ttl: TTL_MS, value: Promise.resolve(null), known: recent(hit), knownAt: hit?.knownAt };
   entry.value = detect(ep, model, fetchImpl).catch(() => null).then((n) => {
     if (n == null) entry.ttl = MISS_TTL_MS;
-    else entry.known = n;
-    return entry.known ?? null;
+    else { entry.known = n; entry.knownAt = Date.now(); }
+    return recent(entry);
   });
   cache.delete(key);
   cache.set(key, entry);
   if (cache.size > MAX_CACHED) cache.delete(cache.keys().next().value!);
   return entry.value;
+}
+
+function recent(entry?: { known?: number | null; knownAt?: number }): number | null {
+  return entry?.knownAt != null && Date.now() - entry.knownAt <= MAX_STALE_MS ? entry.known ?? null : null;
 }
 
 /**
@@ -136,7 +143,7 @@ export function detectContextWindow(ep: Endpoint, model: string, { fetchImpl = f
  * The context meter, which the page loads for every chat it opens, asks.
  */
 export function knownContextWindow(ep: Endpoint, model: string): number | null {
-  return cache.get(keyOf(ep, model))?.known ?? null;
+  return recent(cache.get(keyOf(ep, model)));
 }
 
 /** For tests: forget every answer. */

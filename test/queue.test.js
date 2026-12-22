@@ -12,6 +12,7 @@ import { join } from 'node:path';
 let script = [];
 let seen = [];
 const fake = createServer((req, res) => {
+  if (req.method !== 'POST') { res.writeHead(404).end(); return; }
   let body = '';
   req.on('data', (d) => { body += d; });
   req.on('end', () => {
@@ -196,7 +197,7 @@ test('an automation run leaves its chat unread until its owner marks it read', a
   const id = await begin('seed', [{ text: 'ok' }]);
   await idle(id);
   const unread = async () => (await api('/api/chats')).data.chats.find((c) => c.id === id).unread;
-  assert.equal(await unread(), false, 'a turn someone typed is not unread');
+  assert.equal(await unread(), true, 'a completed reply waits for a browser acknowledgement');
   const auto = (await api('/api/automations', { method: 'POST', body: {
     chatId: id, name: 'nightly', prompt: 'p', cron: '0 9 * * *', timezone: 'UTC'
   } })).data.automation;
@@ -206,7 +207,8 @@ test('an automation run leaves its chat unread until its owner marks it read', a
   assert.equal(await unread(), true);
   assert.equal((await api(`/api/chats/${id}`)).status, 200);
   assert.equal(await unread(), true, 'loading the chat is not reading it');
-  assert.equal((await api(`/api/chats/${id}/read`, { method: 'POST' })).status, 200);
+  const through = (await api(`/api/chats/${id}`)).data.unreadThrough;
+  assert.equal((await api(`/api/chats/${id}/read`, { method: 'POST', body: { through } })).status, 200);
   assert.equal(await unread(), false);
-  assert.equal((await api('/api/chats/nope/read', { method: 'POST' })).status, 404);
+  assert.equal((await api('/api/chats/nope/read', { method: 'POST', body: { through } })).status, 404);
 });

@@ -31,6 +31,7 @@ import { assistantToolDef, callManageAssistant } from './assistant/assistant_too
 import { overrideFor } from './config/approval.ts';
 import { Retrieval } from './retrieval/retrieval.ts';
 import { loadEmbedder, resolveRetrieval, defaultModelsDir, type Embedder } from './retrieval/embedding.ts';
+import { forgetContextWindows } from './harness/model_info.ts';
 import { createRuns, type Runs } from './chat/runs.ts';
 import { createScheduler, type Scheduler } from './automations/scheduler.ts';
 import type { RetrievalMode } from './config/config.ts';
@@ -205,12 +206,14 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     saveConfig(patch, by) {
       const before = fingerprint(app.cfg, source.loadMcpServers());
       app.cfg = source.save(patch);
+      if (['baseUrl', 'apiKey', 'connectors', 'models'].some((key) => key in patch)) forgetContextWindows();
       audit('config.changed', { by: by ?? 'local', keys: Object.keys(patch), values: redactSecrets(patch), before, after: fingerprint(app.cfg, source.loadMcpServers()) });
       return app.cfg;
     },
     /** Re-reads the config after something other than saveConfig wrote the file. */
     refreshConfig() {
       app.cfg = source.load();
+      forgetContextWindows();
     },
     // `change` (action and server name, never a value) says what the assistant did.
     auditMcp: (by, before, change) => audit('mcp.changed', { by: by ?? 'local', ...(change ? { change } : {}), before, after: fingerprint(app.cfg, source.loadMcpServers()) }),
@@ -520,6 +523,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     const mcpChanged = text !== mcpText;
     if (before === after && !mcpChanged) return true; // our own write, or a no-op save
     app.cfg = next;
+    forgetContextWindows();
     if (externalIdentity(next.authMode)) applyAccessPolicy(store, next);
     if (mcpChanged) await app.swapHub(servers);
     scheduler.arm();

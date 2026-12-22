@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { useAssistant } from '../../stores/assistant.ts';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import { useChat } from '../../stores/chat.ts';
+import { useChats } from '../../stores/chats.ts';
+import { usePanels } from '../../stores/panels.ts';
+import { useUi } from '../../stores/ui.ts';
+import { useViewer } from '../../stores/viewer.ts';
 import { useStickToBottom } from './stick_to_bottom.ts';
 import UserMessage from './UserMessage.vue';
 import AutomationRun from './AutomationRun.vue';
@@ -16,7 +20,7 @@ const chat = useChat();
 const assistants = useAssistant();
 const log = ref<HTMLElement>();
 const wrap = ref<HTMLElement>();
-const { pinned, pin } = useStickToBottom(log, wrap);
+const { pinned, pin, atEnd } = useStickToBottom(log, wrap);
 // Which stored question each answer belongs to: edit, delete and fork name it.
 const seqs = computed(() => questionSeqs(chat.model));
 
@@ -54,11 +58,56 @@ const dividers = computed(() => {
 
 // A chat switch always lands on the newest message, whatever the chat before
 // it was scrolled to; so does sending, which is a clear "show me the reply".
-watch(() => chat.model, () => nextTick(pin));
+watch(() => chat.model.chat.id, () => nextTick(pin));
 watch(() => chat.model.items.length, (n, before) => {
   const last = chat.model.items[n - 1];
   if (n > before && last?.kind === 'user') pin();
 });
+
+const chats = useChats();
+const panels = usePanels();
+const ui = useUi();
+const viewer = useViewer();
+const visible = ref(!document.hidden);
+const visibility = () => { visible.value = !document.hidden; };
+onMounted(() => document.addEventListener('visibilitychange', visibility));
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', visibility));
+
+const remoteDelivery = computed(() => chat.messenger
+  ? assistants.current?.unreadThrough ?? 0
+  : chat.chatId && Object.hasOwn(chats.unreadByChat, chat.chatId) ? chats.unreadByChat[chat.chatId] : 0);
+
+// Polls announce deliveries from other tabs and automations. Load the
+// transcript before acknowledging them, including when a chat stayed open.
+watch([remoteDelivery, () => chat.busy, visible, () => chats.chats], () => {
+  if (visible.value && chat.chatId && !chat.busy && !chat.loading && remoteDelivery.value > chat.model.unreadThrough) {
+    void chat.openChat(chat.chatId, { url: false, resume: true });
+  }
+});
+
+const canRead = computed(() => visible.value && pinned.value && !chat.loading && !chat.busy
+  && panels.open === null && !viewer.current && !(ui.narrow && (ui.drawerOpen || ui.threadInfo)));
+let acknowledging = false;
+let acknowledged: { id: string; through: number } | undefined;
+watch([canRead, () => chat.model, () => chat.model.unreadThrough, () => chats.chats], async (_, __, cleanup) => {
+  const view = chat.model;
+  const id = chat.chatId;
+  const through = view.unreadThrough;
+  if (!id || !canRead.value || !through || (acknowledged?.id === id && through <= acknowledged.through) || acknowledging) return;
+  let cancelled = false;
+  cleanup(() => { cancelled = true; });
+  // Let the settled answer and the final scroll adjustment paint first.
+  await nextTick();
+  await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  if (cancelled || view !== chat.model || !canRead.value || !atEnd() || acknowledging) return;
+  acknowledging = true;
+  try {
+    await chats.markRead(id, through);
+    acknowledged = { id, through };
+    void chats.load();
+  } catch { /* the next sidebar refresh retries a failed acknowledgement */ }
+  finally { acknowledging = false; }
+}, { flush: 'post', immediate: true });
 
 defineExpose({ log });
 </script>

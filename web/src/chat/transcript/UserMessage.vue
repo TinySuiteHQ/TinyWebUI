@@ -135,8 +135,9 @@ function onKey(e: KeyboardEvent) {
         </button>
       </ComposerBar>
     </form>
-    <!-- One that has not been saved yet (the one being sent right now) gets no controls. -->
-    <div v-if="item.seq != null && !editing" class="msg-tools">
+    <!-- Reserve the row while a new question is being saved so its answer
+         stays put when the question's stored sequence arrives. -->
+    <div v-if="!editing && (item.seq != null || !messenger)" class="msg-tools" :inert="item.seq == null">
       <button v-if="messenger" type="button" class="icon-btn" title="Reply to this message" aria-label="Reply" @click="reply">
         <Icon name="reply" size="1rem" /></button>
       <button type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy question'" aria-label="Copy question" @click="copy">

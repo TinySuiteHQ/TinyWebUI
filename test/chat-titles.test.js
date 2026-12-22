@@ -14,6 +14,7 @@ async function provider({ title = 'Paris trip planning', delay = 0 } = {}) {
   const turns = [];
   const titles = [];
   const srv = createServer((req, res) => {
+    if (req.method !== 'POST') { res.writeHead(404).end(); return; }
     let body = '';
     req.on('data', (d) => { body += d; });
     req.on('end', () => {

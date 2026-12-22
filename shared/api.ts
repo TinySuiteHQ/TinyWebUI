@@ -205,6 +205,7 @@ export interface AssistantListing {
   chatId: string | null;
   unread: boolean;
   unreadCount: number;
+  unreadThrough: number;
   running: boolean;
   /** The newest message in the thread, quoted to one line. */
   last: { text: string; at: number | null; from: 'you' | 'assistant' } | null;
@@ -464,6 +465,17 @@ export interface ContextPart {
   tokens: number;
 }
 
+/** The recent sidebar page and unread totals for the whole workspace scope. */
+export interface ChatListReply {
+  chats: {
+    id: string; title: string; folder: string | null; updated_at: number; running: boolean;
+    unread: boolean; unreadThrough: number; parent_id: string | null; pinned_at: number | null;
+  }[];
+  unreadCount: number;
+  unreadFolders: Record<string, number>;
+  unreadByChat: Record<string, number>;
+}
+
 /** How full a chat's context is (the composer's context meter). */
 export interface ContextReply {
   /** Tokens the next request holds before the new message: estimated, and scaled to the provider's own count when it gave one. */
@@ -478,6 +490,9 @@ export interface ContextReply {
   historyLimit: number;
   /** Tokens kept for the reply (the model's max output), when one is set. */
   reply: number | null;
+  replyReserved: number | null;
+  remaining: number | null;
+  capacityWarning: string | null;
 }
 
 /* ---------- usage: GET /api/usage ---------- */

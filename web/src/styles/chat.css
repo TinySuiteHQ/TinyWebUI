@@ -23,7 +23,7 @@
    one never drawn yet is estimated. Left out: a turn still running (it
    changes every frame), a question being edited and a turn with its reaction
    menu open (their menus open outside them, and this clips). The clip margin keeps focus rings at the edge whole. */
-#wrap > .msg.user:not(.editing), #wrap > .turn:not(.live):not(:has(.react-menu)) { content-visibility: auto; overflow-clip-margin: .5rem; }
+#wrap > .msg.user:not(.editing), #wrap > .turn:not(.live):not(:last-child):not(:has(.react-menu)) { content-visibility: auto; overflow-clip-margin: .5rem; }
 #wrap > .msg.user:not(.editing) { contain-intrinsic-block-size: auto 4rem; }
 #wrap > .turn:not(.live) { contain-intrinsic-block-size: auto 20rem; }
 
@@ -139,7 +139,6 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
 
 /* ---- the answer: a readable column, no card around it ---- */
 .msg.assistant.answer .md { font-size: var(--fs-body); line-height: 1.7; }
-.msg.assistant.answer { animation: fade var(--t-med) ease; }
 /* An ordinary chat's turn is one column: its work rows, what it said along
    the way, the answer, cards and actions all start where the answer's text
    does, and the mascot hangs in the margin beside the first thing it says
@@ -156,21 +155,14 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
   .turn:not(.messenger) { padding-left: 0; }
   .answer-avatar { display: none; }
 }
-/* Keep the writing signal anchored to the speaker as text wraps. */
-@media (prefers-reduced-motion: no-preference) {
-  .answer.streaming .answer-avatar { animation: writing 1.8s ease-in-out infinite; }
-}
-@keyframes writing { 50% { opacity: .55; } }
-
 .turn-meta {
   display: flex; align-items: center; gap: .5rem; min-height: 1.75rem; margin-top: -.25rem;
   opacity: 0; transition: opacity var(--t-fast);
 }
 .turn:hover .turn-meta, .turn:focus-within .turn-meta, .turn:last-child .turn-meta { opacity: 1; }
 .turn-meta .icon-btn { width: 1.75rem; height: 1.75rem; }
-.turn-meta .icon-btn, .msg-tools .icon-btn {
-  color: color-mix(in srgb, var(--faint) 83%, transparent);
-}
+#log { --quiet-action: color-mix(in srgb, var(--faint) 83%, transparent); }
+.turn-meta .icon-btn, .msg-tools .icon-btn { color: var(--quiet-action); }
 .turn-meta .icon-btn:is(:hover, :focus-visible), .msg-tools .icon-btn:is(:hover, :focus-visible) {
   color: var(--fg);
 }
@@ -214,6 +206,7 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
    skipping on #wrap's children (content-visibility, which clips) cut them off. */
 .msg-tools { gap: .125rem; margin-top: .25rem; }
 .msg-tools .icon-btn { width: 1.75rem; height: 1.75rem; }
+.msg-tools[inert] { visibility: hidden; }
 .msg-attachments { justify-content: flex-end; }
 .msg-images { justify-content: flex-end; }
 .attachment-chip .ic { width: 1.0625rem; height: 1.0625rem; color: var(--muted); }
@@ -270,7 +263,7 @@ main.empty-chat #hello { display: block; }
   #side:not(.open) { box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .status-dot, .tool-step .tool-dot { animation: none; }
+  .status-dot, .tool-step:is(.running, .waiting) .tool-dot, .activity-body, .tool-step-body { animation: none; }
 }
 
 /* A document still uploading with the question it was sent on: a spinner in

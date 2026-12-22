@@ -116,6 +116,7 @@ export type TurnError = { text: string, detail?: string, kind?: ErrorKind };
 export type Model = {
   items: Item[],
   chat: { id: string | null, title: string },
+  unreadThrough: number,
   queue: QueueItem[],
   tasks: Task[] | null,
   /** Set by next_run: a queued follow-up started a run of its own. */
@@ -135,7 +136,7 @@ export type Model = {
 export type StreamEvent = { type: string, [field: string]: any };
 
 export function createModel(chat: { id: string | null, title: string } = { id: null, title: 'New chat' }): Model {
-  return { items: [], chat: { ...chat }, queue: [], tasks: null, nextRun: false, replaying: false, cur: null, thought: null, seq: 0 };
+  return { items: [], chat: { ...chat }, unreadThrough: 0, queue: [], tasks: null, nextRun: false, replaying: false, cur: null, thought: null, seq: 0 };
 }
 
 const nextId = (m: Model, prefix: string) => `${prefix}${++m.seq}`;
@@ -281,6 +282,9 @@ export function segments(turn: Turn, { updates = false }: { updates?: boolean } 
     work.entries.push(e);
     if ((e.kind === 'tool' || e.kind === 'reasoning') && e.endedAt != null) work.endedAt = Math.max(work.endedAt ?? 0, e.endedAt);
   }
+  // Usage can arrive in a separate frame just before completion. With no
+  // work to disclose, it belongs to the footer and must not move the answer.
+  if (turn.answer.trim()) return out.filter((s) => s.kind !== 'work' || s.entries.some((e) => e.kind !== 'usage'));
   // Working with nothing yet to show after what was said: a fresh run, to carry the status line.
   if (!turn.done && !turn.answer.trim() && out.at(-1)?.kind !== 'work') {
     out.push({ kind: 'work', id: 'live', entries: [], startedAt: from, endedAt: null });
@@ -472,6 +476,9 @@ const HANDLERS: Record<EventType, Handler> = {
     });
   },
   // The server already has the messages; the stream's end settles the turn.
+  [EVENT.DELIVERY]: (m, ev) => {
+    if (Number.isSafeInteger(ev.through)) m.unreadThrough = Math.max(m.unreadThrough, ev.through);
+  },
   [EVENT.DONE]: () => {}
 };
 

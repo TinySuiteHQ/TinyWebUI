@@ -154,16 +154,16 @@ function onKey(e: KeyboardEvent) {
       </div>
     </form>
     <TurnError v-for="(e, i) in turn.errors" :key="`e${i}`" :error="e" :turn-id="turn.id" />
-    <div v-if="turn.done && (turn.answer || rounds || stored) && !editing" class="turn-meta">
-      <button v-if="turn.answer" type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy answer'" aria-label="Copy answer" @click="copy">
+    <div v-if="(turn.done ? (turn.answer || rounds || stored) : !messenger && turn.answer) && !editing" class="turn-meta">
+      <button v-if="turn.done && turn.answer" type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy answer'" aria-label="Copy answer" @click="copy">
         <Icon :name="copied ? 'check' : 'copy'" size="1rem" />
       </button>
-      <template v-if="stored && messenger">
+      <template v-if="turn.done && stored && messenger">
         <button type="button" class="icon-btn" title="Reply to this message" aria-label="Reply" @click="reply"><Icon name="reply" size="1rem" /></button>
         <ReactionPicker :current="myReaction" @pick="react" />
       </template>
       <!-- The chat with Tiny is one persistent conversation: no rewriting, forking or deleting its history. -->
-      <template v-if="stored && !messenger">
+      <template v-if="turn.done && stored && !messenger">
         <button v-if="turn.answer" type="button" class="icon-btn" title="Edit this answer in place" aria-label="Edit answer"
                 :disabled="chat.busy" @click="beginEdit"><Icon name="edit" size="1rem" /></button>
         <button type="button" class="icon-btn" title="Fork: a new chat up to this answer, listed under this one" aria-label="Fork from this answer"
@@ -171,7 +171,7 @@ function onKey(e: KeyboardEvent) {
         <button type="button" class="icon-btn act-danger" title="Delete this answer and everything after it" aria-label="Delete answer"
                 :disabled="chat.busy" @click="remove"><Icon name="trash" size="1rem" /></button>
       </template>
-      <UsageLine v-if="rounds && showWork" :raws="turn.usage" :label="rounds > 1 ? `${rounds} rounds` : undefined" />
+      <UsageLine v-if="turn.done && rounds && showWork" :raws="turn.usage" :label="rounds > 1 ? `${rounds} rounds` : undefined" />
     </div>
   </div>
 </template>

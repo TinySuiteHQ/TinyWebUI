@@ -378,6 +378,17 @@ test('while working after something was said, a fresh run carries the status lin
   assert.deepEqual(segs.at(-1), { kind: 'work', id: 'live', entries: [], startedAt: 1600, endedAt: null });
 });
 
+test('late usage alone never adds an activity row above a streaming answer', () => {
+  const model = createModel();
+  const turn = beginTurn(model);
+  applyEvent(model, { type: EVENT.TEXT, delta: 'A reply.' });
+  assert.deepEqual(segments(turn), []);
+  applyEvent(model, { type: EVENT.USAGE, usage: {} });
+  assert.deepEqual(segments(turn), []);
+  finishTurn(model);
+  assert.deepEqual(segments(turn), []);
+});
+
 test('with progress updates on, every note stays where it streamed, whatever its length or place', () => {
   const planning = 'The user wants to know what my system prompt says. I should summarize its key points rather than quoting it verbatim.\n\nLet me pull out the main themes:\n\n- My role\n- Tools';
   const m = replayed([

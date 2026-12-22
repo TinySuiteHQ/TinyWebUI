@@ -43,20 +43,15 @@ export const useAssistant = defineStore('assistant', () => {
     return at(b) - at(a) || Number(b.builtin) - Number(a.builtin);
   }));
 
+  let refreshSeq = 0;
   async function refresh() {
+    const request = ++refreshSeq;
     try {
       const out = await api.get<AssistantsReply>('/api/assistants');
+      if (request !== refreshSeq) return;
       enabled.value = out.enabled;
       canShare.value = out.canShare;
       list.value = out.assistants;
-      const open = out.assistants.find((a) => a.chatId && a.chatId === chat.chatId);
-      if (open?.unread) {
-        // A check-in landed while its thread is open: it is read, and shown.
-        open.unread = false;
-        open.unreadCount = 0;
-        await api.post(`/api/chats/${encodeURIComponent(open.chatId!)}/read`).catch(() => {});
-        if (!chat.busy) await chat.openChat(open.chatId!, { url: false, resume: true });
-      }
     } catch { /* offline or no access: the list stays as it was */ }
   }
 
@@ -75,9 +70,6 @@ export const useAssistant = defineStore('assistant', () => {
       } catch (err) { chat.addError(`Could not open the assistant (${err.message})`); return; }
     }
     const chatId = row.chatId!;
-    if (row.unread) await api.post(`/api/chats/${encodeURIComponent(chatId)}/read`).catch(() => {});
-    row.unread = false;
-    row.unreadCount = 0;
     await chat.openChat(chatId);
   }
 

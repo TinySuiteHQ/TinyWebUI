@@ -13,6 +13,7 @@ const SLACK = 60;
 export function useStickToBottom(scroller: Ref<HTMLElement | undefined>, content: Ref<HTMLElement | undefined>) {
   const pinned = ref(true);
   let observer: ResizeObserver | undefined;
+  let frame = 0;
 
   const atBottom = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < SLACK;
   function toBottom() {
@@ -22,22 +23,31 @@ export function useStickToBottom(scroller: Ref<HTMLElement | undefined>, content
   function onScroll() {
     if (scroller.value) pinned.value = atBottom(scroller.value);
   }
+  function schedule() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (pinned.value) toBottom();
+    });
+  }
+
   /** Back to the newest output, following again (a chat switch, Jump to latest). */
   function pin() {
     pinned.value = true;
-    requestAnimationFrame(toBottom);
+    schedule();
   }
 
   onMounted(() => {
-    observer = new ResizeObserver(() => { if (pinned.value) toBottom(); });
+    observer = new ResizeObserver(() => { if (pinned.value) schedule(); });
     if (scroller.value) observer.observe(scroller.value);
     if (content.value) observer.observe(content.value);
     scroller.value?.addEventListener('scroll', onScroll, { passive: true });
   });
   onBeforeUnmount(() => {
     observer?.disconnect();
+    cancelAnimationFrame(frame);
     scroller.value?.removeEventListener('scroll', onScroll);
   });
 
-  return { pinned, pin, toBottom };
+  return { pinned, pin, toBottom, atEnd: () => Boolean(scroller.value && atBottom(scroller.value)) };
 }

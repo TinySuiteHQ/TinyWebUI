@@ -4,11 +4,10 @@
  * stubs, system prompt and tools), and weighed by attribution.ts. Read-only:
  * it never compacts or moves the window, which a turn decides when it starts.
  */
-import { attributeRequest, type Bucket } from '../harness/attribution.ts';
-import { buildBody } from '../harness/provider.ts';
+import type { Bucket } from '../harness/attribution.ts';
 import { parseColumn, type Store } from '../store/index.ts';
-import { calibration, windowRows } from './compact.ts';
-import { systemPartsFor, toolOwner, wireHistory, withSystemParts } from './llm.ts';
+import { calibration } from './compact.ts';
+import { loadWindow, measureContext } from './llm.ts';
 import type { Config } from '../config/config.ts';
 import type { McpHub } from '../mcp.ts';
 import type { ToolDef } from '../harness/types.ts';
@@ -46,19 +45,18 @@ export function contextParts(buckets: Bucket[], scale = 1): ContextPart[] {
  * the model's prompt, the person's instructions and an assistant's tools all
  * count. A chat not started yet (null) is its system prompt and tools alone.
  */
-export function previewContext({ cfg, chatId, store, tools, hub }:
-  { cfg: Config; chatId: string | null; store: Store; tools: ToolDef[]; hub: McpHub | null }): { parts: ContextPart[]; calibrated: boolean } {
+export function previewContext({ cfg, chatId, store, tools, hub, entryId }:
+  { cfg: Config; chatId: string | null; store: Store; tools: ToolDef[]; hub: McpHub | null; entryId: string | null }) {
   const chat = chatId ? store.chats.byId(chatId) : null;
   // As runChat reads it for an ordinary turn: a checkpoint written under an
   // automation's boundary summarises what this chat's turns do not see.
   const cp = chat ? parseColumn(chat.checkpoint_json, 'object') : null;
   const summary = cp && typeof cp.summary === 'string' && cp.scopeStart === null ? cp.summary : null;
-  const rows = chat ? windowRows(store.messages.list(chat.id), chat.window_seq, { summarized: Boolean(summary) }) : [];
-
-  const systemParts = systemPartsFor({ cfg, tools, hub, summary });
-  const { working, epochIndex } = wireHistory(rows, chat?.boundary_seq ?? -1);
-  const body = buildBody(withSystemParts(cfg, systemParts), { turn: working, tools, lastCall: false, epochIndex, chatId: chatId ?? undefined }, new Set());
-  const { buckets } = attributeRequest(body, { systemParts, owner: toolOwner(hub) });
-  const scale = calibration(rows);
-  return { parts: contextParts(buckets, scale ?? 1), calibrated: scale != null };
+  const rows = chat ? loadWindow(store, chat.id, chat.window_seq, Boolean(summary)) : [];
+  const scale = calibration(rows, cfg.model, entryId);
+  const { input, overhead, reply } = measureContext({
+    cfg, tools, hub, summary, rows, boundary: chat?.boundary_seq ?? -1, scale: scale ?? 1, chatId: chatId ?? undefined
+  });
+  return { parts: contextParts(input.buckets, scale ?? 1), calibrated: scale != null, overhead, reply,
+    estimated: Math.ceil(input.estimatedTotal * (scale ?? 1)) };
 }

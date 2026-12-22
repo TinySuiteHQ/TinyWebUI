@@ -29,6 +29,7 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
   const off = { error: 'Assistants are turned off in settings' };
 
   function listing(a: Assistant, auth: SignedIn, thread = store.chats.findThread(a.id, auth.userId)): AssistantListing {
+    const unread = thread ? store.chats.unread(thread.id) : { count: 0, through: 0 };
     const said = thread ? store.messages.lastSaid(thread.id) : null;
     const text = said ? (said.role === 'user' ? splitReplyNote(splitAttachmentNotes(said.content).text).text : said.content) : '';
     const model = a.def.model || config().assistantModel || null;
@@ -36,7 +37,7 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
       id: a.id, name: a.def.name, ...(a.def.description ? { description: a.def.description } : {}),
       avatar: a.def.avatar ?? { kind: 'emoji', emoji: '🤖', color: 'slate' },
       shared: a.shared, builtin: Boolean(a.builtin), editable: editable(a, auth), deletable: editable(a, auth) && !a.builtin,
-      model, chatId: thread?.id ?? null, unread: thread?.unread_at != null, unreadCount: thread?.unread_count ?? 0,
+      model, chatId: thread?.id ?? null, unread: unread.count > 0, unreadCount: unread.count, unreadThrough: unread.through,
       running: thread ? runs.isRunning(thread.id) : false,
       last: said ? { text: quoteOf(text), at: said.at, from: said.role === 'user' ? 'you' : 'assistant' } : null,
       activeAt: thread?.updated_at ?? null

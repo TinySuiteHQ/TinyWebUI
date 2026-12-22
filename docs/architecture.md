@@ -43,6 +43,27 @@ picked while it is open. A pick elsewhere, or a new default, never moves it.
 While the model is still enabled and the person's role still allows it, the
 chat stays on it; otherwise it falls back to the person's default.
 
+### Context estimates and request limits
+
+A turn uses the configured model window or a recent endpoint report. A
+server-side probe runs in the background when a turn starts, so scheduled
+work discovers the window too. The first turn uses configured limits while
+the probe runs. The meter and the turn share the request estimate, including
+tools, retained messages, and the reply allowance. Each outgoing round is
+checked against a known window. The estimate is approximate, and an oversized
+request keeps the original transcript and asks the person to adjust the input,
+tools, reply allowance, or model.
+
+### Unread replies
+
+SQLite records finished replies and automation results as deliveries.
+The browser posts a `through` delivery ID to
+`POST /api/chats/:id/read` when the finished reply has rendered at the bottom
+of a visible conversation. A newer delivery stays unread when an older one
+is acknowledged. Polling reconciles the views across tabs, and sidebar totals
+include chats outside its recent list. Rewinding a chat removes deliveries
+whose messages were removed. The upgrade preserves existing unread counts.
+
 ### Assistants
 
 An assistant is a persona someone talks to in a messenger thread of their own:

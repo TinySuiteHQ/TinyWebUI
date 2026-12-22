@@ -122,6 +122,10 @@ test('the estimate is scaled by the newest round the provider counted, within re
   assert.equal(calibration([round(9, 1000)]), null, 'far off is another request, not another tokenizer');
   assert.equal(calibration([{ role: 'assistant', usage_json: '{not json' }]), null);
   assert.equal(calibration([]), null);
+  const damaged = round(1000, 1000);
+  damaged.usage_json = damaged.usage_json.replace(/"buckets":\[/, '"buckets":[null,');
+  assert.equal(calibration([damaged]), null, 'a damaged bucket cannot break the turn');
+  assert.equal(calibration([{ ...round(1500, 1000), model: 'old' }], 'new'), null);
 });
 
 test('the history limits fit under a known window, and only ever come down', () => {
@@ -131,6 +135,7 @@ test('the history limits fit under a known window, and only ever come down', () 
   assert.deepEqual(fitToWindow(set, { window: 65536, overhead: 5000 }), { maxHistory: 49067, threshold: 36800 });
   assert.deepEqual(fitToWindow(set, { window: 1000000, overhead: 5000 }), { threshold: 60000, maxHistory: 100000 }, 'a big window leaves smaller settings alone');
   assert.deepEqual(fitToWindow({ ...set, maxTokens: 2000 }, { window: 65536, overhead: 5000 }).maxHistory, 55259, 'the reply room is the max output when set');
+  assert.equal(fitToWindow({ ...set, maxTokens: 6000 }, { window: 8192, overhead: 500 }).maxHistory, 1282);
   assert.deepEqual(fitToWindow({ threshold: 0, maxHistory: 0, maxTokens: null }, { window: 65536, overhead: 5000 }), { threshold: 0, maxHistory: 49067 },
     'compaction off stays off; never trimming yields to the window');
 });
@@ -174,6 +179,21 @@ const send = async (chatId, message) => {
   return JSON.parse(text.split('data:')[1].split('\n')[0]).id;
 };
 
+test('a headless turn starts background model discovery without a context preview', async () => {
+  forgetContextWindows();
+  await send(null, 'first headless reply');
+  assert.equal(knownContextWindow({ baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'k' }, 'fake-model'), 32768);
+});
+
+test('discovery separates credentials and does not use a different model’s metadata', async () => {
+  forgetContextWindows();
+  const baseUrl = 'http://fixture/v1';
+  const fetchImpl = fakeFetch({ [baseUrl + '/models']: { data: [{ id: 'm', context_length: 8000 }] } });
+  assert.equal(await detectContextWindow({ baseUrl, apiKey: 'one' }, 'm', { fetchImpl }), 8000);
+  assert.equal(knownContextWindow({ baseUrl, apiKey: 'two' }, 'm'), null);
+  assert.equal(await detectContextWindow({ baseUrl }, 'different', { fetchImpl }), null);
+});
+
 test('a new chat weighs its system prompt and tools against the window its endpoint reports', async () => {
   forgetContextWindows();
   const { status, data } = await call('/api/context');
@@ -193,6 +213,7 @@ test("a chat's conversation counts, scaled to the provider's own count", async (
   const messages = data.parts.find((p) => p.kind === 'messages');
   assert.ok(messages && messages.tokens >= 1000, 'the long question is in it');
   assert.equal(data.calibrated, true);
+  assert.ok(data.replyReserved > 0 && data.remaining < data.window - data.used);
   assert.equal((await call('/api/context?chat=nope')).status, 404);
 });
 
@@ -209,5 +230,15 @@ test("a model's own setting wins over what the endpoint says, and must be a toke
     const data = await (await fetch(`http://127.0.0.1:${own.address().port}/api/context`)).json();
     assert.equal(data.window, 8000);
     assert.equal(data.windowFrom, 'setting');
+    const sent = await fetch(`http://127.0.0.1:${own.address().port}/api/chat`, {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'Keep my full input. '.repeat(3500) })
+    });
+    const stream = await sent.text();
+    assert.match(stream, /may exceed the model/);
+    const { id } = JSON.parse(stream.split('data:')[1].split('\n')[0]);
+    const history = await (await fetch(`http://127.0.0.1:${own.address().port}/api/chats/${id}`)).json();
+    assert.equal(history.messages.length, 1);
+    assert.ok(history.messages[0].content === 'Keep my full input. '.repeat(3500), 'the stored input is byte-for-byte unchanged');
   } finally { await own.shutdown(); }
 });

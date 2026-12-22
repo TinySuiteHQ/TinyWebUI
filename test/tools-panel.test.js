@@ -13,6 +13,7 @@ const TOY = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures',
 
 let lastBody = null;
 const fake = createServer((req, res) => {
+  if (req.method !== 'POST') { res.writeHead(404).end(); return; }
   let body = '';
   req.on('data', (d) => { body += d; });
   req.on('end', () => {

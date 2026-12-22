@@ -101,6 +101,11 @@ export class MessageStore {
     return (row?.m ?? -1) + 1;
   }
 
+  idAt(chatId: string, seq: number): number | undefined {
+    const row = this.db.prepare('SELECT id FROM messages WHERE chat_id = ? AND seq = ?').get(chatId, seq);
+    return row ? Number(row.id) : undefined;
+  }
+
   /** Drops a chat's messages from `seq` on (a rewind). Returns how many went. */
   deleteFrom(chatId: string, seq: number): number {
     return this.db.prepare('DELETE FROM messages WHERE chat_id = ? AND seq >= ?').run(chatId, seq).changes as number;
@@ -145,10 +150,16 @@ export class MessageStore {
       .run(JSON.stringify(usage), chatId, seq);
   }
 
-  list(chatId: string): MessageRow[] {
+  list(chatId: string, from = 0, before = Number.MAX_SAFE_INTEGER): MessageRow[] {
     return this.db.prepare(
-      'SELECT * FROM messages WHERE chat_id = ? ORDER BY seq ASC'
-    ).all(chatId) as unknown as MessageRow[];
+      'SELECT * FROM messages WHERE chat_id = ? AND seq >= ? AND seq < ? ORDER BY seq ASC'
+    ).all(chatId, from, before) as unknown as MessageRow[];
+  }
+
+  count(chatId: string, from = 0, before = Number.MAX_SAFE_INTEGER): number {
+    return Number(this.db.prepare(
+      'SELECT COUNT(*) AS n FROM messages WHERE chat_id = ? AND seq >= ? AND seq < ?'
+    ).get(chatId, from, before)?.n);
   }
 
   /** The seq of every question in a chat (automation runs included), in order: no content, so it is cheap. */

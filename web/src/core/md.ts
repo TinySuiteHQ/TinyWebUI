@@ -39,6 +39,21 @@ const marked = new Marked({
   }
 });
 
+/** The same Markdown links the transcript renders, excluding examples in code. */
+export function markdownLinks(text: string) {
+  const links: { url: string; title: string; host: string }[] = [];
+  marked.walkTokens(marked.lexer(text), (token) => {
+    if (token.type !== 'link') return;
+    const link = token as Tokens.Link;
+    if (!/^https?:\/\//i.test(link.href)) return;
+    try {
+      const url = new URL(link.href);
+      links.push({ url: url.href, title: link.text || url.href, host: url.hostname.replace(/^www\./, '') });
+    } catch { /* malformed destinations stay out of the thread's link list */ }
+  });
+  return links;
+}
+
 type Links = TokensList['links'];
 type Lexed = { text: string, tokens: Token[], links: Links };
 /** What each cache's text was last read as, so a streaming answer is read again only from its end. */

@@ -1,8 +1,9 @@
+import { isNothingToday } from '../../shared/assistant.ts';
 import { randomUUID } from 'node:crypto';
 import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
 import { previewContext } from './context.ts';
-import { fitToWindow } from './compact.ts';
+import { fitToWindow, remainingContext, replyReservation } from './compact.ts';
 import { detectContextWindow, knownContextWindow } from '../harness/model_info.ts';
 import { effectiveConfig, findEntry, takesImages, thinkingFor, usesTools, type ModelEntry } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
@@ -48,6 +49,7 @@ export interface Run {
   ac: AbortController;
   done: boolean;
   baseCount: number;
+  firstSeq: number;
   approvals: Map<string, { name: string; resolve: (decision: ApprovalDecision) => void }>;
   question: PendingQuestion | null;
   unattended: boolean;
@@ -182,17 +184,22 @@ export function createRuns(app: RunsApp) {
    * say where the model is served and any window set for it. A chat not
    * started yet (null) is weighed as the new chat it would be.
    */
-  async function context({ chat, tools, model = null, instructions = null, role = null }:
-    { chat: ChatRow | null; tools: ToolDef[]; model?: string | null; instructions?: string | null; role?: UserRole | null }) {
+  async function context({ chat, tools, model = null, instructions = null, thinking = null, role = null }:
+    { chat: ChatRow | null; tools: ToolDef[]; model?: string | null; instructions?: string | null; thinking?: string | null; role?: UserRole | null }) {
     // As start() does: an assistant answers with the model its definition names.
     const persona = chat ? assistantOf(chat.id) : null;
-    const { cfg, entry, offered } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions, thinking: null, role });
-    const { parts, calibrated } = previewContext({ cfg, chatId: chat?.id ?? null, store, tools: offered, hub: app.hub });
+    const { cfg, entry, offered } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions, thinking, role });
+    const { parts, calibrated, overhead, reply, estimated } = previewContext({
+      cfg, chatId: chat?.id ?? null, store, tools: offered, hub: app.hub, entryId: entry?.id ?? null
+    });
     const { window, from } = await windowFor(cfg, entry);
     // The limit a turn would trim at, fitted under the window as runChat fits it.
-    const overhead = parts.filter((p) => p.kind === 'system' || p.kind === 'tools').reduce((n, p) => n + p.tokens, 0);
-    const { maxHistory } = fitToWindow({ threshold: cfg.compactThreshold || 0, maxHistory: cfg.maxHistoryTokens || 0, maxTokens: cfg.maxTokens ?? null }, { window, overhead });
-    return { parts, calibrated, window, windowFrom: from, historyLimit: maxHistory, reply: cfg.maxTokens ?? null };
+    const { maxHistory } = fitToWindow({ threshold: cfg.compactThreshold || 0, maxHistory: cfg.maxHistoryTokens || 0, maxTokens: reply }, { window, overhead });
+    const remaining = window ? remainingContext(window, reply, estimated) : null;
+    return { parts, calibrated, window, windowFrom: from, historyLimit: maxHistory, reply: cfg.maxTokens ?? null,
+      replyReserved: window ? replyReservation(window, reply) : reply, remaining,
+      capacityWarning: remaining != null && remaining <= 0 ? 'This conversation is near or beyond the estimated input budget.' : null };
+
   }
 
   /**
@@ -212,7 +219,8 @@ export function createRuns(app: RunsApp) {
       // Where the store stood when the turn began, including the user message
       // that started it. A client reopening mid-turn replays up to here and
       // plays the events over the top.
-      baseCount: store.messages.list(chat.id).length,
+      baseCount: store.messages.count(chat.id),
+      firstSeq: historyFromSeq ?? store.messages.nextSeq(chat.id),
       // Tool calls waiting on the user, by call id -> { name, resolve }.
       approvals: new Map(),
       // The ask_user question waiting on the user: { id, settle }, or null.
@@ -311,12 +319,13 @@ export function createRuns(app: RunsApp) {
     void (async () => {
       try {
         const { base, cfg, entry, offered, assistant } = turnSetup({ chatId: chat.id, tools, model, instructions, thinking, role });
-        if (titleFrom?.trim() && base.autoTitle !== false) titling = nameChat(base, titleFrom);
         // Turned off in settings: its threads stay, but nothing new runs in them.
         if (assistant && app.cfg.assistantEnabled === false) throw new Error('Assistants are turned off in settings.');
-        // Never asked of the endpoint here: what the context meter found, if it has looked.
+        // Snapshot discovery before kicking off the probe. This turn never waits for it.
         const contextWindow = entry?.contextWindow ?? (cfg.baseUrl ? knownContextWindow({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }, cfg.model) : null);
+        if (!entry?.contextWindow && cfg.baseUrl) void windowFor(cfg, entry);
         await runChat({
+          onReady: () => { if (titleFrom?.trim() && base.autoTitle !== false) titling = nameChat(base, titleFrom); },
           contextWindow, cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
           assistant: assistant && {
             policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
@@ -344,6 +353,17 @@ export function createRuns(app: RunsApp) {
         // the queue stays put and the client hands it back to the composer.
         const ok = !run.events.some((event) => event.type === EVENT.ERROR) && !run.ac.signal.aborted;
         const next = ok && !unattended ? store.chats.takeQueued(chat.id, { first: true })[0] : null;
+        const rows = store.messages.list(chat.id, run.firstSeq);
+        const answer = rows.findLast((m) => m.role === 'assistant' && !m.tool_calls_json);
+        const result = answer?.content ?? '';
+        const shouldDeliver = unattended ? !ok || !isNothingToday(result) : ok && Boolean(result.trim()) && !isNothingToday(result);
+        const delivery = shouldDeliver && !run.ac.signal.aborted
+          ? answer ?? rows.find((m) => m.role === 'user')
+          : undefined;
+        if (delivery) {
+          const through = store.chats.deliver(chat.id, delivery.seq);
+          if (through != null) emit({ type: EVENT.DELIVERY, through });
+        }
         if (next) {
           emit({ type: EVENT.NEXT_RUN });
           // The chat's model as it is now: one picked while this turn ran
@@ -356,7 +376,7 @@ export function createRuns(app: RunsApp) {
         try { onFinish?.({
           ok,
           error: (why as string | undefined) || (run.ac.signal.aborted ? 'Stopped.' : null),
-          result: store.messages.list(chat.id).slice(run.baseCount).filter((m) => m.role === 'assistant').at(-1)?.content || ''
+          result
         }); } catch { /* a run observer cannot disrupt chat teardown */ }
         for (const sub of run.subs) { try { sub.end(); } catch { /* already gone */ } }
         run.subs.clear();

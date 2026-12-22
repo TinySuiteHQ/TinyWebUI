@@ -12,6 +12,7 @@ const TOY = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures',
 
 // First request of a turn calls toy__echo; the one after the result answers.
 const fake = createServer((req, res) => {
+  if (req.method !== 'POST') { res.writeHead(404).end(); return; }
   let body = '';
   req.on('data', (d) => { body += d; });
   req.on('end', () => {

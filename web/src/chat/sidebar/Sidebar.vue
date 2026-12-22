@@ -132,7 +132,7 @@ function bucketOf(updatedAt: number, now: number) {
 
 type Row = { kind: 'heading', key: string, label: string } | { kind: 'chat', key: string, chat: ChatRow, depth: number };
 type Group = { folder: string | null, rows: Row[], count: number, unread: number };
-const unreadChats = computed(() => chats.chats.filter((c) => c.unread).length);
+const unreadChats = computed(() => chats.unreadCount);
 const badge = (n: number) => n >= 100 ? '100+' : String(n);
 
 // Pinned chats leave their folder and day for a section of their own above
@@ -204,7 +204,7 @@ const groups = computed<Group[]>(() => {
       withForks(c, 0, rows, seen);
       count += rows.length - before;
     }
-    const unread = rows.filter((r) => r.kind === 'chat' && r.chat.unread).length;
+    const unread = folder === null ? 0 : (Object.hasOwn(chats.unreadFolders, folder) ? chats.unreadFolders[folder] : 0);
     return { folder, rows, count, unread };
   });
 });

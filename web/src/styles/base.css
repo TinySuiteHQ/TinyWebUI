@@ -1288,6 +1288,7 @@ button.primary { color: var(--bg); }
    inset beside it, nothing lined up.) */
 #shell { padding: 0; gap: 0; }
 #side {
+  --side-control-gap: .875rem;
   border: 0; border-right: 1px solid var(--line); border-radius: 0; background: var(--panel);
   box-shadow: none; padding: .5rem; overflow: hidden;
 }
@@ -1327,7 +1328,7 @@ button.primary { color: var(--bg); }
 button.nav-item:active:not(:disabled) { transform: none; }
 
 /* Search: opened from the header icon, it is a field while it is there. */
-.side-scroll > .nav { padding-top: .75rem; }
+.side-scroll > .nav { padding-top: calc(var(--side-control-gap) - .125rem); }
 .search-row.nav-item { position: relative; padding: 0 .5rem; border: 0; cursor: text; margin-bottom: .25rem; background: var(--raise); box-shadow: 0 0 0 1px var(--line); }
 .icon-btn.active { background: var(--accent-soft); color: var(--fg); }
 .search-row input {
@@ -1957,7 +1958,7 @@ button.files-chat-link:active:not(:disabled) { transform: none; }
 .side-new:hover { background: color-mix(in srgb, var(--fg) 11%, var(--panel)); }
 .side-new .ic { width: 1.125rem; height: 1.125rem; color: var(--muted); }
 .side-tabs {
-  display: flex; gap: 2px; margin: .875rem 0 .125rem; padding: 3px; border-radius: .6875rem;
+  display: flex; gap: 2px; margin: var(--side-control-gap, .875rem) 0 .125rem; padding: 3px; border-radius: .6875rem;
   background: color-mix(in srgb, var(--fg) 6%, var(--panel));
 }
 .side-tab {
@@ -2226,7 +2227,7 @@ button.folder-chat:active:not(:disabled) { transform: none; }
    2.75rem. They keep their look; only the box that takes the tap grows. */
 @media (pointer: coarse), (max-width: 640px) {
   .icon-btn, #log .msg-tools .icon-btn, #log .turn-meta .icon-btn { width: 2.75rem; height: 2.75rem; }
-  #log .turn:not(.messenger) > .turn-meta { margin-left: -.875rem; }
+  #log .turn:not(.messenger) > .turn-meta { margin-left: -.875rem; min-height: 2.75rem; }
   #log .msg-tools { gap: 0; margin-top: 0; }
   .side-label .icon-btn { margin: -.75rem 0; }
   .brand { height: 2.75rem; }

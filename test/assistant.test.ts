@@ -25,13 +25,17 @@ import { startMcpHttpServer } from './mcp-http-fixture.js';
 test('multiple check-ins accumulate until the thread owner reads them', () => {
   const store = new Store(':memory:');
   const { chat } = store.chats.threadFor('tiny', 'Tiny', null);
-  const count = () => store.chats.findThread('tiny', null)?.unread_count;
+  const count = () => store.chats.unread(chat.id).count;
+  const deliver = () => store.chats.deliver(chat.id, store.messages.add(chat.id, { role: 'assistant', content: 'check-in' }))!;
   assert.equal(count(), 0);
-  store.chats.markUnread(chat.id);
-  store.chats.markUnread(chat.id);
-  assert.equal(store.chats.markRead(chat.id, 'other'), false);
+  const first = deliver();
+  const second = deliver();
+  assert.equal(store.chats.markRead(chat.id, 'other', second), false);
   assert.equal(count(), 2);
-  store.chats.markRead(chat.id, null);
+  assert.equal(store.chats.deliver(chat.id, store.messages.list(chat.id).at(-1)!.seq), null);
+  store.chats.markRead(chat.id, null, first);
+  assert.equal(count(), 1, 'a newer delivery stays unread');
+  store.messages.deleteForChat(chat.id);
   assert.equal(count(), 0);
   store.close();
 });
@@ -304,6 +308,9 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
     assert.ok(!fake.requests[0].tools.some((t: any) => t.function.name === 'react'));
 
     // 5. The daily check-in: nothing found is no message and no unread mark.
+    const observed = await tinyOf();
+    assert.ok(observed.unreadThrough > 0, 'API-only replies are unseen');
+    assert.equal((await json('POST', `/api/chats/${chatId}/read`, { through: observed.unreadThrough })).status, 200);
     const [daily] = (await json('GET', '/api/automations')).data.automations;
     assert.equal(daily.name, 'Daily check-in');
     fake.setScript(() => ({ content: NOTHING_TODAY }));

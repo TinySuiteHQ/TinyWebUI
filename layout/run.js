@@ -13,6 +13,8 @@
 // its own headless shell (`npx playwright-core install chromium-headless-shell`).
 //   --size 783x508     only that size (repeatable)
 //   --state files      only states whose name contains this (repeatable)
+import assert from 'node:assert/strict';
+import { layoutProvider } from './provider.js';
 import { mkdtempSync, mkdirSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -89,7 +91,7 @@ async function seed(dbPath) {
     const filed = store.chats.create({ title: 'A chat in a folder' });
     store.chats.organize(filed.id, { folder: 'Research' }, ALL_USERS);
     // Assistants: one with a long name and description, a thread with a long message, so rows and the header must truncate.
-    store.chats.markUnread(filed.id);
+    store.chats.deliver(filed.id, store.messages.add(filed.id, { role: 'assistant', content: 'An unread report' }));
     const chef = store.assistants.create({
       name: 'Chef Luigi the patient Italian cook', description: 'Recipes from whatever is in the fridge, in metric units, with wine pairings',
       avatar: { kind: 'emoji', emoji: '🍳', color: 'amber' }, prompt: 'You cook.', tools: ['search_chats'], checkIn: { time: '08:00' }
@@ -107,7 +109,10 @@ async function seed(dbPath) {
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's2', content: '<url_grounded_answers>...</url_grounded_answers>' });
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's3', content: '- Page URL: https://cooking.example.org/\n- Page Title: Cooking with what you have, a title long enough to be cut' });
     store.messages.add(thread.id, { role: 'assistant', content: ANSWER(1) });
-    for (let i = 0; i < 101; i++) store.chats.markUnread(thread.id);
+    const scout = store.chats.threadFor('tiny', 'Tiny', null).chat;
+    for (let i = 0; i < 101; i++) {
+      store.chats.deliver(scout.id, store.messages.add(scout.id, { role: 'assistant', content: 'An unread check-in' }));
+    }
     store.assistants.create({ name: 'Scout', avatar: { kind: 'tiny', color: 'teal' } }, {}, null);
   } finally { store.close(); }
 }
@@ -117,10 +122,11 @@ async function startApp() {
   const dbPath = join(dir, 'chats.db');
   await seed(dbPath);
   const { start } = await import('../server/server.ts');
+  const provider = await layoutProvider();
   const srv = await start({
     port: 0, host: '127.0.0.1', configFile: false, mcpServers: {}, dbPath,
     config: {
-      authMode: 'local', baseUrl: 'http://127.0.0.1:9/v1', apiKey: 'k', model: 'layout-model',
+      authMode: 'local', baseUrl: provider.url, apiKey: 'k', model: 'layout-model',
       // A config given in code is read-only, so the model is fixed and the chip
       // opens only for thinking levels: they keep the model menu under test.
       // The second label is long, so the menu's room is tested too.
@@ -131,7 +137,7 @@ async function startApp() {
       autoTitle: false, retrieval: { mode: 'lexical' }
     }
   });
-  return { srv, dir, base: `http://127.0.0.1:${srv.address().port}` };
+  return { srv, provider, dir, base: `http://127.0.0.1:${srv.address().port}` };
 }
 
 // ---------- what is checked, in the page ----------
@@ -249,6 +255,65 @@ const STATES = [
   { name: 'sidebar search', run: async (page, shape) => {
     await openSidebarItem(page, shape, '#side-search');
     await page.waitForSelector('#chatSearch');
+    return true;
+  } },
+  ...[false, true].map((dark) => ({ name: dark ? 'streaming reply in dark mode with reduced motion' : 'streaming reply', dark, run: async (page) => {
+    await page.fill('#input', 'short layout reply');
+    await page.click('#send');
+    await page.waitForSelector('.answer.streaming p');
+    const positions = await page.evaluate(() => new Promise((resolve) => {
+      const answer = document.querySelector('.answer.streaming');
+      const line = answer.querySelector('p');
+      const frames = [];
+      const end = performance.now() + 5000;
+      let settledFrames = 0;
+      const record = () => {
+        const log = document.querySelector('#log');
+        frames.push({ top: line.getBoundingClientRect().top, scroll: log.scrollTop, height: log.clientHeight,
+          footer: answer.nextElementSibling?.getBoundingClientRect().height, final: answer.classList.contains('final') });
+        const settled = answer.classList.contains('final') && answer.hasAttribute('data-seq');
+        settledFrames = settled ? settledFrames + 1 : 0;
+        if (!answer.isConnected || settledFrames >= 3 || performance.now() >= end) {
+          return resolve({ frames, same: answer.isConnected, settled: settledFrames >= 3 });
+        }
+        requestAnimationFrame(record);
+      };
+      record();
+    }));
+    assert.ok(positions.same, 'the streaming answer stays mounted');
+    assert.ok(positions.settled, 'the answer finished and received its stored sequence');
+    assert.ok(positions.frames.length >= 2, 'at least two frames were sampled');
+    const tops = positions.frames.map((frame) => frame.top);
+    const changes = positions.frames.filter((frame, i, all) => i === 0 || frame.top !== all[i - 1].top);
+    assert.ok(Math.max(...tops) - Math.min(...tops) <= 1, `completion moved the answer ${JSON.stringify(changes)}`);
+    await page.waitForFunction(async () => {
+      const row = await fetch('/api/chats').then((r) => r.json());
+      const id = new URLSearchParams(location.search).get('chat');
+      return row.chats.some((c) => c.id === id && !c.unread);
+    });
+    return true;
+  } })),
+  { name: 'streaming while reading above', path: `/?chat=${CHAT_ID}`, run: async (page) => {
+    await page.fill('#input', 'long layout reply');
+    await page.click('#send');
+    await page.waitForSelector('.answer.streaming');
+    await page.locator('#log').evaluate((el) => { el.scrollTop = 0; });
+    await page.waitForSelector('.jump-latest');
+    await page.waitForSelector('.answer.streaming', { state: 'detached' });
+    assert.ok(await page.locator('#log').evaluate((el) => el.scrollTop <= 1), 'completion did not scroll the reader to the answer');
+    await page.waitForFunction(async (id) => {
+      const detail = await fetch(`/api/chats/${id}`).then((r) => r.json());
+      return !detail.running && detail.unreadThrough > 0;
+    }, CHAT_ID);
+    const anotherView = await page.context().newPage();
+    try {
+      await anotherView.goto(page.url());
+      await anotherView.bringToFront();
+      await anotherView.waitForFunction(async (id) => {
+        const detail = await fetch(`/api/chats/${id}`).then((r) => r.json());
+        return detail.unreadThrough === 0;
+      }, CHAT_ID);
+    } finally { await anotherView.close(); }
     return true;
   } },
   { name: 'open activity', path: `/?chat=${CHAT_ID}`, run: async (page) => {
@@ -437,9 +502,15 @@ async function main() {
           await page.screenshot({ path: join(OUT, `${tag}-${state.replace(/[^a-z0-9]+/gi, '-')}.png`) });
           for (const p of problems) failures.push(`${where} · ${state}: ${p}`);
         };
+        let previousDark = false;
         for (const state of STATES) {
           if (onlyStates.length && !onlyStates.some((s) => state.name.includes(s))) continue;
           await page.evaluate(([k, v]) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch {} }, [WIDTH_KEY, state.narrowSide ? String(SIDE_MIN) : '']).catch(() => {});
+          if (previousDark !== Boolean(state.dark)) {
+            previousDark = Boolean(state.dark);
+            await page.emulateMedia({ colorScheme: previousDark ? 'dark' : 'light',
+              reducedMotion: previousDark ? 'reduce' : 'no-preference' });
+          }
           await page.goto(app.base + (state.path || '/'));
           await page.waitForSelector('.composer-model');
           if (state.path) await page.waitForSelector('#log .wrap');
@@ -470,6 +541,7 @@ async function main() {
   } finally {
     await browser.close();
     await app.srv.shutdown();
+    app.provider.close();
     rmSync(app.dir, { recursive: true, force: true });
   }
   console.log(`layout: ${checked} states checked; screenshots in ${OUT}`);

@@ -2,6 +2,48 @@
 
 What the page costs a browser. The latest measurement comes first; the one below it is the baseline from the move to Vue 3 + Vite. A change to how the transcript renders or streams is worth measuring again the same way.
 
+## Chat hardening
+
+`node layout/performance.js <main checkout> <pre-hardening checkout> .`
+compares builds with the same local provider and disposable databases. Each
+fixture has alternating user and assistant messages with Markdown. The
+1,000- and 10,000-message threads retain the newest 100 messages in the
+model's window. Chrome 160 on Windows measured three trials per build.
+Times are medians, except for the context endpoint after the 10,000-message
+browser timeout, which is a single sample.
+
+| Metric | origin/main | Before hardening | Hardened |
+| --- | ---: | ---: | ---: |
+| Initial JS and CSS transfer | 92.6 kB | 96.8 kB | 97.4 kB |
+| Initial JS and CSS decoded | 379 kB | 399 kB | 401 kB |
+| Open 100 messages | 548 ms | 411 ms | 633 ms |
+| Open 1,000 messages | 1,384 ms | 1,427 ms | 2,210 ms |
+| 1,000 messages, DOM nodes | 55,580 | 56,099 | 56,100 |
+| 1,000 messages, JS heap | 77.41 MB | 77.53 MB | 77.54 MB |
+| Streaming JS | 10 ms | 11 ms | 11 ms |
+| Streaming layout | 11 ms | 10 ms | 13 ms |
+| Streaming style recalculation | 59 ms | 38 ms | 44 ms |
+| Streaming renderer tasks | 318 ms | 275 ms | 278 ms |
+| Streaming long tasks | 0 | 0 | 0 |
+| Context preview, 100 messages | — | 6 ms | 9 ms |
+| Context preview, 1,000 messages | — | 9 ms | 8 ms |
+| Context preview, 10,000 messages | — | 147 ms | 9 ms |
+
+The context improvement comes from reading the retained range from SQLite and
+counting the omitted rows separately. The layout suite checks answer
+position on each frame through late usage, completion and the saved
+question's sequence update. It exercises light and dark appearance, reduced
+motion, and a reader who scrolls away while the reply grows.
+
+The 10,000-message browser case timed out after 30 seconds in all three
+builds. Opening a transcript still loads and replays its full history. The
+smaller threads also reopened more slowly on the hardened build in these runs,
+with nearly identical node counts and heap sizes. Reversing the run order
+still showed a difference at 1,000 messages, with medians of 1,670 ms on the
+hardened build and 1,401 ms before hardening. The measured difference varies
+with system load. Reopen timings include navigation, data loading and Vue
+mounting, so this measurement does not isolate a cause.
+
 ## 2026-11-12: marked, chat titles, the queue
 
 Measured `ef50921` (the "after" of the entry below) against `post-update-optimizations` after `1617979` (with the change below), the same way as below. The browser was Playwright's headless Chromium 158, driven from WSL Ubuntu with Node 22.23, so the absolute figures are not comparable with the table below (headless Edge on Windows); the two columns here are. Both builds used the current `node_modules`. Three runs per build, alternating.

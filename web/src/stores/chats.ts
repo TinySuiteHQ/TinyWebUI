@@ -5,10 +5,10 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { api } from '../core/api.ts';
-import type { SearchHitView } from '../../../shared/api.ts';
+import type { ChatListReply, SearchHitView } from '../../../shared/api.ts';
 
 export type ChatRow = {
-  id: string, title: string, folder?: string | null, updated_at: number, running?: boolean, unread?: boolean,
+  id: string, title: string, folder?: string | null, updated_at: number, running?: boolean, unread?: boolean, unreadThrough?: number,
   /** A fork: the chat it was branched from; the sidebar lists it under that one. */
   parent_id?: string | null,
   /** When it was pinned; null when it is not. Pinned chats sit above the folders. */
@@ -18,6 +18,9 @@ export type SearchHit = SearchHitView;
 
 export const useChats = defineStore('chats', () => {
   const chats = ref<ChatRow[]>([]);
+  const unreadCount = ref(0);
+  const unreadFolders = ref<Record<string, number>>({});
+  const unreadByChat = ref<Record<string, number>>({});
   const folders = ref<string[]>([]);
   /** The folders with instructions of their own: name -> prompt. */
   const prompts = ref<Record<string, string>>({});
@@ -37,10 +40,15 @@ export const useChats = defineStore('chats', () => {
     // Many callers (polls, stream ends, edits) overlap; only the newest call
     // may write, or an older list could land last and drop a just-made chat.
     const request = ++requestSeq;
-    const [c, f] = await Promise.allSettled([api.get('/api/chats'), api.get('/api/folders')]);
+    const [c, f] = await Promise.allSettled([api.get<ChatListReply>('/api/chats'), api.get('/api/folders')]);
     if (request !== requestSeq) return;
     // On failure keep whatever is already on screen rather than blanking it.
-    if (c.status === 'fulfilled') chats.value = c.value.chats || [];
+    if (c.status === 'fulfilled') {
+      unreadCount.value = c.value.unreadCount ?? 0;
+      unreadFolders.value = c.value.unreadFolders ?? {};
+      unreadByChat.value = c.value.unreadByChat ?? {};
+      chats.value = c.value.chats || [];
+    }
     if (f.status === 'fulfilled') { folders.value = f.value.folders || []; prompts.value = f.value.prompts || {}; }
   }
 
@@ -69,11 +77,8 @@ export const useChats = defineStore('chats', () => {
     answered.value = '';
   }
 
-  /** Clears an automation's unread mark; shown cleared at once, the next load agrees. */
-  async function markRead(id: string) {
-    const row = chats.value.find((c) => c.id === id);
-    if (row) row.unread = false;
-    try { await api.post(`/api/chats/${encodeURIComponent(id)}/read`); } catch { /* still marked; the next look retries */ }
+  async function markRead(id: string, through: number) {
+    await api.post(`/api/chats/${encodeURIComponent(id)}/read`, { through });
   }
 
   /** Creates a folder; returns its name as stored (trimmed, maybe shortened). */
@@ -124,5 +129,5 @@ export const useChats = defineStore('chats', () => {
     await load();
   }
 
-  return { chats, folders, prompts, expanded, saveFolder, query, results, pending, load, search, clearSearch, markRead, createFolder, setFolderChats, renameChat, pinChat, deleteFolder };
+  return { chats, unreadCount, unreadFolders, unreadByChat, folders, prompts, expanded, saveFolder, query, results, pending, load, search, clearSearch, markRead, createFolder, setFolderChats, renameChat, pinChat, deleteFolder };
 });
