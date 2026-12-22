@@ -6,7 +6,10 @@ import Icon from '../../ui/Icon.vue';
 
 const props = defineProps<{ step: ToolStep }>();
 const open = ref(false);
-const name = computed(() => props.step.name.replace(/^[^_]+__/, ''));
+const label = computed(() => {
+  const words = props.step.name.replace(/^[^_]+__/, '').replaceAll('_', ' ').replace(/\burls\b/i, 'URLs');
+  return words.charAt(0).toUpperCase() + words.slice(1);
+});
 const meta = computed(() => {
   const s = props.step;
   if (s.state === 'running') return 'running…';
@@ -21,7 +24,7 @@ const meta = computed(() => {
   <div class="tool-step" :class="[step.state, { bad: step.error, open }]">
     <button type="button" class="tool-step-head" :aria-expanded="open" @click="open = !open">
       <span class="tool-dot" aria-hidden="true" />
-      <span class="name">{{ name }}</span>
+      <span class="name" :title="step.name">{{ label }}</span>
       <span class="arg">{{ step.arg }}</span>
       <span v-if="step.compacted" class="chip" title="The model was sent a short stub; the full output is kept here">compacted</span>
       <span class="ms">{{ meta }}</span>
@@ -29,7 +32,7 @@ const meta = computed(() => {
     </button>
     <!-- Mounted only when opened: a long chat holds a lot of tool output nobody looks at. -->
     <div v-if="open" class="tool-step-body">
-      <div class="tool-step-label">Arguments</div>
+      <div class="tool-step-label">Input &middot; {{ step.name }}</div>
       <pre>{{ step.args }}</pre>
       <template v-if="step.result !== null">
         <div class="tool-step-label">Result</div>

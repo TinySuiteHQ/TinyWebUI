@@ -139,7 +139,7 @@ function onKey(e: KeyboardEvent) {
     <div v-if="item.seq != null && !editing" class="msg-tools">
       <button v-if="messenger" type="button" class="icon-btn" title="Reply to this message" aria-label="Reply" @click="reply">
         <Icon name="reply" size="1rem" /></button>
-      <button type="button" class="icon-btn act-main" :title="copied ? 'Copied' : 'Copy question'" aria-label="Copy question" @click="copy">
+      <button type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy question'" aria-label="Copy question" @click="copy">
         <Icon :name="copied ? 'check' : 'copy'" size="1rem" /></button>
       <template v-if="!messenger">
       <button type="button" class="icon-btn" title="Edit: rewrite this question and answer it again" aria-label="Edit question"

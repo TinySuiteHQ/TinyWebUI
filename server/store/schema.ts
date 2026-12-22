@@ -395,7 +395,7 @@ const SUPERSEDE_CLEANUP = `
  * database. Stored in SQLite's user_version, so deployments can see where a
  * file stands and run migrations deliberately (`tinywebui migrate`).
  */
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 23;
 
 /**
  * Adds a column if it isn't already there. `CREATE TABLE IF NOT EXISTS` is a
@@ -471,6 +471,9 @@ export function migrate(db: DatabaseSync, { fresh }: { fresh: boolean }): void {
   // opened since; NULL once read. Automations post into chats, so the
   // sidebar is where their results are found.
   ensureColumn(db, 'chats', 'unread_at', 'INTEGER');
+  ensureColumn(db, 'chats', 'unread_count', 'INTEGER NOT NULL DEFAULT 0');
+  // Older databases only recorded the latest unread result.
+  db.exec('UPDATE chats SET unread_count = 1 WHERE unread_at IS NOT NULL AND unread_count = 0');
   // A fork: the chat it was branched from and the last message seq it copied.
   // No foreign key: deleting the original leaves its forks standing on their own.
   ensureColumn(db, 'chats', 'parent_id', 'TEXT');

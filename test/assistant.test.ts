@@ -22,6 +22,20 @@ import { EVENT } from '../shared/events.ts';
 import { createModel, applyEvent, replay, finishTurn, type StoredMessage } from '../web/src/model/turn_model.ts';
 import { startMcpHttpServer } from './mcp-http-fixture.js';
 
+test('multiple check-ins accumulate until the thread owner reads them', () => {
+  const store = new Store(':memory:');
+  const { chat } = store.chats.threadFor('tiny', 'Tiny', null);
+  const count = () => store.chats.findThread('tiny', null)?.unread_count;
+  assert.equal(count(), 0);
+  store.chats.markUnread(chat.id);
+  store.chats.markUnread(chat.id);
+  assert.equal(store.chats.markRead(chat.id, 'other'), false);
+  assert.equal(count(), 2);
+  store.chats.markRead(chat.id, null);
+  assert.equal(count(), 0);
+  store.close();
+});
+
 test('one assistant chat per person, made once, kept out of the chat list', () => {
   const store = new Store(':memory:');
   const a = store.chats.threadFor('tiny', 'Tiny', null);

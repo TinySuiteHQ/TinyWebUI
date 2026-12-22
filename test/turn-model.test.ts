@@ -246,6 +246,8 @@ test('the status line names what a tool does when its name says so', () => {
   assert.equal(statusOf('tinysearch__web_search', { q: 'x' }), 'Searching…');
   assert.equal(statusOf('search_chats', {}), 'Searching your chats…');
   assert.equal(statusOf('read_document', { id: 'report.pdf' }), 'Reading report.pdf…');
+  assert.equal(statusOf('read_pages', { items: [{ url: 'example.org' }] }), statusOf('read_pages', { url: 'example.org' }));
+  assert.equal(statusOf('read_pages', { items: [{ nested: true }] }), statusOf('read_pages'));
   assert.equal(statusOf('ask_user', {}), 'Waiting for your answer');
   assert.equal(statusOf('srv__frobnicate', {}), 'Using frobnicate…');
 });

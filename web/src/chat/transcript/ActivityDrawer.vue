@@ -85,7 +85,10 @@ const recap = computed(() => {
     <div v-if="open" class="activity-body">
       <template v-for="e in entries" :key="e.id">
         <details v-if="e.kind === 'reasoning'" class="thought" :open="!e.endedAt && working">
-          <summary>{{ thoughtLabel(e) }}</summary>
+          <summary>
+            <Icon name="steps" size=".875rem" />{{ thoughtLabel(e) }}
+            <Icon class="chev" name="chevronRight" size=".875rem" />
+          </summary>
           <div class="thought-body">{{ e.text }}</div>
         </details>
         <ToolStep v-else-if="e.kind === 'tool'" :step="e" />

@@ -131,7 +131,9 @@ function bucketOf(updatedAt: number, now: number) {
 }
 
 type Row = { kind: 'heading', key: string, label: string } | { kind: 'chat', key: string, chat: ChatRow, depth: number };
-type Group = { folder: string | null, rows: Row[], count: number };
+type Group = { folder: string | null, rows: Row[], count: number, unread: number };
+const unreadChats = computed(() => chats.chats.filter((c) => c.unread).length);
+const badge = (n: number) => n >= 100 ? '100+' : String(n);
 
 // Pinned chats leave their folder and day for a section of their own above
 // the folders, most recently pinned first; their forks stay where they were.
@@ -202,7 +204,8 @@ const groups = computed<Group[]>(() => {
       withForks(c, 0, rows, seen);
       count += rows.length - before;
     }
-    return { folder, rows, count };
+    const unread = rows.filter((r) => r.kind === 'chat' && r.chat.unread).length;
+    return { folder, rows, count, unread };
   });
 });
 
@@ -366,12 +369,13 @@ function rowKey(e: KeyboardEvent, go: () => void) {
     <!-- Which list the sidebar shows; the chat or thread on screen is marked in the list itself. -->
     <div v-if="assistant.enabled" class="side-tabs" role="tablist" aria-label="Show">
       <button class="side-tab" type="button" role="tab" :class="{ on: !showAssistants }" :aria-selected="!showAssistants"
-              @click="ui.sideView = 'chats'">Chats</button>
+              @click="ui.sideView = 'chats'">Chats
+        <span v-if="unreadChats" class="unread-badge" :title="`${badge(unreadChats)} unread chats`">{{ badge(unreadChats) }}</span>
+      </button>
       <button id="open-assistants" class="side-tab" type="button" role="tab" :class="{ on: showAssistants }" :aria-selected="showAssistants"
               @click="ui.sideView = 'assistants'">
         Assistants
-        <span v-if="assistant.unreadCount && !showAssistants" class="adm-badge" :title="`${assistant.unreadCount} with something new`"
-              :aria-label="`${assistant.unreadCount} new`">{{ assistant.unreadCount }}</span>
+        <span v-if="assistant.unreadCount" class="unread-badge" :title="`${badge(assistant.unreadCount)} unread messages`">{{ badge(assistant.unreadCount) }}</span>
       </button>
     </div>
     <div class="side-scroll">
@@ -435,7 +439,8 @@ function rowKey(e: KeyboardEvent, go: () => void) {
                 <Icon class="folder-icon" :name="chats.expanded.has(g.folder) ? 'folderOpen' : 'folder'" />
                 <span class="chat-folder-name">{{ g.folder }}</span>
                 <span v-if="chats.prompts[g.folder]" class="folder-mark" title="Has its own instructions"><Icon name="instructions" size=".75rem" /></span>
-                <span class="chat-folder-count" :aria-label="`${g.count} chats`">{{ g.count }}</span>
+                <span v-if="g.unread" class="unread-badge" :title="`${badge(g.unread)} unread chats`">{{ badge(g.unread) }}</span>
+                <span v-else class="chat-folder-count" :aria-label="`${g.count} chats`">{{ g.count }}</span>
                 <span class="folder-actions">
                   <button class="folder-action folder-options" type="button" title="Folder options"
                           :aria-label="`Options for folder “${g.folder}”`" aria-haspopup="menu" :aria-expanded="folderMenu === g.folder"

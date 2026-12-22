@@ -28,6 +28,7 @@ export interface ChatRow {
   assistant_id: string | null;
   /** An automation run finished here and the owner has not opened it since. */
   unread_at: number | null;
+  unread_count: number;
   /** A fork: the chat it was branched from (which may since be gone), and the last seq it copied. */
   parent_id: string | null;
   fork_seq: number | null;
@@ -280,13 +281,13 @@ export class ChatStore {
 
   /** Unscoped: an automation run, which already holds the chat it ran in. */
   markUnread(id: string, at = Date.now()): void {
-    this.db.prepare('UPDATE chats SET unread_at = ? WHERE id = ?').run(at, id);
+    this.db.prepare('UPDATE chats SET unread_at = ?, unread_count = unread_count + 1 WHERE id = ?').run(at, id);
   }
 
   /** The owner has seen it. False when the chat is not theirs (or gone). */
   markRead(id: string, userId: Scope): boolean {
     const s = scope(userId);
-    return this.db.prepare(`UPDATE chats SET unread_at = NULL WHERE id = ? AND ${s.sql}`).run(id, ...s.params).changes > 0;
+    return this.db.prepare(`UPDATE chats SET unread_at = NULL, unread_count = 0 WHERE id = ? AND ${s.sql}`).run(id, ...s.params).changes > 0;
   }
 
   organize(id: string, { folder = null, tags }: { folder?: unknown; tags?: unknown } = {}, userId: Scope): ChatRow | null {

@@ -89,6 +89,7 @@ async function seed(dbPath) {
     const filed = store.chats.create({ title: 'A chat in a folder' });
     store.chats.organize(filed.id, { folder: 'Research' }, ALL_USERS);
     // Assistants: one with a long name and description, a thread with a long message, so rows and the header must truncate.
+    store.chats.markUnread(filed.id);
     const chef = store.assistants.create({
       name: 'Chef Luigi the patient Italian cook', description: 'Recipes from whatever is in the fridge, in metric units, with wine pairings',
       avatar: { kind: 'emoji', emoji: '🍳', color: 'amber' }, prompt: 'You cook.', tools: ['search_chats'], checkIn: { time: '08:00' }
@@ -106,6 +107,7 @@ async function seed(dbPath) {
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's2', content: '<url_grounded_answers>...</url_grounded_answers>' });
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's3', content: '- Page URL: https://cooking.example.org/\n- Page Title: Cooking with what you have, a title long enough to be cut' });
     store.messages.add(thread.id, { role: 'assistant', content: ANSWER(1) });
+    for (let i = 0; i < 101; i++) store.chats.markUnread(thread.id);
     store.assistants.create({ name: 'Scout', avatar: { kind: 'tiny', color: 'teal' } }, {}, null);
   } finally { store.close(); }
 }
@@ -244,6 +246,17 @@ const STATES = [
   { name: 'empty chat, attach menu', run: async (page) => { await page.click('.composer-attach'); return true; } },
   { name: 'empty chat, tools menu', run: async (page) => { await page.click('.composer-tools'); return true; } },
   { name: 'empty chat, context menu', run: async (page) => { await page.click('.composer-context'); await page.waitForSelector('.ctx-parts'); return true; } },
+  { name: 'sidebar search', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#side-search');
+    await page.waitForSelector('#chatSearch');
+    return true;
+  } },
+  { name: 'open activity', path: `/?chat=${CHAT_ID}`, run: async (page) => {
+    await page.locator('.activity-row').last().click();
+    await page.locator('.tool-step-head').first().click();
+    await page.locator('.activity.open').evaluate(el => el.scrollIntoView({ block: 'start' }));
+    return true;
+  } },
   { name: 'long chat', path: `/?chat=${CHAT_ID}`, run: async () => true },
   { name: 'long chat, model menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-model'); return true; } },
   { name: 'long chat, attach menu', path: `/?chat=${CHAT_ID}`, run: async (page) => { await page.click('.composer-attach'); return true; } },
@@ -456,7 +469,7 @@ async function main() {
     }
   } finally {
     await browser.close();
-    await new Promise((resolve) => app.srv.close(resolve));
+    await app.srv.shutdown();
     rmSync(app.dir, { recursive: true, force: true });
   }
   console.log(`layout: ${checked} states checked; screenshots in ${OUT}`);

@@ -32,7 +32,7 @@ export const useAssistant = defineStore('assistant', () => {
   const name = computed(() => current.value?.name ?? ASSISTANT_NAME);
   /** The model the open thread always answers with, or null: then the composer's pick answers. */
   const model = computed(() => current.value?.model ?? null);
-  const unreadCount = computed(() => list.value.filter((a) => a.unread).length);
+  const unreadCount = computed(() => list.value.reduce((sum, a) => sum + a.unreadCount, 0));
 
   /**
    * In a messenger's order: threads by their newest activity, then the ones
@@ -53,6 +53,7 @@ export const useAssistant = defineStore('assistant', () => {
       if (open?.unread) {
         // A check-in landed while its thread is open: it is read, and shown.
         open.unread = false;
+        open.unreadCount = 0;
         await api.post(`/api/chats/${encodeURIComponent(open.chatId!)}/read`).catch(() => {});
         if (!chat.busy) await chat.openChat(open.chatId!, { url: false, resume: true });
       }
@@ -76,6 +77,7 @@ export const useAssistant = defineStore('assistant', () => {
     const chatId = row.chatId!;
     if (row.unread) await api.post(`/api/chats/${encodeURIComponent(chatId)}/read`).catch(() => {});
     row.unread = false;
+    row.unreadCount = 0;
     await chat.openChat(chatId);
   }
 

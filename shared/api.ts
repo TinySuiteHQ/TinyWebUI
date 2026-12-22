@@ -204,6 +204,7 @@ export interface AssistantListing {
   /** This person's thread with it, once they have opened it. */
   chatId: string | null;
   unread: boolean;
+  unreadCount: number;
   running: boolean;
   /** The newest message in the thread, quoted to one line. */
   last: { text: string; at: number | null; from: 'you' | 'assistant' } | null;

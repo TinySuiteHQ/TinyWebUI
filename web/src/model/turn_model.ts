@@ -144,7 +144,14 @@ const short = (name: string) => name.replace(/^[^_]+__/, '');
 function firstArg(args: unknown): string {
   const first = args && typeof args === 'object' ? Object.values(args)[0] : undefined;
   if (first == null) return '';
-  return String(typeof first === 'object' ? JSON.stringify(first) : first);
+  // A batched search or read has a human-readable subject inside its first item.
+  const item = Array.isArray(first) ? first[0] : first;
+  if (typeof item === 'object' && item !== null) {
+    if ('query' in item && typeof item.query === 'string') return item.query;
+    if ('url' in item && typeof item.url === 'string') return item.url;
+    return '';
+  }
+  return String(item ?? '');
 }
 
 /**

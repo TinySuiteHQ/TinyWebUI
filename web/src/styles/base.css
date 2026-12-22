@@ -1327,6 +1327,7 @@ button.primary { color: var(--bg); }
 button.nav-item:active:not(:disabled) { transform: none; }
 
 /* Search: opened from the header icon, it is a field while it is there. */
+.side-scroll > .nav { padding-top: .75rem; }
 .search-row.nav-item { position: relative; padding: 0 .5rem; border: 0; cursor: text; margin-bottom: .25rem; background: var(--raise); box-shadow: 0 0 0 1px var(--line); }
 .icon-btn.active { background: var(--accent-soft); color: var(--fg); }
 .search-row input {
@@ -1966,7 +1967,17 @@ button.files-chat-link:active:not(:disabled) { transform: none; }
 }
 .side-tab:hover { color: var(--fg); }
 .side-tab.on { background: var(--raise); color: var(--fg); font-weight: 500; box-shadow: 0 1px 4px rgb(0 0 0 / 8%); }
-.side-tab .adm-badge { flex: none; }
+.unread-badge {
+  flex: none; min-width: 1.125rem; padding: 0 .3125rem; border-radius: var(--r-pill);
+  background: var(--accent); color: var(--raise); font-size: .75rem; font-weight: 600;
+  line-height: 1.125rem; font-variant-numeric: tabular-nums; text-align: center;
+}
+.chat-folder-heading .unread-badge { margin-left: auto; }
+.unread-badge + .folder-actions { margin-left: 0; }
+@container (max-width: 14rem) {
+  .side-tabs:has(.unread-badge) .side-tab { flex-direction: column; }
+}
+.side-tabs:has(.unread-badge) .side-tab { flex: 1 1 auto; padding-inline: .125rem; gap: .25rem; }
 button.side-tab:active:not(:disabled), button.side-new:active:not(:disabled) { transform: none; }
 .side-foot {
   position: relative; flex: none; display: flex; flex-direction: column; gap: 1px;
