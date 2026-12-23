@@ -2240,3 +2240,45 @@ button.folder-chat:active:not(:disabled) { transform: none; }
   label.tgl input { width: 1.25rem; height: 1.25rem; }
   .queued-drop { min-height: 2.5rem; }
 }
+
+dialog.confirmation-dialog {
+  width: min(27rem, calc(100vw - 2rem));
+  box-shadow: 0 .75rem 2.5rem rgb(0 0 0 / 18%);
+}
+dialog.confirmation-dialog::backdrop { background: rgb(0 0 0 / 32%); backdrop-filter: none; }
+.confirmation-dialog .modal-body { gap: .75rem; padding-top: .625rem; }
+.confirmation-dialog .modal-body > p {
+  margin: 0; color: var(--muted); font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+.confirmation-dialog .dialog-actions {
+  margin: .125rem 0 0; padding: 0 0 1.125rem; border: 0; background: none;
+}
+.confirmation-dialog .dialog-actions button { min-width: 0; min-height: 2.375rem; }
+.confirmation-dialog .confirmation-cancel { border-color: transparent; background: transparent; }
+.confirmation-dialog .confirmation-cancel:hover { background: var(--accent-soft); }
+.confirmation-option { display: flex; align-items: center; gap: .5rem; font-size: var(--fs-ui); }
+
+.settings-disclosure > summary {
+  display: flex; align-items: center; gap: .625rem; min-height: 2rem;
+  cursor: pointer; list-style: none;
+}
+.settings-disclosure > summary::-webkit-details-marker { display: none; }
+.settings-disclosure > summary::before {
+  content: ''; width: .375rem; height: .375rem; flex: none;
+  border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+.settings-disclosure[open] > summary { margin-bottom: .625rem; }
+.settings-disclosure[open] > summary::before { transform: rotate(45deg); }
+.settings-disclosure > p { margin: 0 0 .625rem; color: var(--muted); font-size: var(--fs-meta); }
+.theme-preview {
+  display: flex; align-items: center; gap: .875rem; padding: .5rem 0 1rem;
+  font-size: var(--fs-ui);
+}
+.theme-preview-sample {
+  display: grid; align-content: center; gap: .375rem; width: 5rem; height: 3rem;
+  padding: .5rem; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--panel); flex: none;
+}
+.theme-preview-sample span { height: .375rem; border-radius: .25rem; background: var(--accent); width: 55%; }
+.theme-preview-sample span:last-child { background: var(--muted); width: 80%; justify-self: end; }
+#statistics .kpi-value { font-size: clamp(1.125rem, 3cqi, 1.5rem); }

@@ -168,7 +168,7 @@ function onKey(e: KeyboardEvent) {
       <template v-if="turn.done && stored && !messenger">
         <button v-if="turn.answer" type="button" class="icon-btn" title="Edit this answer in place" aria-label="Edit answer"
                 :disabled="chat.busy" @click="beginEdit"><Icon name="edit" size="1rem" /></button>
-        <button type="button" class="icon-btn" title="Fork: a new chat up to this answer, listed under this one" aria-label="Fork from this answer"
+        <button type="button" class="icon-btn" title="Branch from here" aria-label="Branch from this reply"
                 :disabled="chat.busy" @click="fork"><Icon name="fork" size="1rem" /></button>
         <button type="button" class="icon-btn act-danger" title="Delete this answer and everything after it" aria-label="Delete answer"
                 :disabled="chat.busy" @click="remove"><Icon name="trash" size="1rem" /></button>

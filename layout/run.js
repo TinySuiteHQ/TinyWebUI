@@ -463,6 +463,7 @@ const STATES = [
     run: async (page, shape) => {
       await openSidebarItem(page, shape, '#open-assistants');
       await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
+      await page.locator('.messenger-head .messenger-name', { hasText: 'Chef' }).waitFor();
       const link = 'https://example.test/shared/' + Date.now();
       await page.locator('#input').fill('Short layout reply ' + link);
       await page.locator('#input').press('Enter');

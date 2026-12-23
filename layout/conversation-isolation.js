@@ -13,6 +13,9 @@ let app, provider, browser;
 try {
   const store = new Store(dbPath);
   for (const id of ['one', 'two']) store.chats.create({ id, title: id });
+  store.chats.create({ id: 'media', title: 'media' });
+  store.messages.add('media', { role: 'user', content: 'With an image', images: [{ mime: 'image/png', data: 'AAAA' }] });
+  store.messages.add('media', { role: 'assistant', content: 'Image reply' });
   const history = store.chats.create({ id: 'history', title: 'history' });
   for (let turn = 0; turn < 125; turn++) {
     store.messages.add(history.id, { role: 'user', content: 'Question ' + turn });
@@ -95,7 +98,91 @@ try {
   await page.getByText('Answer 64', { exact: true }).waitFor();
   await page.locator('#chatOutline').getByRole('button', { name: 'Question 0', exact: true }).click();
   await page.getByText('Answer 0', { exact: true }).waitFor();
-  console.log('Conversation isolation and transcript navigation checks passed');
+  const direct = page.getByRole('button', { name: 'Branch from this reply' }).first();
+  let branchPosts = 0;
+  const branchGate = Promise.withResolvers();
+  await page.route('**/fork', async (route) => {
+    branchPosts++;
+    await branchGate.promise;
+    await route.continue();
+  });
+  const directRequest = page.waitForRequest('**/fork');
+  await direct.evaluate((button) => { button.click(); button.click(); });
+  assert.equal((await directRequest).postDataJSON().withFiles, false);
+  assert.equal(await page.locator('#historyDialog[open]').count(), 0);
+  branchGate.resolve();
+  await page.waitForURL((url) => url.searchParams.get('chat') !== 'history');
+  assert.equal(branchPosts, 1);
+  await page.unroute('**/fork');
+
+  await open('media');
+  await page.getByRole('button', { name: 'Branch from this reply' }).click();
+  const dialog = page.locator('#historyDialog[open]');
+  const include = dialog.getByRole('checkbox', { name: 'Include attachments' });
+  assert.equal(await include.isChecked(), true);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Delete answer' }).click();
+  await dialog.getByText("This can't be undone.").waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByText('Image reply', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Branch from this reply' }).click();
+  await include.uncheck();
+  const noFiles = page.waitForRequest('**/fork');
+  await dialog.getByRole('button', { name: 'Create branch' }).click();
+  assert.equal((await noFiles).postDataJSON().withFiles, false);
+  await page.waitForURL((url) => url.searchParams.get('chat') !== 'media');
+
+  const pendingBranch = Promise.withResolvers();
+  await page.route('**/fork', async (route) => {
+    await pendingBranch.promise;
+    await route.continue();
+  });
+  const requested = page.waitForRequest('**/fork');
+  await page.getByRole('button', { name: 'Branch from this reply' }).click();
+  await requested;
+  await open('two');
+  pendingBranch.resolve();
+  await page.getByText('media (branch) (branch)', { exact: true }).waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('chat'), 'two');
+  await page.unroute('**/fork');
+
+  await page.locator('#account').click();
+  if (await page.locator('#openSettings').isVisible()) await page.locator('#openSettings').click();
+  await page.locator('#settingsDialog').getByRole('button', { name: 'Chat behaviour' }).click();
+  const historyOptions = page.locator('summary', { hasText: 'History and context' });
+  assert.equal(await page.locator('#keepTurns').isVisible(), false);
+  await historyOptions.click();
+  await page.locator('#keepTurns').fill('99');
+  await historyOptions.click();
+  await page.getByRole('button', { name: 'Save changes' }).click();
+  assert.equal(await page.locator('#keepTurns').isVisible(), true);
+  await page.getByRole('button', { name: 'Close settings' }).click();
+  await page.getByRole('dialog', { name: 'Discard unsaved settings?' }).getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await page.locator('#keepTurns').inputValue(), '99');
+  await page.getByRole('button', { name: 'Close settings' }).click();
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  await page.locator('#settingsDialog').waitFor({ state: 'hidden' });
+
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.locator('#account').click();
+  if (await page.locator('#openSettings').isVisible()) await page.locator('#openSettings').click();
+  await page.locator('#settingsDialog').getByRole('button', { name: 'Appearance' }).click();
+  await page.locator('#appearance input[type=file]').setInputFiles({
+    name: 'layout.css', mimeType: 'text/css',
+    buffer: Buffer.from('/* TinyWebUI theme: Layout sample */\n:root[data-theme="custom"] { --raise: #202630; }')
+  });
+  await page.locator('.theme-preview').getByText('Layout sample', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Delete "Layout sample"' }).click();
+  const themeDialog = page.getByRole('dialog', { name: 'Delete Layout sample?' });
+  await themeDialog.waitFor();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.confirmation-dialog')).backgroundColor === 'rgb(32, 38, 48)');
+  assert.equal(await themeDialog.getByRole('button', { name: 'Cancel' }).evaluate((button) => button === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  await themeDialog.waitFor({ state: 'hidden' });
+  await page.locator('.theme-preview').getByText('Layout sample', { exact: true }).waitFor();
+
+  console.log('Conversation, branch, settings, and theme checks passed');
 } finally {
   await browser?.close();
   await app?.shutdown();

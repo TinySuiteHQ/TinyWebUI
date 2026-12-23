@@ -57,7 +57,7 @@ export type PanelHooks = {
    * False keeps the panel open (unsaved edits the person chose to keep).
    * `to` is the panel taking its place, or null when nothing is.
    */
-  canClose?: (opts: { to: PanelName | null }) => boolean,
+  canClose?: (opts: { to: PanelName | null }) => boolean | Promise<boolean>,
   /** True: Escape was handled inside the panel (went back a page), stay open. */
   onEscape?: () => boolean
 };
@@ -105,19 +105,28 @@ export const usePanels = defineStore('panels', () => {
    * `to`: the panel taking its place, so focus belongs there.
    * `force` skips the panel's canClose (it is closing after a save).
    */
-  function closePanel(name: PanelName, { to = null, force = false }: { to?: PanelName | null, force?: boolean } = {}): boolean {
+  let closing = false;
+  async function closePanel(name: PanelName, { to = null, force = false }: { to?: PanelName | null, force?: boolean } = {}): Promise<boolean> {
     if (open.value !== name) return true;
-    if (!force && hooks.get(name)?.canClose?.({ to }) === false) return false;
-    open.value = null;
+    if (closing) return false;
+    const permission = force ? true : hooks.get(name)?.canClose?.({ to });
+    if (permission instanceof Promise) {
+      closing = true;
+      try { if (!await permission) return false; }
+      finally { closing = false; }
+    } else if (permission === false) return false;
+    open.value = to;
     hooks.get(name)?.onClose?.({ swapping: to !== null });
     return true;
   }
 
   /** `list`: open settings on its list of sections (a phone), with `name` behind it. */
   async function openPanel(name: PanelName, { list = false } = {}) {
+    if (closing) return;
+    const previous = open.value;
+    if (previous !== name && previous && !await closePanel(previous, { to: name })) return;
     if (IN_SETTINGS.has(name)) settingsList.value = list;
-    if (open.value === name) return;
-    if (open.value && !closePanel(open.value, { to: name })) return;
+    if (previous === name) return;
     seen.add(name);
     open.value = name;
     if (IN_SETTINGS.has(name)) lastSection.value = name;
@@ -127,7 +136,7 @@ export const usePanels = defineStore('panels', () => {
   }
 
   /** False when an open panel refused to close. */
-  const closeAll = () => (open.value ? closePanel(open.value) : true);
+  const closeAll = () => (open.value ? closePanel(open.value) : Promise.resolve(true));
   const toggle = (name: PanelName) => (open.value === name ? closePanel(name) : openPanel(name));
 
   /**

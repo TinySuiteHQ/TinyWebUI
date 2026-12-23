@@ -8,6 +8,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
+import { useConfirmation } from '../../stores/confirmation.ts';
 import { useConfig } from '../../stores/config.ts';
 import { useSession } from '../../stores/session.ts';
 import { PANEL, type PanelName } from '../../stores/panels.ts';
@@ -106,9 +107,9 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
   }
 
   /** Leaving the draft pages with edits asks, and on yes goes back to what is saved. */
-  function canClose({ to }: { to: PanelName | null }) {
+  async function canClose({ to }: { to: PanelName | null }) {
     if ((to && DRAFT_PANELS.has(to)) || !dirty.value) return true;
-    if (!window.confirm('Discard unsaved settings changes?')) return false;
+    if (!await useConfirmation().ask({ title: 'Discard unsaved settings?', label: 'Discard changes' })) return false;
     reset();
     return true;
   }

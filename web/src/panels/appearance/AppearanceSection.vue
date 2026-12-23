@@ -3,6 +3,7 @@
  * Appearance: the theme on the page, the admin's default for everyone, and
  * themes people import. Changes apply as they are picked; there is no Save.
  */
+import { useConfirmation } from '../../stores/confirmation.ts';
 import { computed, ref } from 'vue';
 import { useConfig } from '../../stores/config.ts';
 import { useTheme } from '../../stores/theme.ts';
@@ -83,7 +84,11 @@ async function onDelete() {
   const t = deletable.value;
   if (!t) return;
   const everyone = t.shared && s.value?.multiUser;
-  if (!window.confirm(everyone ? `Delete "${t.name}" for everyone? Anyone using it goes back to the default.` : `Delete "${t.name}"?`)) return;
+  if (!await useConfirmation().ask({
+    title: 'Delete ' + t.name + (everyone ? ' for everyone?' : '?'),
+    detail: everyone ? 'Anyone using this theme will return to the default.' : undefined,
+    label: 'Delete theme'
+  })) return;
   try {
     await theme.remove(t.id);
     say(`Deleted "${t.name}".`, true);
@@ -93,7 +98,11 @@ async function onDelete() {
 
 <template>
   <section v-if="s && (canChoose || setsDefault)" class="set-group mine">
-    <header><h3>Theme</h3><p>Applies as you pick it; there is nothing to save.</p></header>
+    <header><h3>Theme</h3><p>Changes apply immediately.</p></header>
+    <div class="theme-preview">
+      <div class="theme-preview-sample" aria-hidden="true"><span /><span /></div>
+      <div><strong>{{ theme.nameOf(theme.effectiveId) }}</strong><small>Active theme</small></div>
+    </div>
     <div class="set-grid">
       <div v-if="canChoose"><label for="theme">Your theme</label>
         <select id="theme" :value="pickValue" @change="onPick">

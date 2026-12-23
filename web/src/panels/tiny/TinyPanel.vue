@@ -54,35 +54,35 @@ const { isOpen } = usePanel(PANEL.TINY, {
     <SettingsHead title="Assistants" />
     <div class="settings-content">
       <section class="set-group mine">
-        <header><h3>For you</h3><p>Applies at once, in this browser.</p></header>
+        <header><h3>Personal preferences</h3></header>
         <div class="set-grid">
           <div><label for="tiny-show-work">Show work</label>
             <Switch id="tiny-show-work" :on="assistant.showWork" label="Show work"
                     :toggle="async (next) => { assistant.showWork = next; }" />
-            <small>Under each assistant reply, the searches, pages and tools behind it, and what it cost. Off, a thread reads like a messenger; the pages an assistant opens still show while it browses.</small></div>
+            <small>Show tool activity and usage below replies. Live browsing previews can still appear.</small></div>
         </div>
       </section>
 
       <template v-if="workspace && draft">
         <section class="set-group">
-          <header><h3>Assistants</h3><p>For everyone in this workspace.</p></header>
+          <header><h3>Workspace defaults</h3></header>
           <div class="set-grid">
             <div><label for="assistantEnabled">Assistants</label>
               <select id="assistantEnabled" v-model="draft.form.assistantEnabled" :disabled="locked('assistantEnabled')">
                 <option value="true">On</option><option value="false">Off</option>
               </select>
-              <small>Off hides every assistant from everyone and pauses their daily check-ins. Their threads are kept, and come back when they are turned on.</small></div>
+              <small>Turning this off hides assistant threads and pauses daily check-ins.</small></div>
             <div><label for="assistantModel">Default model</label>
               <select id="assistantModel" v-model="draft.form.assistantModel" :disabled="locked('assistantModel')">
                 <option value="">The person's own pick</option>
                 <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option>
               </select>
-              <small>The model assistants answer with when their own is left at Default, whatever is picked in the composer. A model's own settings (Model defaults) still apply.</small></div>
+              <small>Assistants can override this in their own settings.</small></div>
           </div>
         </section>
 
-        <section class="set-group">
-          <header><h3>{{ ASSISTANT_NAME }}'s persona</h3><p>Who {{ ASSISTANT_NAME }}, the built-in assistant, is: added to the system prompt in its threads, after the workspace's own. Its own dialog can set one too, which wins.</p></header>
+        <details class="set-group settings-disclosure">
+        <summary><h3>{{ ASSISTANT_NAME }}?s persona</h3></summary>
           <div class="set-grid">
             <div class="span-2"><label for="assistantPrompt">{{ ASSISTANT_NAME }}'s prompt</label>
               <textarea id="assistantPrompt" v-model="draft.form.assistantPrompt" rows="12" :placeholder="DEFAULT_ASSISTANT_PROMPT"
@@ -90,37 +90,37 @@ const { isOpen } = usePanel(PANEL.TINY, {
               <small>Empty uses the built-in persona shown faintly above.
                 <button v-if="!draft.form.assistantPrompt.trim()" type="button" class="quiet" :disabled="locked('assistantPrompt')" @click="startFromBuiltIn">Start from the built-in</button></small></div>
           </div>
-        </section>
+        </details>
 
-        <section class="set-group">
-          <header><h3>Replies</h3><p>Defaults: an assistant can set each of these for itself.</p></header>
+        <details class="set-group settings-disclosure">
+        <summary><h3>Reply defaults</h3></summary>
           <div class="set-grid">
             <div><label for="assistantReplyPass">Short replies</label>
               <select id="assistantReplyPass" v-model="draft.form.assistantReplyPass" :disabled="locked('assistantReplyPass')">
                 <option value="true">Rewrite a long answer as a text</option><option value="false">Send the answer as written</option>
               </select>
-              <small>After work that ended in a report, one more request without tools turns it into a short message. The report stays under "Show work".</small></div>
+              <small>Uses one extra request. The full report is available under Show work.</small></div>
             <div><label for="assistantNoEmDashes">Em dashes</label>
               <select id="assistantNoEmDashes" v-model="draft.form.assistantNoEmDashes" :disabled="locked('assistantNoEmDashes')">
                 <option value="true">Never: replace them</option><option value="false">Leave as written</option>
               </select>
-              <small>A dash between words becomes a comma; one that starts or ends a line goes.</small></div>
+</div>
             <div><label for="assistantScreenshots">Page screenshots</label>
               <select id="assistantScreenshots" v-model="draft.form.assistantScreenshots" :disabled="locked('assistantScreenshots')">
                 <option value="true">Show while browsing</option><option value="false">Don't show</option>
               </select>
-              <small>Pictures of the page as an assistant drives the browser, when TinySearch sends them (its browser_screenshots setting). Shown to you, never sent to the model.</small></div>
+              <small>Shows TinySearch browser previews when available.</small></div>
           </div>
-        </section>
+        </details>
 
-        <section class="set-group">
-          <header><h3>{{ ASSISTANT_NAME }}'s daily check-in</h3></header>
+        <details class="set-group settings-disclosure">
+        <summary><h3>Daily check-in</h3></summary>
           <div class="set-grid">
             <div><label for="assistantCheckIn">Check in at</label>
               <input id="assistantCheckIn" v-model="draft.form.assistantCheckIn" type="time" :disabled="locked('assistantCheckIn')">
-              <small>When a new {{ ASSISTANT_NAME }} chat's daily check-in runs, in the person's timezone. Clear it for none. Each person's own check-in is an automation they can change or delete under Automations.</small></div>
+              <small>Applies to new threads, in each person?s time zone. Leave blank to turn it off.</small></div>
           </div>
-        </section>
+        </details>
       </template>
     </div>
     <SaveBar v-if="workspace" />

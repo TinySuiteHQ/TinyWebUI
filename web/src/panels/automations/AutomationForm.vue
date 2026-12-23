@@ -3,6 +3,7 @@
  * Create or edit an automation, inline: a name, where results go, a schedule
  * (a preset, with raw cron as the escape hatch) and the instructions.
  */
+import { useConfirmation } from '../../stores/confirmation.ts';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
 import { useChats } from '../../stores/chats.ts';
@@ -83,7 +84,7 @@ async function submit() {
 }
 
 async function remove() {
-  if (!props.existing || !confirm(`Delete “${props.existing.name}”? This can't be undone.`)) return;
+  if (!props.existing || !await useConfirmation().ask({ title: 'Delete ' + props.existing.name + '?', detail: "This can't be undone.", label: 'Delete automation' })) return;
   try { await api.del(`/api/automations/${encodeURIComponent(props.existing.id)}`); } catch (err) { error.value = err.message; return; }
   emit('done');
 }

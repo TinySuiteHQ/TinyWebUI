@@ -42,14 +42,14 @@ const folderMenu = ref<string | null>(null);
 
 // Picking a chat or New is a way out of any open panel, unless it holds
 // unsaved edits the person chose to keep.
-const openChat = (id: string) => { if (panels.closeAll()) chat.openChat(id); };
-const newChat = () => { if (panels.closeAll()) { ui.sideView = 'chats'; chat.newChat(); } };
+const openChat = async (id: string) => { if (await panels.closeAll()) chat.openChat(id); };
+const newChat = async () => { if (await panels.closeAll()) { ui.sideView = 'chats'; chat.newChat(); } };
 
 /* ---------- assistants ---------- */
 
 const assistant = useAssistant();
 const showAssistants = computed(() => assistant.enabled && ui.sideView === 'assistants');
-const openAssistant = (id: string) => { if (panels.closeAll()) { void assistant.open(id); ui.closeDrawer(); } };
+const openAssistant = async (id: string) => { if (await panels.closeAll()) { void assistant.open(id); ui.closeDrawer(); } };
 /** The assistant being made (id null) or changed, in its dialog. */
 const assistantDialog = ref<{ id: string | null } | null>(null);
 function assistantSaved(id: string) {
@@ -63,9 +63,9 @@ watch(() => chats.chats, () => { void assistant.refresh(); }, { immediate: true 
 watch(() => chat.messenger, (on) => { if (on) ui.sideView = 'assistants'; }, { immediate: true });
 watch(() => assistant.enabled, (on) => { if (!on) ui.sideView = 'chats'; });
 /** A folder is a place to work in, not only to file into: a chat can start there. */
-function newChatIn(folder: string) {
+async function newChatIn(folder: string) {
   folderMenu.value = null;
-  if (!panels.closeAll()) return;
+  if (!await panels.closeAll()) return;
   chats.expanded.add(folder);
   chat.newChat({ folder });
 }

@@ -35,7 +35,7 @@ const enc = encodeURIComponent;
 const config = useConfig();
 const panels = usePanels();
 // The page's ×: back to where a chat starts, as New chat in the sidebar does.
-function toNewChat() { if (panels.closeAll()) useChat().newChat(); }
+async function toNewChat() { if (await panels.closeAll()) useChat().newChat(); }
 const session = useSession();
 const { toggleTool, setApproval, defaultApproval } = useToolActions();
 

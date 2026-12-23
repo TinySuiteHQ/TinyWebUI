@@ -11,10 +11,10 @@
  * instructions. The dialog's own Cancel asks the same way through
  * `requestClose()`.
  */
-import { nextTick, onMounted, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import Icon from './Icon.vue';
 
-const props = defineProps<{ labelledby: string, title?: string, subtitle?: string, icon?: string, danger?: boolean, dirty?: boolean }>();
+const props = defineProps<{ labelledby: string, describedby?: string, title?: string, subtitle?: string, icon?: string, danger?: boolean, dirty?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
 const el = ref<HTMLDialogElement>();
 const asking = ref(false);
@@ -22,6 +22,7 @@ const keepEl = ref<HTMLButtonElement>();
 let returnTo: HTMLElement | null = null;
 
 onMounted(() => el.value?.showModal());
+onBeforeUnmount(() => el.value?.close());
 
 function requestClose() {
   if (!props.dirty) { emit('close'); return; }
@@ -43,7 +44,7 @@ defineExpose({ requestClose });
 </script>
 
 <template>
-  <dialog ref="el" :class="{ 'modal-card': title, 'modal-danger': danger }" :aria-labelledby="labelledby" @cancel="onCancel" @keydown.esc.stop>
+  <dialog ref="el" :class="{ 'modal-card': title, 'modal-danger': danger }" :aria-labelledby="labelledby" :aria-describedby="describedby" @cancel="onCancel" @keydown.esc.stop>
     <header v-if="title" class="modal-head">
       <span v-if="icon" class="modal-icon" aria-hidden="true"><Icon :name="icon" size="1.125rem" /></span>
       <div class="modal-titles">

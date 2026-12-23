@@ -85,19 +85,19 @@ const { isOpen } = usePanel(PANEL.DATA, { onOpen: () => { exportMsg.value = ''; 
     <div class="panel-head"><h2>Data</h2></div>
     <div class="settings-content">
       <section class="set-group">
-        <header><h3>Export</h3><p>One file you can keep, or import here or on another TinyWebUI.</p></header>
+        <header><h3>Export</h3><p>Download a backup you can import into TinyWebUI.</p></header>
         <ul class="data-list">
           <li v-for="item in included" :key="item">{{ item }}</li>
         </ul>
-        <p class="data-note">Not included: uploaded documents and images, and the server's own settings.</p>
+        <p class="data-note">Backups exclude uploaded files and workspace settings.</p>
         <div class="pw-actions">
           <button class="primary" type="button" :disabled="exporting" @click="exportAll">{{ exporting ? 'Preparing…' : 'Download backup' }}</button>
           <span class="pw-msg" role="status">{{ exportMsg }}</span>
         </div>
       </section>
       <section class="set-group">
-        <header><h3>Import</h3><p>Adds the chats in a backup file to yours. Nothing you have is overwritten.</p></header>
-        <p class="data-note">A chat that is already here is skipped, so importing the same file twice changes nothing. Automations come in paused.</p>
+        <header><h3>Import</h3><p>Restore chats from a TinyWebUI backup.</p></header>
+        <p class="data-note">Existing chats are skipped. Imported automations start paused.</p>
         <div class="pw-actions">
           <button type="button" :disabled="importing" @click="fileInput?.click()">{{ importing ? 'Importing…' : 'Import backup…' }}</button>
           <input ref="fileInput" type="file" accept=".json,application/json" hidden @change="onFile">

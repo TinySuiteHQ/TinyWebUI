@@ -10,6 +10,8 @@ import { useConfig } from '../stores/config.ts';
 import { useChats } from '../stores/chats.ts';
 import { useChat } from '../stores/chat.ts';
 import { useContextMeter } from '../stores/context.ts';
+import ConfirmationDialog from '../ui/ConfirmationDialog.vue';
+import { useConfirmation } from '../stores/confirmation.ts';
 import { usePanels, PANEL, inSettings } from '../stores/panels.ts';
 import { useUi } from '../stores/ui.ts';
 import { useTheme } from '../stores/theme.ts';
@@ -25,6 +27,8 @@ const session = useSession();
 const config = useConfig();
 const chat = useChat();
 const panels = usePanels();
+const confirmation = useConfirmation();
+onBeforeUnmount(() => confirmation.finish(false));
 const ui = useUi();
 const viewer = useViewer();
 
@@ -94,6 +98,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey));
     <!-- Beside the thread, not over it, so the conversation stays readable. A page in main (Files, MCP) covers the thread, and this with it. -->
     <ThreadMedia v-if="chat.messenger && ui.threadInfo && (panels.open === null || inSettings(panels.open))" />
     <SettingsDialog />
+    <ConfirmationDialog v-if="confirmation.request" v-bind="confirmation.request" danger
+                        @close="confirmation.finish(false)" @confirm="confirmation.finish(true)" />
     <FileViewer v-if="viewer.current" />
   </div>
 </template>

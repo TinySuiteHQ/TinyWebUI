@@ -631,7 +631,7 @@ export class ChatStore {
     const id = randomUUID();
     this.db.exec('BEGIN');
     try {
-      this.create({ id, title: `${src.title} (fork)` }, userId);
+      this.create({ id, title: `${src.title} (branch)` }, userId);
       this.db.prepare('UPDATE chats SET parent_id = ?, fork_seq = ?, folder = ?, model = ? WHERE id = ?').run(chatId, throughSeq, src.folder, src.model, id);
       // The files the model made go with their answers, as the fork's own: the
       // notes that name them are rewritten to the copies, so the fork's cards

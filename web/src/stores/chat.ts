@@ -1,3 +1,4 @@
+import { tally } from '../model/turn_model.ts';
 /**
  * The chat on screen: its transcript model, the run streaming into it, and
  * what is typed, queued or held for it. What is typed belongs to its chat:
@@ -258,6 +259,7 @@ export const useChat = defineStore('chat', () => {
   const navigationVersion = ref(0);
   const transcriptTarget = ref<string | null>(null);
   function newChat({ url = true, folder = null as string | null } = {}) {
+    cancelAction();
     navigationVersion.value++;
     cancelLoad();
     leaveView();
@@ -283,7 +285,10 @@ export const useChat = defineStore('chat', () => {
    * the person is doing around it (a search, staged files, the drawer) stays.
    */
   async function openChat(id: string, { url = 'push' as 'push' | 'replace' | false, resume = false } = {}) {
-    if (!resume) navigationVersion.value++;
+    if (!resume) {
+      cancelAction();
+      navigationVersion.value++;
+    }
     cancelLoad();
     const ctrl = new AbortController();
     loadCtrl = ctrl;
@@ -554,15 +559,16 @@ export const useChat = defineStore('chat', () => {
    * Everything after it is gone; reopening the chat redraws what is left and
    * rejoins the run now producing the rest, as a reload mid-turn would.
    */
-  async function rewind(payload: Record<string, unknown>) {
+  async function rewind(payload: Record<string, unknown>): Promise<boolean> {
     const id = chatId.value;
-    if (busy.value || !id) return;
+    if (busy.value || !id) return false;
     const origin = navigationVersion.value;
     const view = model.value;
     try { await api.post(`/api/chats/${id}/edit`, { ...payload, thinking: useSession().thinkingPick }); }
-    catch (err) { modelError(view, err.message); return; }
+    catch (err) { modelError(view, err.message); return false; }
     if (navigationVersion.value === origin) await openChat(id, { url: false });
     else void useChats().load();
+    return true;
   }
 
   /**
@@ -608,11 +614,28 @@ export const useChat = defineStore('chat', () => {
   const action = ref<HistoryAction | null>(null);
   let settle: ((confirmed: boolean) => void) | null = null;
 
-  /** Shows the dialog for a change; true once the person confirmed it (and it is under way), false if they backed out. */
+  let changingHistory = false;
+
+  /** Ask only when there is a choice to make or existing history to replace. */
   function askAction(a: HistoryAction): Promise<boolean> {
-    if (busy.value || !chatId.value) return Promise.resolve(false);
-    settle?.(false);
+    if (busy.value || changingHistory || action.value || !chatId.value) return Promise.resolve(false);
+    const items = model.value.items;
+    const index = items.findIndex((item) => item.id === a.itemId);
+    if (index < 0) return Promise.resolve(false);
+
+    let needsConfirmation = true;
+    if (a.kind === 'fork') {
+      const copied = tally(items.slice(0, index + 1));
+      needsConfirmation = copied.documents + copied.images > 0;
+    } else if (a.kind === 'edit-question' || a.kind === 'retry') {
+      const later = items.slice(index + 1);
+      needsConfirmation = later.some((item) =>
+        item.kind === 'user' || item.kind === 'automation' ||
+        (item.kind === 'turn' && (item.answer || item.activity.some((event) => event.kind === 'tool'))));
+    } else if (a.kind === 'edit-answer') needsConfirmation = false;
+
     action.value = a;
+    if (!needsConfirmation) return confirmAction();
     return new Promise((resolve) => { settle = resolve; });
   }
 
@@ -626,9 +649,21 @@ export const useChat = defineStore('chat', () => {
     const a = action.value;
     const id = chatId.value;
     action.value = null;
-    settle?.(true);
+    const done = settle;
     settle = null;
-    if (!a || !id || busy.value) return;
+    if (!a || !id || busy.value || changingHistory) {
+      done?.(false);
+      return false;
+    }
+    changingHistory = true;
+    try {
+      const success = await applyHistoryAction(a, id, withFiles);
+      done?.(success);
+      return success;
+    } finally { changingHistory = false; }
+  }
+
+  async function applyHistoryAction(a: HistoryAction, id: string, withFiles: boolean): Promise<boolean> {
     const origin = navigationVersion.value;
     const view = model.value;
     const base = `/api/chats/${encodeURIComponent(id)}/questions/${a.seq}`;
@@ -637,28 +672,28 @@ export const useChat = defineStore('chat', () => {
         // Files added while editing are uploaded only now, the edit being certain.
         const attachments = useAttachments();
         const added = await attachments.commit(id, (message) => modelError(view, message), 'edit');
-        if (added.failed.length || navigationVersion.value !== origin) return;
+        if (added.failed.length || navigationVersion.value !== origin) return false;
         const payload = a.payload as { documentIds?: string[], images?: unknown[] };
-        await rewind({
+        return await rewind({
           ...a.payload,
           documentIds: [...(payload.documentIds || []), ...added.docs.map((d) => d.id)],
           images: [...(payload.images || []), ...added.images.map((i) => ({ mime: i.mime, data: i.dataBase64 }))]
         });
-        return;
       }
-      if (a.kind === 'retry') { await rewind(a.payload); return; }
+      if (a.kind === 'retry') return await rewind(a.payload);
       if (a.kind === 'fork') {
         const out = await api.post(`${base}/fork`, { at: a.at, withFiles });
         await useChats().load();
         if (navigationVersion.value === origin) await openChat(out.chat.id);
-        return;
+        return true;
       }
       if (a.kind === 'delete-question') await api.del(base);
       else if (a.kind === 'delete-answer') await api.del(`${base}/answer`);
       else await api.patch(`${base}/answer`, { content: a.content });
-    } catch (err) { modelError(view, err.message); return; }
+    } catch (err) { modelError(view, err.message); return false; }
     if (navigationVersion.value === origin) await openChat(id, { url: false, resume: true });
     useChats().load();
+    return true;
   }
 
   /* ---------- wiring ---------- */

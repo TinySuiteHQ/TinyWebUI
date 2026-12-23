@@ -360,7 +360,7 @@ const attribution = computed(() => {
       </details>
 
       <details v-if="days.length" class="page-section page-details">
-        <summary><h3>Where the tokens went</h3><span class="meta">{{ period }}</span></summary>
+        <summary><h3>Token breakdown</h3><span class="meta">{{ period }}</span></summary>
         <p class="page-note">
           {{ attribution.requests
             ? `${fmt(attribution.requests)} of ${fmt(attribution.totalRequests)} requests have saved attribution. Provider totals are authoritative; ~ marks character-based estimates. Cache reads are a subset of input and cannot be assigned to components.`

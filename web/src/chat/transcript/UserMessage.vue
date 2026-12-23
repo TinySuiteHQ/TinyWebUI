@@ -75,7 +75,7 @@ async function save() {
       images: images.filter((_, i) => keptImages.value.has(i)).map(wireImage)
     }
   });
-  if (confirmed) chat.beginEdit(null);
+  if (confirmed && chat.editing === props.item.id) chat.beginEdit(null);
 }
 
 // Retry means "this question again", with every attachment it was asked with.
@@ -149,7 +149,7 @@ function onKey(e: KeyboardEvent) {
               :disabled="chat.busy" @click="beginEdit"><Icon name="edit" size="1rem" /></button>
       <button type="button" class="icon-btn" title="Retry: answer this question again from scratch" aria-label="Retry question"
               :disabled="chat.busy" @click="retry"><Icon name="retry" size="1rem" /></button>
-      <button type="button" class="icon-btn" title="Fork: a new chat from here, listed under this one" aria-label="Fork from this question"
+      <button type="button" class="icon-btn" title="Branch from here" aria-label="Branch from this message"
               :disabled="chat.busy" @click="fork"><Icon name="fork" size="1rem" /></button>
       <button type="button" class="icon-btn act-danger" title="Delete this question and everything after it" aria-label="Delete question"
               :disabled="chat.busy" @click="remove"><Icon name="trash" size="1rem" /></button>
