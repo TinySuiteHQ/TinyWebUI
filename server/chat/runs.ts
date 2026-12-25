@@ -48,9 +48,9 @@ export interface Run {
   subs: Set<ServerResponse>;
   ac: AbortController;
   done: boolean;
-  baseCount: number;
+  baseBefore: number;
   firstSeq: number;
-  approvals: Map<string, { name: string; resolve: (decision: ApprovalDecision) => void }>;
+  approvals: Map<string, { name: string; allowAlways: boolean; resolve: (decision: ApprovalDecision) => void }>;
   question: PendingQuestion | null;
   unattended: boolean;
   emit: Emit;
@@ -156,7 +156,8 @@ export function createRuns(app: RunsApp) {
     // The role's settings for this model are looked up by its catalog id, which is how the role editor names it.
     const entry = findEntry(app.cfg, model ?? app.cfg.model);
     const modelId = entry?.id ?? model ?? app.cfg.model;
-    const base = { ...effectiveConfig(app.cfg, model, roleSettingsFor(app.cfg, role, modelId)), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
+    const roleSettings = roleSettingsFor(app.cfg, role, modelId);
+    const base = { ...effectiveConfig(app.cfg, model, roleSettings), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
       // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
       images: takesImages(entry) };
     // A chat moved into a folder, or a folder's prompt edited, counts from the
@@ -175,7 +176,7 @@ export function createRuns(app: RunsApp) {
     const serverOf = (name: string) => app.hub.serverOf(name);
     const offered = usesTools(entry)
       ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT)) : [];
-    return { base, cfg, entry, offered, assistant };
+    return { base, cfg, entry, offered, assistant, roleApproval: roleSettings.toolApproval };
   }
 
   /**
@@ -203,7 +204,7 @@ export function createRuns(app: RunsApp) {
   }
 
   /**
-   * `lead` is a queued follow-up that starts this run: stored after baseCount
+   * `lead` is a queued follow-up that starts this run: stored after baseBefore
    * and sent as an event, so a live view and a reload each show it once.
    */
   function start({ chat, tools, onFinish, historyFromSeq = null, unattended = false, model = null, lead = null, instructions = null, thinking = null, role = null, titleFrom = null }: RunOptions): Run {
@@ -219,7 +220,7 @@ export function createRuns(app: RunsApp) {
       // Where the store stood when the turn began, including the user message
       // that started it. A client reopening mid-turn replays up to here and
       // plays the events over the top.
-      baseCount: store.messages.count(chat.id),
+      baseBefore: store.messages.nextSeq(chat.id),
       firstSeq: historyFromSeq ?? store.messages.nextSeq(chat.id),
       // Tool calls waiting on the user, by call id -> { name, resolve }.
       approvals: new Map(),
@@ -238,8 +239,8 @@ export function createRuns(app: RunsApp) {
       run.question?.settle('cancelled');
     }, { once: true });
     // Unattended runs get no asker: the loop refuses gated calls itself.
-    const approve: Approve | null = unattended ? null : ({ id, name }) =>
-      new Promise((resolve) => run.approvals.set(id, { name, resolve }));
+    const approve: Approve | null = unattended ? null : ({ id, name, allowAlways }) =>
+      new Promise((resolve) => run.approvals.set(id, { name, allowAlways, resolve }));
 
     /**
      * Puts one ask_user question to the user and waits: for an answer, a
@@ -318,7 +319,7 @@ export function createRuns(app: RunsApp) {
     // Not awaited: the run outlives the request that started it.
     void (async () => {
       try {
-        const { base, cfg, entry, offered, assistant } = turnSetup({ chatId: chat.id, tools, model, instructions, thinking, role });
+        const { base, cfg, entry, offered, assistant, roleApproval } = turnSetup({ chatId: chat.id, tools, model, instructions, thinking, role });
         // Turned off in settings: its threads stay, but nothing new runs in them.
         if (assistant && app.cfg.assistantEnabled === false) throw new Error('Assistants are turned off in settings.');
         // Snapshot discovery before kicking off the probe. This turn never waits for it.
@@ -327,6 +328,7 @@ export function createRuns(app: RunsApp) {
         await runChat({
           onReady: () => { if (titleFrom?.trim() && base.autoTitle !== false) titling = nameChat(base, titleFrom); },
           contextWindow, cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
+          workspaceAll: app.cfg.toolApproval === 'all', roleApproval,
           assistant: assistant && {
             policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
             replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null
@@ -394,7 +396,7 @@ export function createRuns(app: RunsApp) {
   function attach(run: Run, res: ServerResponse, from: number) {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
+      'cache-control': 'no-store',
       connection: 'keep-alive'
     });
     for (const ev of run.events.slice(from)) res.write(`data: ${JSON.stringify(ev)}\n\n`);

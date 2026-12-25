@@ -127,7 +127,7 @@ async function copyInvite() {
   try { await navigator.clipboard.writeText(inviteUrl.value); copied.value = true; } catch { inviteResult.value = 'Select and copy it'; }
 }
 async function revoke(id: string) {
-  try { await api.del(`/api/admin/invites/${enc(id)}`); await loadInvites(); } catch (err) { inviteResult.value = err.message; }
+  try { await api.del<void>(`/api/admin/invites/${enc(id)}`); await loadInvites(); } catch (err) { inviteResult.value = err.message; }
 }
 
 async function setRequests(on: boolean) {

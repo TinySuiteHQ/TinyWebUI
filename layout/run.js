@@ -451,8 +451,13 @@ const STATES = [
       await openSidebarItem(page, shape, '#open-assistants');
       await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
       await page.click('#threadSearchBtn');
-      const answer = await page.locator('.msg.assistant.answer .md').first().innerText();
-      await page.getByRole('searchbox', { name: 'Find in conversation' }).fill(answer.trim().split(/\s+/).slice(0, 3).join(' '));
+      // Older answers can be off-screen after the streaming states add replies.
+      // Read the seeded paragraph even when Chrome skips rendering that turn.
+      const paragraph = page.locator('#log .msg.assistant.answer .md p').first();
+      const answer = await paragraph.textContent();
+      const query = answer?.trim().split(/\s+/).slice(0, 3).join(' ');
+      assert.ok(query, 'the seeded assistant answer has searchable text');
+      await page.getByRole('searchbox', { name: 'Find in conversation' }).fill(query);
       await page.locator('.thread-search-results button').first().click();
       await page.locator('#log .flash').waitFor();
       return true;

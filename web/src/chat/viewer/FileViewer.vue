@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DocumentTextReply } from '../../../../shared/api.ts';
 /**
  * Images and files, opened over the app rather than in a new tab. An image
  * shows full size; a PDF in the browser's own viewer, framed; Markdown
@@ -59,7 +60,7 @@ watch(item, async (it) => {
         throw err.status === 404 ? new Error('it is no longer there') : err;
       });
     } else {
-      content = String((await api.get(`/api/documents/${encodeURIComponent(it.id)}`)).content ?? '');
+      content = String((await api.get<DocumentTextReply>(`/api/documents/${encodeURIComponent(it.id)}`)).content ?? '');
     }
     if (mine === request) text.value = content;
   } catch (err) {

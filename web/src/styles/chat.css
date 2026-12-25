@@ -690,6 +690,8 @@ button.live-shot:active:not(:disabled) { transform: none; }
 .usage-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
 .usage-secondary-filters { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: .6rem; }
 .transcript-page { align-self: center; }
+/* Leave room for the floating Back to bottom button when browsing old pages. */
+.transcript-next { margin-bottom: 3.5rem; }
 .usage-filters label { display: grid; flex: 1 1 9rem; min-width: 0; gap: .2rem; }
 .usage-filters label > * { width: 100%; min-width: 0; }
 

@@ -22,14 +22,21 @@ import { isDeclined } from '../../../shared/declined.ts';
 import { parseOutputNotes, type OutputRef } from '../../../shared/output_note.ts';
 import { splitReplyNote, type ReplyRef } from '../../../shared/assistant.ts';
 
-export type Doc = { id: string, filename: string, char_len: number };
-/** Freshly staged images carry `dataBase64`; replayed ones the stored `data`. */
-export type Img = { filename?: string, mime: string, data?: string, dataBase64?: string };
+import type { ChatDocument, ChatImage, ChatOrigin, ChatQueueItem, ChatTask, StoredChatMessage } from '../../../shared/api.ts';
+
+export type Doc = ChatDocument;
+export type Img = ChatImage;
 /** An image as a request carries it. */
-export const wireImage = (img: Img) => ({ mime: img.mime, data: img.data ?? img.dataBase64 });
-export type QueueItem = { id: string, kind: string, content: string };
-export type Task = { id?: string, title: string, status: string };
-export type AutomationOrigin = { type: string, name?: string, trigger?: string, cron?: string, timezone?: string, prompt?: string };
+export const wireImage = (img: Img) => img.messageId === undefined
+  ? { mime: img.mime, data: img.data ?? img.dataBase64 }
+  : { messageId: img.messageId, index: img.index };
+export function imageSource(img: Img, chatId: string | null): string {
+  if (img.messageId !== undefined && chatId) return `/api/chats/${encodeURIComponent(chatId)}/image/${img.messageId}/${img.index}`;
+  return `data:${img.mime};base64,${img.data ?? img.dataBase64 ?? ''}`;
+}
+export type QueueItem = ChatQueueItem;
+export type Task = ChatTask;
+export type AutomationOrigin = ChatOrigin;
 
 export type ToolStep = {
   kind: 'tool', id: string, name: string,
@@ -54,7 +61,7 @@ export type Entry =
   | { kind: 'note', id: string, text: string, at: number | null, draft: boolean }
   | { kind: 'usage', id: string, raw: RawUsage };
 
-export type Approval = { kind: 'approval', callId: string, name: string };
+export type Approval = { kind: 'approval', callId: string, name: string, allowAlways?: boolean };
 export type Question = {
   kind: 'question', callId: string | null, qid: string, question: string,
   choices: string[], allowFreeText: boolean, deadline: number | null
@@ -411,7 +418,7 @@ const HANDLERS: Record<EventType, Handler> = {
     const s = step(turn, ev.id);
     if (s) s.state = 'waiting';
     if (!turn.pending.some((p) => p.kind === 'approval' && p.callId === ev.id)) {
-      turn.pending.push({ kind: 'approval', callId: ev.id, name: ev.name || s?.name || '' });
+      turn.pending.push({ kind: 'approval', callId: ev.id, name: ev.name || s?.name || '', ...(ev.allowAlways === false ? { allowAlways: false } : {}) });
     }
     turn.status = 'Waiting for your approval';
   },
@@ -500,12 +507,7 @@ export function applyEvent(m: Model, ev: StreamEvent, now = Date.now()) {
 }
 
 /** A stored message, as /api/chats/:id returns it. */
-export type StoredMessage = {
-  role: string, content?: string | null, seq?: number, reasoning?: string | null,
-  tool_calls?: { id: string, function: { name: string, arguments?: string } }[],
-  tool_call_id?: string, usage?: RawUsage | null, compacted?: boolean,
-  images?: Img[], origin?: AutomationOrigin | null, reactions?: Reactions, at?: number
-};
+export type StoredMessage = StoredChatMessage;
 
 /**
  * A stored history, as the events a live stream would have sent for it. User
@@ -588,7 +590,7 @@ export function tally(items: readonly Item[]): Tally {
  * is its own, a turn answers the question above it. Null where it is not yet
  * known (drawn from a live stream, before adoptSeqs).
  */
-export function questionSeqs(m: Model): Map<string, number | null> {
+export function questionSeqs(m: Pick<Model, 'items'>): Map<string, number | null> {
   const out = new Map<string, number | null>();
   let current: number | null = null;
   for (const it of m.items) {

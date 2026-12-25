@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DocumentLibraryReply } from '../../../../shared/api.ts';
 /**
  * Files: everything the person has attached, and every file the model made
  * for them (outputs), across every chat, in one list, newest first, with its
@@ -44,7 +45,7 @@ const filter = ref('');
 async function load() {
   error.value = '';
   const [d, i, o] = await Promise.allSettled([
-    canDocs.value ? api.get('/api/documents') : Promise.resolve({ documents: [] }),
+    canDocs.value ? api.get<DocumentLibraryReply>('/api/documents') : Promise.resolve({ documents: [] }),
     canImages.value ? api.get<ImagesReply>('/api/images') : Promise.resolve<ImagesReply>({ images: [] }),
     api.get<OutputsReply>('/api/outputs')
   ]);

@@ -30,6 +30,7 @@ tinywebui models verify    load the configured embedding model the way startup d
 tinywebui effective [--role user|admin]
                            what is in effect and how each setting can change
 tinywebui fingerprint      the config's fingerprint (secrets never included)
+tinywebui users setup-code  read the first-administrator setup code
 tinywebui users list       users and the decisions pinned in the files
 tinywebui users set <id> [--role admin|user] [--status pending|approved|disabled] [--clear]
                            record a decision in config.json (a running server reloads it)

@@ -11,7 +11,7 @@ import UserMessage from './UserMessage.vue';
 import AutomationRun from './AutomationRun.vue';
 import AssistantTurn from './AssistantTurn.vue';
 import HistoryDialog from './HistoryDialog.vue';
-import { questionSeqs, type Item } from '../../model/turn_model.ts';
+import { questionSeqs, type Item, type UserItem } from '../../model/turn_model.ts';
 import { isNothingToday } from '../../../../shared/assistant.ts';
 import Icon from '../../ui/Icon.vue';
 import { dayKey, dayLabel } from '../../core/when.ts';
@@ -23,6 +23,15 @@ const wrap = ref<HTMLElement>();
 const { pinned, pin, atEnd } = useStickToBottom(log, wrap);
 // Which stored question each answer belongs to: edit, delete and fork name it.
 const seqs = computed(() => questionSeqs(chat.model));
+const questions = computed(() => {
+  const bySeq = new Map<number, UserItem>();
+  if (chat.messenger) {
+    for (const item of chat.model.items) {
+      if (item.kind === 'user' && item.seq != null) bySeq.set(item.seq, item);
+    }
+  }
+  return bySeq;
+});
 const PAGE_SIZE = 120;
 const historyStart = ref<number | null>(null);
 const latestStart = computed(() => Math.max(0, chat.model.items.length - PAGE_SIZE));
@@ -37,14 +46,35 @@ watch(() => chat.transcriptTarget, (id) => {
   }
 }, { flush: 'sync' });
 
-function showPage(offset: number) {
+async function showPage(offset: number) {
+  const page = chat.historyPage;
+  if (offset < 0 && start.value === 0 && page?.hasEarlier) {
+    if (await chat.showHistory({ before: page.start })) {
+      pinned.value = false;
+      historyStart.value = 0;
+      if (log.value) log.value.scrollTop = 0;
+    }
+    return;
+  }
+  if (offset > 0 && start.value >= latestStart.value && page?.hasLater) {
+    if (await chat.showHistory({ after: page.end })) {
+      pinned.value = false;
+      historyStart.value = chat.historyPage?.hasLater ? 0 : null;
+      if (log.value) log.value.scrollTop = 0;
+    }
+    return;
+  }
   const next = Math.max(0, start.value + offset);
   pinned.value = false;
   historyStart.value = next >= latestStart.value ? null : next;
   if (log.value) log.value.scrollTop = 0;
 }
 
-function latest() { historyStart.value = null; nextTick(pin); }
+async function latest() {
+  if (chat.historyPage?.hasLater && !await chat.showHistory()) return;
+  historyStart.value = null;
+  nextTick(pin);
+}
 
 // The assistant chat reads like a messenger: a check-in's prompt is not shown,
 // and one that found nothing to say leaves no trace at all.
@@ -67,7 +97,12 @@ const dividers = computed(() => {
   const out = new Map<string, string>();
   if (!messenger.value) return out;
   let day: string | null = null;
-  for (const item of chat.model.items) {
+  for (let i = start.value - 1; i >= 0; i--) {
+    const item = chat.model.items[i];
+    const at = atOf(item);
+    if (shown(item) && at != null) { day = dayKey(at); break; }
+  }
+  for (const item of rows.value) {
     if (!shown(item)) continue;
     const at = atOf(item);
     if (at == null) continue;
@@ -83,7 +118,7 @@ const dividers = computed(() => {
 watch(() => chat.model.chat.id, () => { chat.transcriptTarget = null; latest(); });
 watch(() => chat.model.items.length, (n, before) => {
   const last = chat.model.items[n - 1];
-  if (n > before && last?.kind === 'user') latest();
+  if (!chat.historyPage?.hasLater && n > before && last?.kind === 'user') latest();
 });
 
 const chats = useChats();
@@ -102,12 +137,12 @@ const remoteDelivery = computed(() => chat.messenger
 // Polls announce deliveries from other tabs and automations. Load the
 // transcript before acknowledging them, including when a chat stayed open.
 watch([remoteDelivery, () => chat.busy, visible, () => chats.chats], () => {
-  if (visible.value && chat.chatId && !chat.busy && !chat.loading && remoteDelivery.value > chat.model.unreadThrough) {
+  if (visible.value && chat.chatId && !chat.historyPage?.hasLater && !chat.busy && !chat.loading && remoteDelivery.value > chat.model.unreadThrough) {
     void chat.openChat(chat.chatId, { url: false, resume: true });
   }
 });
 
-const canRead = computed(() => historyStart.value == null && visible.value && pinned.value && !chat.loading && !chat.busy
+const canRead = computed(() => !chat.historyPage?.hasLater && historyStart.value == null && visible.value && pinned.value && !chat.loading && !chat.busy
   && panels.open === null && !viewer.current && !(ui.narrow && (ui.drawerOpen || ui.threadInfo)));
 const unreadMarker = computed(() => {
   const seq = chat.model.firstUnreadSeq;
@@ -149,21 +184,21 @@ defineExpose({ log });
           <p v-if="assistants.current?.description">{{ assistants.current.description }}</p>
           <p v-else>Send a message to get started.</p>
         </div>
-        <button v-if="start > 0" type="button" class="transcript-page" @click="showPage(-PAGE_SIZE)">Earlier messages</button>
-        <template v-for="item in rows" :key="item.id">
+        <button v-if="start > 0 || chat.historyPage?.hasEarlier" type="button" class="transcript-page" :disabled="chat.busy || Boolean(chat.loading)" @click="showPage(-PAGE_SIZE)">Earlier messages</button>
+        <template v-for="item in rows" :key="`${chat.historyPage?.start ?? 0}:${item.id}`">
           <div v-if="dividers.has(item.id)" class="day-divider" role="separator"><span>{{ dividers.get(item.id) }}</span></div>
           <div v-if="unreadMarker === item.id" class="thread-unread-divider" role="separator" aria-label="New messages">New messages</div>
           <template v-if="!shown(item)" />
           <UserMessage v-else-if="item.kind === 'user'" :item="item" />
           <AutomationRun v-else-if="item.kind === 'automation'" :origin="item.origin" />
-          <AssistantTurn v-else-if="item.kind === 'turn'" :turn="item" :question-seq="seqs.get(item.id) ?? null" />
+          <AssistantTurn v-else-if="item.kind === 'turn'" :turn="item" :question-seq="seqs.get(item.id) ?? null" :question="questions.get(seqs.get(item.id) ?? -1)" />
           <div v-else class="err">{{ item.text }}</div>
         </template>
-        <button v-if="historyStart != null" type="button" class="transcript-page" @click="showPage(PAGE_SIZE)">Newer messages</button>
+        <button v-if="(historyStart != null && start < latestStart) || chat.historyPage?.hasLater" type="button" class="transcript-page transcript-next" :disabled="chat.busy || Boolean(chat.loading)" @click="showPage(PAGE_SIZE)">Newer messages</button>
       </div>
     </div>
     <Transition name="fade">
-      <button v-if="(!pinned || historyStart != null) && !chat.empty" type="button" class="jump-latest" @click="latest">
+      <button v-if="(!pinned || historyStart != null || chat.historyPage?.hasLater) && !chat.empty" type="button" class="jump-latest" @click="latest">
         <Icon name="arrowDown" size="1rem" /><span>{{ chat.busy ? 'Jump to latest' : 'Back to bottom' }}</span>
       </button>
     </Transition>

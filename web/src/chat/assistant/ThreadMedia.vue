@@ -7,8 +7,9 @@
  * viewer, a step from the rest of their tab. It sits to the right of the
  * thread, which narrows for it; on a phone it is the whole screen.
  */
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue';
 import { useConfig } from '../../stores/config.ts';
+import { imageSource, questionSeqs, type Item } from '../../model/turn_model.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useUi } from '../../stores/ui.ts';
 import { useViewer, isPictureMime, outputUrl, type ViewItem } from '../../stores/viewer.ts';
@@ -16,7 +17,7 @@ import { fileKind } from '../../core/file_kind.ts';
 import { formatSize } from '../../../../shared/output_note.ts';
 import { threadContents } from './thread_contents.ts';
 import Icon from '../../ui/Icon.vue';
-import { showThreadItem } from './thread_navigation.ts';
+import { showStoredItem, showThreadItem } from './thread_navigation.ts';
 import { dayKey, dayLabel } from '../../core/when.ts';
 import SiteIcon from '../../ui/SiteIcon.vue';
 
@@ -24,6 +25,25 @@ type Tab = 'media' | 'files' | 'links';
 const TABS: { id: Tab, label: string }[] = [{ id: 'media', label: 'Media' }, { id: 'files', label: 'Files' }, { id: 'links', label: 'Links' }];
 
 const chat = useChat();
+const stored = shallowRef<Item[]>();
+const historyError = ref('');
+watch(() => [chat.chatId, chat.busy, chat.historyPage?.hasEarlier, chat.historyPage?.hasLater] as const,
+  async ([id, busy, earlier, later], _, cleanup) => {
+    if (!id || (!earlier && !later)) { stored.value = undefined; return; }
+    if (busy) return;
+    const ctrl = new AbortController();
+    cleanup(() => ctrl.abort());
+    historyError.value = '';
+    try {
+      const items = await chat.storedItems(id, ctrl.signal);
+      if (!ctrl.signal.aborted) stored.value = items;
+    } catch {
+      if (!ctrl.signal.aborted) historyError.value = 'Could not load earlier messages.';
+    }
+  }, { immediate: true });
+const thread = computed(() => stored.value ?? chat.model.items);
+const sequence = computed(() => questionSeqs({ items: thread.value }));
+
 const config = useConfig();
 const ui = useUi();
 const viewer = useViewer();
@@ -34,20 +54,21 @@ const first = ref<HTMLButtonElement[]>([]);
 
 // Another thread is another conversation: its contents are not these.
 watch(() => chat.chatId, () => { ui.threadInfo = false; });
+watch(stored, () => { if (!counts.value[tab.value]) tab.value = TABS.find((t) => counts.value[t.id])?.id ?? 'media'; });
 onMounted(() => {
   // Opens on the first tab with something in it, so the first look is never an empty page when there is something to show.
   tab.value = TABS.find((t) => counts.value[t.id])?.id ?? 'media';
   nextTick(() => first.value.find((b) => b.getAttribute('aria-selected') === 'true')?.focus());
 });
 
-const contents = computed(() => threadContents(chat.model.items, config.cfg?.progressUpdates === true));
+const contents = computed(() => threadContents(thread.value, config.cfg?.progressUpdates === true));
 const links = computed(() => contents.value.links);
 type Shown = { key: string, source: string, at: number | null, name: string, thumb: string, meta: string, icon: string, view: ViewItem };
 const entries = computed(() => contents.value.attachments.map(({ key, source, at, ...attachment }): Shown => {
   if (attachment.kind === 'image') {
     const { image } = attachment;
     const name = image.filename || 'Image';
-    const src = `data:${image.mime};base64,${image.data ?? image.dataBase64 ?? ''}`;
+    const src = imageSource(image, chat.chatId);
     return { key, source, at, name, thumb: src, meta: 'Sent by you', icon: 'image', view: { kind: 'image', name, src } };
   }
   if (attachment.kind === 'document') {
@@ -80,9 +101,11 @@ function close() {
   nextTick(() => document.getElementById('threadMediaBtn')?.focus());
 }
 async function jump(source: string) {
+  const seq = sequence.value.get(source);
+  const answer = thread.value.find((item) => item.id === source)?.kind === 'turn';
   ui.threadInfo = false;
   await nextTick();
-  if (!(await showThreadItem(source))) document.getElementById('threadMediaBtn')?.focus();
+  if (!(seq != null ? await showStoredItem(seq, answer) : await showThreadItem(source))) document.getElementById('threadMediaBtn')?.focus();
 }
 const counts = computed<Record<Tab, number>>(() => ({ media: media.value.length, files: files.value.length, links: links.value.length }));
 const EMPTY: Record<Tab, string> = {
@@ -103,6 +126,7 @@ function onKey(e: KeyboardEvent) {
       <h2>Media, files and links</h2>
       <button type="button" class="icon-btn" title="Close" aria-label="Close" @click="close"><Icon name="x" /></button>
     </div>
+    <p v-if="historyError" role="status">{{ historyError }}</p>
     <div class="side-tabs thread-media-tabs" role="tablist" aria-label="Show">
       <button v-for="t in TABS" :key="t.id" ref="first" class="side-tab" type="button" role="tab" :class="{ on: tab === t.id }"
               :aria-selected="tab === t.id" @click="tab = t.id">

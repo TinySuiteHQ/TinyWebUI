@@ -71,8 +71,8 @@ async function submit() {
   if (chatId.value === NEW_CHAT) data.newChatTitle = newChatName.value.trim();
   else data.chatId = chatId.value;
   try {
-    if (props.existing) await api.patch(`/api/automations/${encodeURIComponent(props.existing.id)}`, data);
-    else await api.post('/api/automations', data);
+    if (props.existing) await api.patch<void>(`/api/automations/${encodeURIComponent(props.existing.id)}`, data);
+    else await api.post<void>('/api/automations', data);
   } catch (err) {
     error.value = err.message;
     return;
@@ -85,7 +85,7 @@ async function submit() {
 
 async function remove() {
   if (!props.existing || !await useConfirmation().ask({ title: 'Delete ' + props.existing.name + '?', detail: "This can't be undone.", label: 'Delete automation' })) return;
-  try { await api.del(`/api/automations/${encodeURIComponent(props.existing.id)}`); } catch (err) { error.value = err.message; return; }
+  try { await api.del<void>(`/api/automations/${encodeURIComponent(props.existing.id)}`); } catch (err) { error.value = err.message; return; }
   emit('done');
 }
 

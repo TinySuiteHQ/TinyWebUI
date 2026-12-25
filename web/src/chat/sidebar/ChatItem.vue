@@ -91,7 +91,7 @@ async function remove() {
   if (!armed.value) { armed.value = true; return; }
   closeMenu();
   const id = props.chat.id;
-  try { await api.del(`/api/chats/${id}`); } catch (err) { current.addError(`Could not delete the chat: ${err.message}`); return; }
+  try { await api.del<void>(`/api/chats/${id}`); } catch (err) { current.addError(`Could not delete the chat: ${err.message}`); return; }
   await chats.load();
   if (current.chatId === id) current.newChat();
 }

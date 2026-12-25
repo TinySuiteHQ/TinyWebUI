@@ -2,6 +2,33 @@
 
 What the page costs a browser. The latest measurement comes first; the one below it is the baseline from the move to Vue 3 + Vite. A change to how the transcript renders or streams is worth measuring again the same way.
 
+## Server-side history pages
+
+The browser opens the newest 60 stored turns. Older pages load on navigation,
+and image bytes travel separately from history JSON. In local headless Chrome
+159 on macOS, the standard benchmark measured the following. First open is
+the first trial in a fresh browser context. Reopen is the midpoint of the
+two warm trials. The initial entry files can also be cold on the server for
+the first fixture.
+
+| Stored messages | First open | Reopen | Median of all three | JS heap |
+| --- | ---: | ---: | ---: | ---: |
+| 100 | 435 ms | 73 ms | 80 ms | 10.7 MB |
+| 1,000 | 104 ms | 72 ms | 78 ms | 11.9 MB |
+| 10,000 | 106 ms | 71 ms | 77 ms | 11.9 MB |
+
+The initial JavaScript and CSS transferred 133 kB, including all JavaScript
+preloads in the entry HTML. The 10,000-message thread showed its live reply
+indicator 17 ms after Send, with zero browser tasks over 50 ms.
+
+With `TINYWEBUI_BENCH_LONG=1 TINYWEBUI_BENCH_IMAGES=1 TINYWEBUI_BENCH_CONCURRENT=1`,
+the 10,000-message fixture opened in 93 ms across three trials and used
+13.5 MB of JS heap. The live indicator still appeared in 17 ms and there were
+zero long tasks. The 95th percentile for eight simultaneous readers of the
+latest history page was 24 ms over three batches. These runs used a local
+fixture provider and disposable databases. Conversation-wide media, search,
+and history confirmations are outside the opening measurement.
+
 ## Bounded transcript rendering
 
 The local Windows Chrome 160 run of `node layout/performance.js` measured the

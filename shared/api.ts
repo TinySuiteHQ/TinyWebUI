@@ -23,6 +23,7 @@ export interface MeReply {
   authMode: AuthMode;
   /** A fresh multiuser installation: the sign-in page creates the administrator. */
   needsSetup: boolean;
+  setupCodeRequired: boolean;
   /** The sign-in page offers "Request access". */
   canRequest: boolean;
   logoutUrl: string;
@@ -652,3 +653,65 @@ export interface ImportReply {
   theme: string | null;
   notes: string[];
 }
+
+export interface ChatDocument { id: string; filename: string; char_len: number }
+export interface ChatImage { filename?: string; mime: string; data?: string; dataBase64?: string; messageId?: number; index?: number }
+export interface ChatQueueItem { id: string; kind: string; content: string }
+export interface ChatTask { id?: string; title: string; status: string }
+export interface ChatOrigin { type: string; name?: string; trigger?: string; cron?: string; timezone?: string; prompt?: string }
+export interface StoredChatMessage {
+  role: string;
+  seq?: number;
+  content?: string | null;
+  reasoning?: string | null;
+  tool_calls?: { id: string; function: { name: string; arguments?: string } }[];
+  tool_call_id?: string;
+  usage?: Record<string, unknown> | null;
+  compacted?: boolean;
+  images?: ChatImage[];
+  origin?: ChatOrigin | null;
+  reactions?: { assistant?: string; user?: string };
+  at?: number;
+}
+export interface ChatHistoryPage { start: number; end: number; hasEarlier: boolean; hasLater: boolean }
+export interface ChatDetailReply {
+  id: string;
+  title: string;
+  kind: string | null;
+  assistantId: string | null;
+  folder: string | null;
+  epoch: number;
+  messages: StoredChatMessage[];
+  page?: ChatHistoryPage;
+  running: boolean;
+  unreadThrough: number;
+  firstUnreadSeq: number | null;
+  queued: ChatQueueItem[];
+  tasks: ChatTask[];
+  documents: ChatDocument[];
+}
+export interface ChatQuestionsReply { seqs: number[] }
+export interface ChatQueueReply { ok: true; items: ChatQueueItem[] }
+export interface ChatForkReply { chat: { id: string; title: string; parent_id: string | null }; documents: number }
+export interface ChatRenameReply { title: string; pinned: boolean }
+export interface FoldersReply { folders: string[]; prompts: Record<string, string> }
+export interface FolderReply { folder: string }
+export interface SearchReply { results: SearchHitView[] }
+export interface DocumentLibraryReply {
+  documents: (ChatDocument & { mime: string | null; created_at: number; chatId: string; chatTitle: string })[];
+}
+export interface DocumentUploadReply { document: ChatDocument; chatId: string }
+export interface CustomThemeView { id: string; name: string; shared: boolean }
+export interface ThemesReply {
+  default: string;
+  choice: string | null;
+  canChoose: boolean;
+  canShare: boolean;
+  multiUser: boolean;
+  custom: CustomThemeView[];
+}
+export interface ModelsReply { models: { id: string; name: string | null }[]; supported: boolean; catalog?: boolean; restricted?: boolean; error?: string }
+export interface ConnectorTestReply { ok: boolean; error?: string; status?: number; models?: number | null }
+
+export interface ChatOutlineReply { questions: { seq: number; text: string | null }[] }
+export interface ChatArtifactsReply { images: ChatImage[]; outputs: OutputSummary[] }

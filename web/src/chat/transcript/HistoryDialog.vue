@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useChat, type HistoryAction } from '../../stores/chat.ts';
-import { tally } from '../../model/turn_model.ts';
 import ConfirmationDialog from '../../ui/ConfirmationDialog.vue';
 
 const props = defineProps<{ action: HistoryAction }>();
@@ -10,10 +9,7 @@ const withFiles = ref(true);
 
 const view = computed(() => {
   const { action } = props;
-  const items = chat.model.items;
-  const index = items.findIndex((item) => item.id === action.itemId);
-  const later = tally(items.slice(index + 1));
-  const count = later.questions + later.answers;
+  const count = chat.actionLater;
   const subsequent = count ? `This also removes ${count} later ${count === 1 ? 'message' : 'messages'}.` : '';
   switch (action.kind) {
     case 'fork':

@@ -95,7 +95,7 @@ export const useAssistant = defineStore('assistant', () => {
 
   /** Its thread stays, as an ordinary chat: the chat list picks it up. */
   async function remove(id: string) {
-    await api.del(`/api/assistants/${encodeURIComponent(id)}`);
+    await api.del<void>(`/api/assistants/${encodeURIComponent(id)}`);
     list.value = list.value.filter((a) => a.id !== id);
   }
 

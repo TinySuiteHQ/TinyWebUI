@@ -92,3 +92,7 @@ test('outside text becomes HTML only through the escaping renderers', () => {
     }
   }
 });
+
+test('response-bearing frontend calls declare their API reply type', () => {
+  for (const f of files) assert.doesNotMatch(source[f], /\bapi\.(?:get|post|patch|del)\(/, f);
+});

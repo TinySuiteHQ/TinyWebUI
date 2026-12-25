@@ -11,10 +11,6 @@
  */
 
 export type ApiError = Error & { status?: number };
-// A reply whose shape is in shared/api.ts is asked for by name (api.get<ToolsReply>(...));
-// the areas not moved there yet still read loose JSON.
-type Json = any;
-
 async function request<T>(method: string, url: string, body?: unknown, { signal }: { signal?: AbortSignal } = {}): Promise<T> {
   const init: RequestInit = { method, signal };
   if (body !== undefined) {
@@ -22,9 +18,12 @@ async function request<T>(method: string, url: string, body?: unknown, { signal 
     init.body = JSON.stringify(body);
   }
   const res = await fetch(url, init);
-  const out = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(out.error || String(res.status)), { status: res.status });
-  return out;
+  if (!res.ok) {
+    const out = await res.json().catch(() => null);
+    throw Object.assign(new Error(out?.error || String(res.status)), { status: res.status });
+  }
+  if (res.status === 204) return undefined as T;
+  return await res.json();
 }
 
 type Opts = { signal?: AbortSignal };
@@ -37,10 +36,10 @@ async function check(res: Response): Promise<Response> {
 }
 
 export const api = {
-  get: <T = Json>(url: string, opts?: Opts) => request<T>('GET', url, undefined, opts),
-  post: <T = Json>(url: string, body?: unknown, opts?: Opts) => request<T>('POST', url, body, opts),
-  patch: <T = Json>(url: string, body?: unknown, opts?: Opts) => request<T>('PATCH', url, body, opts),
-  del: <T = Json>(url: string, opts?: Opts) => request<T>('DELETE', url, undefined, opts),
+  get: <T = void>(url: string, opts?: Opts) => request<T>('GET', url, undefined, opts),
+  post: <T = void>(url: string, body?: unknown, opts?: Opts) => request<T>('POST', url, body, opts),
+  patch: <T = void>(url: string, body?: unknown, opts?: Opts) => request<T>('PATCH', url, body, opts),
+  del: <T = void>(url: string, opts?: Opts) => request<T>('DELETE', url, undefined, opts),
   async blob(url: string, opts?: Opts): Promise<Blob> {
     return (await check(await fetch(url, { signal: opts?.signal }))).blob();
   },

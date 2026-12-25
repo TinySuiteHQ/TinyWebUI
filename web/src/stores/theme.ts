@@ -1,3 +1,4 @@
+import type { CustomThemeView, ThemesReply } from '../../../shared/api.ts';
 /**
  * Themes. Built-in ones are a folder drop under web/public/themes (served at
  * /themes): a CSS file that reassigns the palette, and optionally a scenery
@@ -149,7 +150,7 @@ export const useTheme = defineStore('theme', () => {
 
   /** Reads who may pick what from the server and puts the right theme on the page. */
   async function load() {
-    const [state] = await Promise.all([api.get('/api/themes').catch(() => null), readBuiltIns()]);
+    const [state] = await Promise.all([api.get<ThemesReply>('/api/themes').catch(() => null), readBuiltIns()]);
     server.value = state;
     await applyEffective();
   }
@@ -157,7 +158,7 @@ export const useTheme = defineStore('theme', () => {
   /** The person's own pick: null to follow the default, '' the plain look. Throws with the server's reason. */
   async function pick(id: string | null) {
     if (server.value?.multiUser) {
-      await api.post('/api/me/theme', { theme: id });
+      await api.post<void>('/api/me/theme', { theme: id });
       server.value.choice = id;
     } else {
       localPick.value = id;
@@ -168,7 +169,7 @@ export const useTheme = defineStore('theme', () => {
 
   /** The admin's default for everyone. */
   async function setDefault(id: string) {
-    await api.post('/api/config', { theme: id });
+    await api.post<void>('/api/config', { theme: id });
     if (server.value) server.value.default = id;
     await applyEffective();
   }
@@ -181,13 +182,13 @@ export const useTheme = defineStore('theme', () => {
 
   async function importFile(file: File, shared: boolean): Promise<CustomTheme> {
     const css = await file.text();
-    const created: CustomTheme = await api.post('/api/themes', { name: nameFromFile(css, file.name), css, shared });
+    const created: CustomTheme = await api.post<CustomThemeView>('/api/themes', { name: nameFromFile(css, file.name), css, shared });
     await load();
     return created;
   }
 
   async function remove(id: string) {
-    await api.del(`/api/themes/${id}`);
+    await api.del<void>(`/api/themes/${id}`);
     if (!server.value?.multiUser && localPick.value === id) { localPick.value = null; writeLocal(CHOICE, null); }
     await load();
   }

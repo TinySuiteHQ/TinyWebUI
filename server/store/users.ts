@@ -243,6 +243,11 @@ export class UserStore {
     this.db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, id);
   }
 
+  replacePassword(id: string, previous: string, passwordHash: string): boolean {
+    return this.db.prepare('UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?')
+      .run(passwordHash, id, previous).changes === 1;
+  }
+
   /** Ends every session of the user's except the one making the change. */
   deleteOtherSessions(userId: string, keepTokenHash: string): void {
     this.db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').run(userId, keepTokenHash);

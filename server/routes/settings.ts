@@ -7,7 +7,7 @@ import { actor } from '../access/auth_gate.ts';
 import { FEATURE } from '../../shared/features.ts';
 import type { Route, RouteDeps } from './types.ts';
 import type { McpHub } from '../mcp.ts';
-import type { ConfigReply, ToolBrief } from '../../shared/api.ts';
+import type { ConfigReply, ToolBrief, ModelsReply, ConnectorTestReply } from '../../shared/api.ts';
 
 interface ProviderModel { id: string; name: string | null }
 interface ModelList { supported: boolean; models: ProviderModel[]; error?: string }
@@ -59,7 +59,7 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
       const patch = await readJson(req);
       // Credentials and routing: the sole user or an admin, not any role that
       // was merely granted the settings feature.
-      const secret = Object.keys(patch).filter((k) => SECRET_PATCH_KEYS.has(k));
+      const secret = Object.keys(patch).filter((k) => SECRET_PATCH_KEYS.has(k) || ['toolApproval', 'confirmTools', 'autoApproveTools'].includes(k));
       if (secret.length && !auth.isAdmin) return json(res, 403, { error: `only an admin can change: ${secret.join(', ')}` });
       saveConfig(patch, actor(auth));
       audit('admin.config_changed', { by: auth.userId ?? null });
@@ -75,14 +75,14 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
       // A catalog is the whole list: its labels, never the provider's ids.
       if (isClosed(cfg)) {
         const entries = enabledEntries(cfg).filter((e) => allowed === '*' || allowed.includes(e.id));
-        return json(res, 200, { supported: true, restricted: true, catalog: true, models: entries.map(publicEntry) });
+        return json(res, 200, { supported: true, restricted: true, catalog: true, models: entries.map(publicEntry) } satisfies ModelsReply);
       }
       const all = await listModels();
       if (allowed === '*') return json(res, 200, all);
       // A fixed catalog: only those ids, named from the provider list when
       // it knows them, listed even when it does not.
       const byId = new Map(all.models.map((m) => [m.id, m]));
-      return json(res, 200, { supported: true, restricted: true, models: allowed.map((id) => byId.get(id) || { id, name: null }) });
+      return json(res, 200, { supported: true, restricted: true, models: allowed.map((id) => byId.get(id) || { id, name: null }) } satisfies ModelsReply);
     } },
 
     // "Test connection" for the connector editor. A key typed into the form is
@@ -102,13 +102,13 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
           headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
           signal: AbortSignal.timeout(8000)
         });
-        if (r.status === 401 || r.status === 403) return json(res, 200, { ok: false, error: `${r.status}: the endpoint rejected the key` });
+        if (r.status === 401 || r.status === 403) return json(res, 200, { ok: false, error: `${r.status}: the endpoint rejected the key` } satisfies ConnectorTestReply);
         // Not every OpenAI-compatible server lists models; reachable is the point.
         const list: any = r.ok ? await r.json().catch(() => null) : null;
         const rows = Array.isArray(list?.data) ? list.data : Array.isArray(list?.models) ? list.models : null;
-        return json(res, 200, { ok: r.status < 500, status: r.status, models: rows ? rows.length : null });
+        return json(res, 200, { ok: r.status < 500, status: r.status, models: rows ? rows.length : null } satisfies ConnectorTestReply);
       } catch (err) {
-        return json(res, 200, { ok: false, error: err.message });
+        return json(res, 200, { ok: false, error: err.message } satisfies ConnectorTestReply);
       }
     } },
 
@@ -119,6 +119,7 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
     // Per-tool approval override from the settings panel: 'ask', 'auto', or
     // 'default' to fall back to the global toolApproval mode.
     { method: 'POST', path: /^\/api\/tools\/approval$/, feature: FEATURE.TOOLS, handle: async ({ req, res, auth }) => {
+      if (!auth.isAdmin) return json(res, 403, { error: 'only an admin can change tool approval' });
       const { name, policy } = await readJson(req);
       if (typeof name !== 'string' || !name || !oneOf(policy, ['ask', 'auto', 'default'] as const)) {
         return json(res, 400, { error: 'name and policy (ask | auto | default) are required' });

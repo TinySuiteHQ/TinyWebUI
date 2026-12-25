@@ -56,7 +56,7 @@ async function setPassword() {
   pwMsg.value = '';
   if (pw.value !== pwAgain.value) { pwMsg.value = 'The two passwords do not match.'; return; }
   try {
-    await api.post(`/api/admin/users/${enc(props.user.id)}/password`, { password: pw.value });
+    await api.post<void>(`/api/admin/users/${enc(props.user.id)}/password`, { password: pw.value });
     pwDone.value = `Password set. Let ${props.user.name || props.user.email || 'them'} know the new one; they were signed out.`;
     pw.value = pwAgain.value = '';
     setTimeout(() => { pwOpen.value = false; pwDone.value = ''; }, 6000);

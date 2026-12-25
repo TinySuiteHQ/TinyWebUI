@@ -1,3 +1,4 @@
+import type { DocumentUploadReply } from '../../../shared/api.ts';
 /**
  * Attachments: files picked, dropped or pasted are only staged in the page --
  * nothing is uploaded, extracted or written to the store until the message is
@@ -193,7 +194,7 @@ export const useAttachments = defineStore('attachments', () => {
       const name = stagedName(entry);
       try {
         if (entry.existing) {
-          const data = await api.post(`/api/chats/${chatId}/documents/attach`, { documentId: entry.existing.id }, { signal });
+          const data = await api.post<DocumentUploadReply>(`/api/chats/${chatId}/documents/attach`, { documentId: entry.existing.id }, { signal });
           docs.push(data.document);
           continue;
         }
@@ -206,7 +207,7 @@ export const useAttachments = defineStore('attachments', () => {
         }
         const dataBase64 = await blobToBase64(file);
         // The chat may not exist yet: the upload route creates it, as /api/chat would.
-        const data = await api.post(`/api/chats/${chatId}/documents`, { filename: file.name, mime: file.type, dataBase64 }, { signal });
+        const data = await api.post<DocumentUploadReply>(`/api/chats/${chatId}/documents`, { filename: file.name, mime: file.type, dataBase64 }, { signal });
         docs.push(data.document);
       } catch (err) {
         if (signal?.aborted) break;

@@ -29,7 +29,7 @@ import Icon from '../../ui/Icon.vue';
 import { useChat } from '../../stores/chat.ts';
 import { useConfig } from '../../stores/config.ts';
 
-const props = defineProps<{ turn: Turn, questionSeq: number | null }>();
+const props = defineProps<{ turn: Turn, questionSeq: number | null, question?: UserItem }>();
 const chat = useChat();
 const assistant = useAssistant();
 const config = useConfig();
@@ -38,8 +38,7 @@ const config = useConfig();
 // unless asked for, and a reply can be reacted to and answered.
 const messenger = computed(() => chat.messenger);
 const showWork = computed(() => !messenger.value || assistant.showWork);
-const question = computed(() => chat.model.items.find((i): i is UserItem => i.kind === 'user' && i.seq === props.questionSeq) ?? null);
-const myReaction = computed(() => question.value?.reactions.user);
+const myReaction = computed(() => props.question?.reactions.user);
 function reply() {
   if (props.questionSeq != null) chat.replyTo = { seq: props.questionSeq, to: 'assistant', quote: quoteOf(props.turn.answer) };
 }

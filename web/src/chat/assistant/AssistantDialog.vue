@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ModelsReply } from '../../../../shared/api.ts';
 /**
  * Making or changing an assistant: its face and name, who it is (the
  * prompt), the model it answers with, the tools it may use (out of the
@@ -164,10 +165,10 @@ onMounted(async () => {
     const [found, toolList, models] = await Promise.all([
       props.id ? assistants.detail(props.id) : Promise.resolve(null),
       assistants.tools().catch(() => ({ servers: [], builtins: [] } as AssistantToolsReply)),
-      api.get('/api/models').catch(() => ({ models: [], catalog: false }))
+      api.get<ModelsReply>('/api/models').catch(() => ({ models: [], catalog: false }))
     ]);
     tools.value = toolList;
-    catalog.value = models.catalog ? (models.models || []).map((m: { id: string, name?: string }) => ({ id: m.id, name: m.name || m.id })) : [];
+    catalog.value = models.catalog ? (models.models || []).map((m) => ({ id: m.id, name: m.name || m.id })) : [];
     original.value = found;
     if (found) fill(found.def);
     else form.color = AVATAR_COLORS[1 + Math.floor(Math.random() * (AVATAR_COLORS.length - 1))]!;

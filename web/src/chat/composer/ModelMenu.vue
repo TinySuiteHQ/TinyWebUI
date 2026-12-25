@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ModelsReply } from '../../../../shared/api.ts';
 /**
  * The model chip's menu: how hard the current model thinks, and which model
  * answers. With a chat open the pick is that chat's, from its next turn on;
@@ -20,7 +21,7 @@ const chat = useChat();
 // Catalogs longer than this get a search box.
 const SEARCH_FROM = 8;
 
-type Model = { id: string, name?: string, description?: string };
+type Model = { id: string, name?: string | null, description?: string };
 const models = ref<Model[] | null>(null);
 const supported = ref(true);
 // A configured catalog is closed: labels only, no typing arbitrary ids.
@@ -53,9 +54,9 @@ async function choose(id: string | undefined) {
   emit('close');
   if (!id || id === current.value) return;
   try {
-    if (chat.chatId) await api.post(`/api/chats/${encodeURIComponent(chat.chatId)}/model`, { model: id });
-    else if (session.personal) await api.post('/api/me/prefs', { model: id });
-    else await api.post('/api/config', { model: id });
+    if (chat.chatId) await api.post<void>(`/api/chats/${encodeURIComponent(chat.chatId)}/model`, { model: id });
+    else if (session.personal) await api.post<void>('/api/me/prefs', { model: id });
+    else await api.post<void>('/api/config', { model: id });
   } catch (err) { chat.addError(err.message); return; }
   await config.load();
   await session.loadAccess(); // the new model's capabilities and thinking levels
@@ -75,7 +76,7 @@ onMounted(async () => {
   if (lockedOut.value) return;
   nextTick(() => searchEl.value?.focus());
   try {
-    const out = await api.get('/api/models');
+    const out = await api.get<ModelsReply>('/api/models');
     models.value = out.models || [];
     supported.value = out.supported;
     closed.value = Boolean(out.catalog);

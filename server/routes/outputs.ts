@@ -32,9 +32,8 @@ export function outputRoutes({ store }: Pick<RouteDeps, 'store'>): Route[] {
       else if (RASTER_TYPES.has(meta.mime)) type = meta.mime;
       else if (meta.mime === 'image/svg+xml') { type = meta.mime; res.setHeader('content-security-policy', SVG_POLICY); }
       else type = 'text/plain; charset=utf-8';
-      // An output never changes, so the browser may keep it.
       res.writeHead(200, {
-        'content-type': type, 'content-length': data.length, 'cache-control': 'private, max-age=86400',
+        'content-type': type, 'content-length': data.length, 'cache-control': 'no-store',
         'content-disposition': `${download ? 'attachment' : 'inline'}; ${name}`
       });
       res.end(data);

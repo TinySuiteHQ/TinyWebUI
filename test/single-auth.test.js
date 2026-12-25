@@ -40,5 +40,5 @@ test('local mode opens the workspace with full access and no account management'
 });
 
 test('a legacy single-password config fails closed instead of opening without login', async () => {
-  await assert.rejects(boot({ authMode: 'single', authPassword: hashPassword('correct horse') }), /no longer supported/);
+  await assert.rejects(boot({ authMode: 'single', authPassword: await hashPassword('correct horse') }), /no longer supported/);
 });

@@ -75,8 +75,8 @@ place, `server/assistant/assistant.ts`, from its definition:
 - **Who it is.** Its persona is added to the system prompt.
 - **What it may use.** Only the tools and MCP servers it names, out of what the
   person may use. The harness's own tools always stay.
-- **When it asks.** Its approval preset decides before the workspace's rule.
-  Tiny's, `browse`, reads and moves around pages freely and asks before it
+- **When it asks.** Workspace ask-all, explicit always-ask tools and role requirements apply
+  to every assistant. An assistant's preset sets the other calls. Tiny's preset, `browse`, reads and moves around pages freely and asks before it
   types, chooses or presses keys in one.
 - **What it remembers.** With a memory of its own, per-person MCP servers see it
   as a separate identity of the same person, so its data stays apart.
@@ -304,3 +304,18 @@ not part of `npm test`; run it before shipping a change to the page.
 - **One voice:** sentence case, no capitals or monospace for headings, money
   as money (`$0.0012`). A missing value is shown as `—`, with the reason given
   once in a note, not repeated on every tile.
+
+## Transcript history
+
+The page opens the newest 60 stored turns and requests earlier or later pages
+by message sequence. Pages begin at a question so replay can keep tools,
+reasoning, and replies together. While a run is in progress, the server sends
+the history through the run's starting sequence and the page follows its live
+events. The original chat detail response is available to clients that omit
+pagination parameters.
+
+Each page carries image references. The browser requests bytes as needed
+through the owning chat. The outline and artifact rail read separate metadata.
+Conversation-wide search, shared links, and edit confirmation load the stored
+transcript on demand, with image references. Model context, exports, and backups
+continue to use their existing storage paths.

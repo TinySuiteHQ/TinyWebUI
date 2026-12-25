@@ -1,3 +1,4 @@
+import { readSetupCode } from './access/setup_code.ts';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { Readable, Transform } from 'node:stream';
@@ -197,7 +198,7 @@ const commands: Record<string, Command> = {
    *                       every session of it signed out. Whoever can run
    *                       this on the server already holds the database.
    */
-  users(args, opts) {
+  async users(args, opts) {
     const [sub, externalId] = args;
     const { source, cfg } = loadAll(opts);
     const access = resolveAccess(cfg);
@@ -244,6 +245,10 @@ const commands: Record<string, Command> = {
       out(clear ? `cleared ${externalId}` : `${externalId}: ${JSON.stringify(users[externalId])}`);
       return 0;
     }
+    if (sub === 'setup-code') {
+      out(readSetupCode(source.dbPath(cfg)));
+      return 0;
+    }
     if (sub === 'password') {
       const email = normalizeEmail(externalId);
       if (!email) { process.stderr.write('usage: tinywebui users password <email> [--stdin]\n'); return 1; }
@@ -267,7 +272,7 @@ const commands: Record<string, Command> = {
           process.stderr.write(`error: no local account with that email${local.length ? `; local accounts: ${local.join(', ')}` : ''}\n`);
           return 1;
         }
-        store.users.setPassword(user.id, hashPassword(password));
+        store.users.setPassword(user.id, await hashPassword(password));
         store.users.deleteUserSessions(user.id);
         audit('auth.password_changed', { userId: user.id, by: 'cli' });
         out(args.includes('--stdin') ? `password set for ${user.email}` : `new password for ${user.email}: ${password}`);
@@ -276,7 +281,7 @@ const commands: Record<string, Command> = {
         return 0;
       } finally { store.close(); }
     }
-    process.stderr.write(`error: unknown users command "${sub}" (list, set, password)\n`);
+    process.stderr.write(`error: unknown users command "${sub}" (list, set, password, setup-code)\n`);
     return 1;
   },
 

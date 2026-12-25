@@ -157,7 +157,7 @@ export async function runChat({
   // A thread with an assistant (assistant/assistant.ts): its own approval
   // rule and memory identity, and a last request that turns the work into a
   // short message. null for an ordinary chat.
-  assistant = null,
+  assistant = null, workspaceAll, roleApproval,
   // How many tokens a request to this model may hold, when known (its setting
   // or its endpoint): compaction and the hard window fit under it.
   contextWindow = null, onReady
@@ -165,6 +165,7 @@ export async function runChat({
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
+  workspaceAll?: boolean; roleApproval?: string;
   assistant?: AssistantRun | null; contextWindow?: number | null; onReady?: () => void;
 }): Promise<(AssistantMessage | NewMessage)[]> {
   const maxRounds = roundsOf(cfg);
@@ -287,7 +288,7 @@ export async function runChat({
   // the chat record, so it is the owner the route already authorised and not
   // anything the caller, the browser or the model could name.
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
-  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
+  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, workspaceAll, roleApproval, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
   const saved: { assistant: AssistantMessage; seq: number }[] = [];
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({
     messages: working,

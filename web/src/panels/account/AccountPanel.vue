@@ -34,7 +34,7 @@ async function saveInstructions() {
   busy.value = true;
   msg.value = '';
   try {
-    await api.post('/api/me/prefs', { instructions: instructions.value.trim() || null });
+    await api.post<void>('/api/me/prefs', { instructions: instructions.value.trim() || null });
     await session.loadAccess();
     loadInstructions();
     msg.value = 'saved';
@@ -60,7 +60,7 @@ async function changePassword() {
   if (pw.value.next !== pw.value.confirm) { pwMsg.value = 'The two new passwords do not match.'; return; }
   pwBusy.value = true;
   try {
-    await api.post('/api/me/password', { current: pw.value.current, password: pw.value.next });
+    await api.post<void>('/api/me/password', { current: pw.value.current, password: pw.value.next });
     pw.value = { current: '', next: '', confirm: '' };
     pwMsg.value = 'Password changed. Your other sessions were signed out.';
     pwOk.value = true;

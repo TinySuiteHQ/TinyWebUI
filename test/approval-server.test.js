@@ -120,3 +120,12 @@ test('answering a call that is not waiting is refused', async () => {
   const r = await post(`/api/chats/${chatId}/approve`, { id: 'nope', decision: 'allow' });
   assert.equal(r.status, 409);
 });
+
+test('a mandatory prompt treats always as consent for this call only', async () => {
+  assert.equal((await post('/api/tools/approval', { name: 'toy__echo', policy: 'ask' })).status, 200);
+  const first = await converse('echo hi', 'always');
+  const prompt = first.events.find((event) => event.type === 'approval');
+  assert.equal(prompt?.allowAlways, false);
+  const next = await converse('echo hi', 'deny');
+  assert.ok(next.events.some((event) => event.type === 'approval'));
+});

@@ -1,3 +1,4 @@
+import type { ChatRenameReply, FolderReply, FoldersReply, SearchReply } from '../../../shared/api.ts';
 /**
  * The sidebar's chat list (server-side, newest first), its folders, and the
  * full-text search that swaps in over it.
@@ -40,7 +41,7 @@ export const useChats = defineStore('chats', () => {
     // Many callers (polls, stream ends, edits) overlap; only the newest call
     // may write, or an older list could land last and drop a just-made chat.
     const request = ++requestSeq;
-    const [c, f] = await Promise.allSettled([api.get<ChatListReply>('/api/chats'), api.get('/api/folders')]);
+    const [c, f] = await Promise.allSettled([api.get<ChatListReply>('/api/chats'), api.get<FoldersReply>('/api/folders')]);
     if (request !== requestSeq) return;
     // On failure keep whatever is already on screen rather than blanking it.
     if (c.status === 'fulfilled') {
@@ -63,7 +64,7 @@ export const useChats = defineStore('chats', () => {
     const seq = ++searchSeq;
     if (!q.trim()) { results.value = null; answered.value = q; return; }
     let hits: SearchHit[] = [];
-    try { hits = (await api.get(`/api/search?q=${encodeURIComponent(q)}`)).results || []; } catch { /* the next keystroke retries */ }
+    try { hits = (await api.get<SearchReply>(`/api/search?q=${encodeURIComponent(q)}`)).results || []; } catch { /* the next keystroke retries */ }
     if (seq !== searchSeq) return; // a newer query landed first
     results.value = hits;
     answered.value = q;
@@ -78,12 +79,12 @@ export const useChats = defineStore('chats', () => {
   }
 
   async function markRead(id: string, through: number) {
-    await api.post(`/api/chats/${encodeURIComponent(id)}/read`, { through });
+    await api.post<void>(`/api/chats/${encodeURIComponent(id)}/read`, { through });
   }
 
   /** Creates a folder; returns its name as stored (trimmed, maybe shortened). */
   async function createFolder(name: string, prompt = ''): Promise<string> {
-    const body = await api.post('/api/folders', { name, prompt });
+    const body = await api.post<FolderReply>('/api/folders', { name, prompt });
     // A freshly created folder starts open, so the chats put in it are in view.
     expanded.value.add(body.folder);
     await load();
@@ -92,12 +93,12 @@ export const useChats = defineStore('chats', () => {
 
   /** Makes these the folder's chats: listed ones join, the rest of its chats leave it. */
   async function setFolderChats(name: string, chatIds: string[], expectedIds?: string[]) {
-    await api.patch('/api/folders/chats', { name, chatIds, expectedIds });
+    await api.patch<void>('/api/folders/chats', { name, chatIds, expectedIds });
     await load();
   }
 
   async function renameChat(id: string, title: string): Promise<string> {
-    const body = await api.patch(`/api/chats/${id}`, { title });
+    const body = await api.patch<ChatRenameReply>(`/api/chats/${id}`, { title });
     const row = chats.value.find((c) => c.id === id);
     if (row) row.title = body.title;
     return body.title;
@@ -108,7 +109,7 @@ export const useChats = defineStore('chats', () => {
     const row = chats.value.find((c) => c.id === id);
     const before = row?.pinned_at ?? null;
     if (row) row.pinned_at = pinned ? Date.now() : null;
-    try { await api.patch(`/api/chats/${id}`, { pinned }); } catch (err) {
+    try { await api.patch<void>(`/api/chats/${id}`, { pinned }); } catch (err) {
       if (row) row.pinned_at = before;
       throw err;
     }
@@ -117,14 +118,14 @@ export const useChats = defineStore('chats', () => {
 
   /** Renames a folder (its chats move with it) and sets its instructions. */
   async function saveFolder(name: string, { rename, prompt }: { rename: string, prompt: string }) {
-    const body = await api.patch('/api/folders', { name, rename, prompt });
+    const body = await api.patch<FolderReply>('/api/folders', { name, rename, prompt });
     if (body.folder !== name && expanded.value.delete(name)) expanded.value.add(body.folder);
     await load();
   }
 
   /** Deletes a folder; its chats move to no folder, or with `deleteChats` go with it. */
   async function deleteFolder(name: string, deleteChats: boolean, expectedIds?: string[]) {
-    await api.post('/api/folders/delete', { name, deleteChats, expectedIds });
+    await api.post<void>('/api/folders/delete', { name, deleteChats, expectedIds });
     expanded.value.delete(name);
     await load();
   }

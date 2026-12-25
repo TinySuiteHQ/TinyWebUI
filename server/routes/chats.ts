@@ -1,3 +1,4 @@
+import { isWireMime } from '../files/images.ts';
 import { json, readJson, oneOf, TURN_LIMIT } from '../http.ts';
 import { replyNote, quoteOf, splitReplyNote } from '../../shared/assistant.ts';
 import { LockedError } from '../config/config.ts';
@@ -13,7 +14,7 @@ import type { Route, RouteDeps } from './types.ts';
 import type { ServerResponse } from 'node:http';
 import type { Auth } from '../access/auth_gate.ts';
 import type { Scope } from '../store/scope.ts';
-import type { ChatListReply, ContextReply } from '../../shared/api.ts';
+import type { ChatListReply, ContextReply, ChatDetailReply, ChatQuestionsReply, ChatForkReply, ChatRenameReply, ChatQueueReply, ChatOutlineReply, ChatArtifactsReply } from '../../shared/api.ts';
 
 const MAX_IMAGES = 8;
 
@@ -64,10 +65,32 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
     // can edit and delete without reloading the whole transcript.
     { method: 'GET', path: /^\/api\/chats\/([\w.-]+)\/questions$/, feature: F, handle: ({ res, auth, params: [id] }) => {
       if (!store.chats.get(id, auth.userId)) return noChat(res);
-      return json(res, 200, { seqs: store.messages.questionSeqs(id) });
+      return json(res, 200, { seqs: store.messages.questionSeqs(id) } satisfies ChatQuestionsReply);
     } },
 
     // A question goes with everything after it: the chat ends just before it.
+    { method: 'GET', path: /^\/api\/chats\/([\w.-]+)\/outline$/, feature: F, handle: ({ res, auth, params: [id] }) => {
+      if (!store.chats.get(id, auth.userId)) return noChat(res);
+      return json(res, 200, { questions: store.messages.outline(id) } satisfies ChatOutlineReply);
+    } },
+
+    { method: 'GET', path: /^\/api\/chats\/([\w.-]+)\/artifacts$/, feature: F, handle: ({ res, auth, params: [id] }) => {
+      if (!store.chats.get(id, auth.userId)) return noChat(res);
+      return json(res, 200, {
+        images: store.messages.imageLibrary(auth.userId, -1, id).map(({ messageId, index, mime, filename }) =>
+          ({ messageId, index, mime, ...(filename ? { filename } : {}) })),
+        outputs: store.outputs.library(auth.userId, -1, id)
+      } satisfies ChatArtifactsReply);
+    } },
+
+    { method: 'GET', path: /^\/api\/chats\/([\w.-]+)\/image\/(\d+)\/(\d+)$/, feature: F, handle: ({ res, auth, params: [id, messageId, index] }) => {
+      if (!store.chats.get(id, auth.userId)) return noChat(res);
+      const img = store.messages.image(Number(messageId), Number(index), auth.userId, id);
+      if (!img || !isWireMime(img.mime)) return json(res, 404, { error: 'no such image' });
+      res.writeHead(200, { 'content-type': img.mime, 'content-length': img.data.length });
+      res.end(img.data);
+    } },
+
     { method: 'DELETE', path: /^\/api\/chats\/([\w.-]+)\/questions\/(\d+)$/, feature: F, handle: ({ res, auth, params: [id, seq] }) => {
       if (!question(res, auth.userId, id, seq).ok) return;
       store.chats.truncateFrom(id, Number(seq));
@@ -99,7 +122,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       if (!out) return noChat(res);
       for (const docId of out.documentIds) retrieval.ingest(CORPUS.DOCUMENTS, docId).catch(() => {});
       reindex(out.chat.id);
-      return json(res, 201, { chat: { id: out.chat.id, title: out.chat.title, parent_id: out.chat.parent_id }, documents: out.documentIds.length });
+      return json(res, 201, { chat: { id: out.chat.id, title: out.chat.title, parent_id: out.chat.parent_id }, documents: out.documentIds.length } satisfies ChatForkReply);
     } },
 
     // The answer's text rewritten in place; nothing runs again.
@@ -137,12 +160,35 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       return json(res, 200, { ok: true });
     } },
 
-    { method: 'GET', path: /^\/api\/chats\/([\w.-]+)$/, feature: F, handle: ({ res, auth, params: [id] }) => {
+    { method: 'GET', path: /^\/api\/chats\/([\w.-]+)$/, feature: F, handle: ({ res, auth, params: [id], url }) => {
       const found = store.chats.get(id, auth.userId);
       if (!found) return noChat(res);
       const run = runs.get(found.id);
       const live = run && !run.done;
-      const messages = store.messages.list(found.id).map(toView);
+      const params = url.searchParams;
+      const numberParam = (key: string) => {
+        const raw = params.get(key);
+        return raw === null ? undefined : /^\d+$/.test(raw) ? Number(raw) : NaN;
+      };
+      const limit = numberParam('limit') ?? 60;
+      const before = numberParam('before');
+      const after = numberParam('after');
+      const around = numberParam('around');
+      const cursors = [before, around, after].filter((n) => n !== undefined);
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 120 || cursors.length > 1
+          || cursors.some((n) => !Number.isSafeInteger(n))) return json(res, 400, { error: 'invalid history page' });
+      const end = live ? run.baseBefore : store.messages.nextSeq(found.id);
+      const paged = params.has('limit') || before !== undefined || around !== undefined || after !== undefined;
+      const slice = paged ? store.messages.page(found.id, limit, end, { before, around, after }) : null;
+      const messages = (slice?.messages ?? store.messages.list(found.id, 0, end)).map((row) => {
+        const view = toView(row);
+        if (!(paged || params.get('images') === 'references') || !view.images) return view;
+        return { ...view, images: view.images.flatMap((image, index) => {
+          if (!image || typeof image.mime !== 'string') return [];
+          const { mime, filename } = image;
+          return [{ mime, ...(typeof filename === 'string' ? { filename } : {}), messageId: row.id, index }];
+        }) };
+      });
       return json(res, 200, {
         id: found.id,
         title: found.title,
@@ -154,14 +200,15 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         // Cutting the transcript back to where the turn began lets the client
         // replay the settled part and then play the run's events over the top,
         // instead of rendering the same rounds twice.
-        messages: live ? messages.slice(0, run.baseCount) : messages,
+        messages,
+        ...(slice ? { page: slice.page } : {}),
         running: Boolean(live),
         unreadThrough: store.chats.unread(found.id).through,
         firstUnreadSeq: found.kind ? store.chats.firstUnreadSeq(found.id, auth.userId) : null,
         queued: store.chats.listQueued(found.id),
         tasks: store.chats.visibleTasks(found.id),
         documents: store.documents.list(found.id)
-      });
+      } satisfies ChatDetailReply);
     } },
 
     { method: 'DELETE', path: /^\/api\/chats\/([\w.-]+)$/, feature: F, handle: ({ res, auth, params: [id] }) => {
@@ -180,7 +227,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       if (typeof title === 'string') store.chats.rename(id, title, auth.userId);
       if (typeof pinned === 'boolean') store.chats.pin(id, pinned, auth.userId);
       const row = store.chats.get(id, auth.userId);
-      return json(res, 200, { title: row?.title ?? '', pinned: row?.pinned_at != null });
+      return json(res, 200, { title: row?.title ?? '', pinned: row?.pinned_at != null } satisfies ChatRenameReply);
     } },
 
     { method: 'GET', path: /^\/api\/chats\/([\w.-]+)\/stream$/, feature: F, handle: ({ res, auth, url, params: [id] }) => {
@@ -220,15 +267,28 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
 
       const body = await readJson(req, TURN_LIMIT);
       const { seq, message, documentIds, removeDocumentIds, images } = body;
+      if (runs.isRunning(id)) return json(res, 409, { error: 'that chat is still working; stop it first' });
+      if (!store.chats.get(id, auth.userId)) return noChat(res);
+      const questionSeq = typeof seq === 'number' || (typeof seq === 'string' && /^\d+$/.test(seq)) ? Number(seq) : NaN;
+      if (!Number.isSafeInteger(questionSeq) || questionSeq < 0) return json(res, 400, { error: 'seq must name a question of your own' });
       const refused = refusedFeature(auth, body);
       if (refused) return json(res, 403, { error: 'feature_disabled', feature: refused });
       const text = String(message ?? '').trim();
       if (!text) return json(res, 400, { error: 'message is required' });
-      const target = store.messages.list(id).find((m) => m.seq === Number(seq));
+      const target = store.messages.list(id, questionSeq, questionSeq + 1)[0];
       if (!target || target.role !== 'user') {
         return json(res, 400, { error: 'seq must name a question of your own' });
       }
 
+      const storedImages = toView(target).images ?? [];
+      const kept = Array.isArray(images) ? images.flatMap((img) => {
+        if (typeof img?.mime === 'string' && typeof img?.data === 'string') return [img];
+        if (img?.messageId !== target.id || !Number.isSafeInteger(img.index) || img.index < 0) return [];
+        const image = storedImages[img.index];
+        return image?.data ? [image] : [];
+      }) : [];
+      const model = modelFor(auth.user?.id, auth.role, found);
+      if (kept.length && !takesImages(findEntry(config(), model))) return json(res, 400, { error: NO_IMAGES });
       store.chats.truncateFrom(id, Number(seq));
       // A document is chat-scoped, not part of the message row that just got
       // truncated, so dropping one during edit takes an explicit delete --
@@ -244,9 +304,6 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         const doc = store.documents.get(docId, auth.userId);
         if (doc?.chat_id === id) content += attachmentNote(doc);
       }
-      const kept = Array.isArray(images) ? images.filter((img) => img?.mime && img?.data) : [];
-      const model = modelFor(auth.user?.id, auth.role, found);
-      if (kept.length && !takesImages(findEntry(config(), model))) return json(res, 400, { error: NO_IMAGES });
       store.messages.add(id, { role: 'user', content, ...(kept.length ? { images: kept } : {}) });
 
       // The run is started but not streamed back here. The client reloads the
@@ -267,15 +324,18 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       const run = runs.get(chatId);
       const pending = typeof id === 'string' ? run?.approvals.get(id) : undefined;
       if (!pending) return json(res, 409, { error: 'that call is no longer waiting' });
+      const always = decision === 'always' && pending.allowAlways && auth.isAdmin && auth.features.has(FEATURE.TOOLS);
       run!.approvals.delete(id as string);
-      // "Always" rewrites tool policy, which is the tools feature's to do;
-      // without it, the answer counts as allowing this one call.
-      if (decision === 'always' && auth.features.has(FEATURE.TOOLS)) {
-        // Approval lists set in code cannot be saved to; allow this call only.
-        try { saveConfig(setOverride(config(), pending.name, 'auto'), actor(auth)); }
-        catch (err) { if (!(err instanceof LockedError)) throw err; }
+      if (always) {
+        try {
+          saveConfig(setOverride(config(), pending.name, 'auto'), actor(auth));
+        } catch (err) {
+          pending.resolve('allow');
+          if (!(err instanceof LockedError)) throw err;
+          return json(res, 200, { ok: true });
+        }
       }
-      pending.resolve(decision);
+      pending.resolve(decision === 'always' && !always ? 'allow' : decision);
       return json(res, 200, { ok: true });
     } },
 
@@ -311,7 +371,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       if (run.unattended) return json(res, 409, { error: 'an automation is running in this chat; wait for it to finish' });
       store.chats.addQueued(chatId, { id, kind, content: text });
       runs.announceQueue(chatId);
-      return json(res, 200, { ok: true, items: store.chats.listQueued(chatId) });
+      return json(res, 200, { ok: true, items: store.chats.listQueued(chatId) } satisfies ChatQueueReply);
     } },
 
     { method: 'DELETE', path: /^\/api\/chats\/([\w.-]+)\/queue\/([\w.-]+)$/, feature: F, handle: ({ res, auth, params: [chatId, itemId] }) => {

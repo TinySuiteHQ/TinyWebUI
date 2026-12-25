@@ -2,7 +2,7 @@ import { json, readJson } from '../http.ts';
 import { FEATURE } from '../../shared/features.ts';
 import { USAGE_GROUPS } from '../../shared/api.ts';
 import type { UsageFilter } from '../store/usage.ts';
-import type { SearchHitView, UsageReply } from '../../shared/api.ts';
+import type { SearchHitView, FoldersReply, FolderReply, SearchReply, UsageReply } from '../../shared/api.ts';
 import type { Route, RouteDeps } from './types.ts';
 
 /** The sidebar's search, usage statistics, and folders. */
@@ -22,7 +22,7 @@ export function libraryRoutes({ runs, store }: Pick<RouteDeps, 'runs' | 'store'>
       const results = store.search.chats(q, limit * 2, auth.userId)
         .filter((r) => !runs.isRunning(r.chatId))
         .slice(0, limit);
-      return json(res, 200, { results: results satisfies SearchHitView[] });
+      return json(res, 200, { results: results satisfies SearchHitView[] } satisfies SearchReply);
     } },
 
     // ?model= narrows every figure to one model; adding &provider= to one
@@ -64,7 +64,7 @@ export function libraryRoutes({ runs, store }: Pick<RouteDeps, 'runs' | 'store'>
       json(res, 200, { chats: store.chats.list(-1, auth.userId) }) },
 
     { method: 'GET', path: /^\/api\/folders$/, feature: FEATURE.FOLDERS, handle: ({ res, auth }) =>
-      json(res, 200, { folders: store.chats.listFolders(auth.userId), prompts: store.chats.folderPrompts(auth.userId) }) },
+      json(res, 200, { folders: store.chats.listFolders(auth.userId), prompts: store.chats.folderPrompts(auth.userId) } satisfies FoldersReply) },
 
     { method: 'POST', path: /^\/api\/folders$/, feature: FEATURE.FOLDERS, handle: async ({ req, res, auth }) => {
       const { name, prompt } = await readJson(req);
@@ -72,7 +72,7 @@ export function libraryRoutes({ runs, store }: Pick<RouteDeps, 'runs' | 'store'>
       const created = store.chats.createFolder(name, auth.userId);
       if (!created) return json(res, 400, { error: 'folder name required' });
       if (prompt) store.chats.updateFolder(created, { prompt }, auth.userId);
-      return json(res, 200, { folder: created });
+      return json(res, 200, { folder: created } satisfies FolderReply);
     } },
 
     // Rename a folder (its chats move with it) and/or set its instructions.
@@ -85,7 +85,7 @@ export function libraryRoutes({ runs, store }: Pick<RouteDeps, 'runs' | 'store'>
       const done = store.chats.updateFolder(name, { rename, prompt }, auth.userId);
       if (done === 'missing') return json(res, 404, { error: 'no such folder' });
       if (done === 'taken') return json(res, 409, { error: 'there is already a folder with that name' });
-      return json(res, 200, { folder: done });
+      return json(res, 200, { folder: done } satisfies FolderReply);
     } },
 
     // Which chats a folder holds, set in one go from its dialog: listed chats

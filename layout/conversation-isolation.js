@@ -21,6 +21,14 @@ try {
     store.messages.add(history.id, { role: 'user', content: 'Question ' + turn });
     store.messages.add(history.id, { role: 'assistant', content: 'Answer ' + turn });
   }
+  const { chat: thread } = store.chats.threadFor('tiny', 'Tiny', null);
+  const oldImage = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uUAAAAASUVORK5CYII=';
+  for (let turn = 0; turn < 70; turn++) {
+    store.messages.add(thread.id, { role: 'user', content: 'Assistant question ' + turn,
+      ...(turn === 0 ? { images: [{ filename: 'old.png', mime: 'image/png', data: oldImage }] } : {}) });
+    store.messages.add(thread.id, { role: 'assistant', content: turn === 0
+      ? 'An archived phrase and a [saved link](https://example.org/archived).' : 'Assistant answer ' + turn });
+  }
   store.close();
 
   provider = await layoutProvider();
@@ -181,6 +189,23 @@ try {
   await page.keyboard.press('Escape');
   await themeDialog.waitFor({ state: 'hidden' });
   await page.locator('.theme-preview').getByText('Layout sample', { exact: true }).waitFor();
+
+  await page.goto(base + '/?chat=' + thread.id);
+  await page.locator('#log').getByText('Assistant answer 69', { exact: true }).waitFor();
+  assert.equal(await page.getByText('An archived phrase', { exact: false }).count(), 0);
+  await page.click('#threadMediaBtn');
+  await page.locator('#threadMedia img[src*="/image/"]').waitFor();
+  await page.locator('#threadMedia .side-tab', { hasText: 'Links' }).click();
+  await page.locator('#threadMedia').getByText('saved link', { exact: true }).waitFor();
+  await page.locator('#threadMedia').getByRole('button', { name: 'Close', exact: true }).click();
+  await page.click('#threadSearchBtn');
+  await page.getByRole('searchbox', { name: 'Find in conversation' }).fill('archived phrase');
+  await page.locator('#threadSearch li button').first().click();
+  await page.locator('#log').getByText('An archived phrase', { exact: false }).waitFor();
+  await page.getByRole('button', { name: 'Newer messages', exact: true }).click();
+  await page.locator('#log').getByText('Assistant answer 60', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Newer messages', exact: true }).click();
+  await page.locator('#log').getByText('Assistant answer 69', { exact: true }).waitFor();
 
   console.log('Conversation, branch, settings, and theme checks passed');
 } finally {

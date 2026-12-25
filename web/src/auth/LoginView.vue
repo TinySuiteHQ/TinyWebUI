@@ -20,6 +20,7 @@ const me = useSession().me;
 const invite = new URLSearchParams(location.search).get('invite');
 if (invite) history.replaceState(null, '', location.pathname);
 
+const setupCode = ref('');
 const mode = ref<Mode>(me.needsSetup && !invite ? 'setup' : invite ? 'join' : 'signin');
 const email = ref('');
 const password = ref('');
@@ -46,7 +47,7 @@ function switchMode() {
   password.value = confirm.value = '';
 }
 
-const signIn = () => api.post('/api/auth/login', { email: email.value, password: password.value });
+const signIn = () => api.post<void>('/api/auth/login', { email: email.value, password: password.value });
 
 async function submit() {
   msg.value = '';
@@ -58,11 +59,11 @@ async function submit() {
   const account = { email: email.value, password: password.value };
   busy.value = true;
   try {
-    if (mode.value === 'setup') await api.post('/api/auth/setup', account);
-    else if (mode.value === 'join') await api.post('/api/auth/accept-invite', { ...account, token: invite });
+    if (mode.value === 'setup') await api.post<void>('/api/auth/setup', { ...account, ...(me.setupCodeRequired ? { setupCode: setupCode.value } : {}) });
+    else if (mode.value === 'join') await api.post<void>('/api/auth/accept-invite', { ...account, token: invite });
     else if (mode.value === 'signin') await signIn();
     else {
-      await api.post('/api/auth/request-access', { ...account, note: note.value.trim() || null });
+      await api.post<void>('/api/auth/request-access', { ...account, note: note.value.trim() || null });
       // Straight into the waiting room. The server says "sent" even for an
       // address that already has an account; then this sign-in fails, and the
       // page says no more than that the request went out.
@@ -90,6 +91,11 @@ onMounted(() => emailEl.value?.focus());
       <img class="login-logo" src="/favicon.svg" alt="" aria-hidden="true">
       <h2>{{ TEXT[mode].title }}</h2>
       <div v-if="TEXT[mode].help" class="usage">{{ TEXT[mode].help }}</div>
+      <template v-if="mode === 'setup' && me.setupCodeRequired">
+        <label for="loginSetupCode">Setup code</label>
+        <input id="loginSetupCode" v-model="setupCode" type="password" autocomplete="off" required>
+        <small class="login-rule">Get the code from the server with <code>tinywebui users setup-code</code>.</small>
+      </template>
       <label for="loginEmail">Email</label>
       <input id="loginEmail" ref="emailEl" v-model="email" type="email" autocomplete="email" required>
       <label for="loginPassword">Password</label>

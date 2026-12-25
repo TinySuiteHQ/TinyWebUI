@@ -50,6 +50,15 @@ export function approvalFor(cfg: ApprovalConfig, hub: ToolFacts | null | undefin
   return hub?.isReadOnly?.(name, args) ? 'auto' : 'ask';
 }
 
+/** Workspace requirements that an assistant or an individual approval cannot relax. */
+export function mandatoryApproval(cfg: ApprovalConfig, hub: ToolFacts, name: string, args: unknown, workspaceAll: boolean, roleApproval?: string): boolean {
+  if (hub.isLocal?.(name)) {
+    return Boolean(hub.isGated?.(name, args) && !(cfg.autoApproveTools || []).includes(name));
+  }
+  return (cfg.confirmTools || []).includes(name) || workspaceAll || roleApproval === 'all'
+    || (roleApproval === 'writes' && !hub.isReadOnly?.(name, args));
+}
+
 /** The per-tool override the MCP page shows: 'ask', 'auto' or 'default'. */
 export function overrideFor(cfg: ApprovalConfig, name: string): 'ask' | 'auto' | 'default' {
   if ((cfg.confirmTools || []).includes(name)) return 'ask';

@@ -67,7 +67,7 @@ test('the first local account is the approved admin', async () => {
   const stored = db.prepare('SELECT password_hash FROM users WHERE email = ?').get('owner@example.com').password_hash;
   assert.equal(db.prepare('SELECT 1 FROM users WHERE id = ?').get('owner'), undefined);
   db.close();
-  assert.match(stored, /^scrypt\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
+  assert.match(stored, /^scrypt-v2\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
   assert.ok(!stored.includes('owner password'));
 });
 

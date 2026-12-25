@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DocumentLibraryReply } from '../../../../shared/api.ts';
 /**
  * "Attach from earlier chats": a picker over every file already sent, so one
  * used once can be used again without finding it on disk. Documents and
@@ -75,7 +76,7 @@ async function attach() {
 
 onMounted(async () => {
   const [d, i] = await Promise.allSettled([
-    session.can(FEATURE.ATTACHMENTS) ? api.get('/api/documents') : Promise.resolve({ documents: [] }),
+    session.can(FEATURE.ATTACHMENTS) ? api.get<DocumentLibraryReply>('/api/documents') : Promise.resolve({ documents: [] }),
     session.can(FEATURE.IMAGES) ? api.get<ImagesReply>('/api/images') : Promise.resolve<ImagesReply>({ images: [] })
   ]);
   if (d.status === 'rejected' && i.status === 'rejected') {

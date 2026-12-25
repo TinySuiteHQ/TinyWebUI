@@ -7,7 +7,7 @@
  * dropped or added there go along only when it is resubmitted.
  */
 import { computed, nextTick, ref } from 'vue';
-import { isUploading, retryPayload, wireImage, type UserItem, type Img } from '../../model/turn_model.ts';
+import { imageSource, isUploading, retryPayload, wireImage, type UserItem, type Img } from '../../model/turn_model.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useViewer, type ViewItem } from '../../stores/viewer.ts';
 import Icon from '../../ui/Icon.vue';
@@ -37,7 +37,7 @@ const area = ref<HTMLTextAreaElement>();
 const bar = ref<InstanceType<typeof ComposerBar>>();
 const copied = ref(false);
 
-const src = (img: Img) => `data:${img.mime};base64,${img.dataBase64 ?? img.data}`;
+const src = (img: Img) => imageSource(img, chat.chatId);
 const rows = computed(() => Math.min(12, text.value.split('\n').length + 1));
 // Opens in the app's viewer, stepping through this message's other files.
 const viewer = useViewer();
