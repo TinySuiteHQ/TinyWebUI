@@ -15,7 +15,7 @@
 //   --state files      only states whose name contains this (repeatable)
 import assert from 'node:assert/strict';
 import { layoutProvider } from './provider.js';
-import { mkdtempSync, mkdirSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -121,10 +121,17 @@ async function startApp() {
   const dir = mkdtempSync(join(tmpdir(), 'tinywebui-layout-'));
   const dbPath = join(dir, 'chats.db');
   await seed(dbPath);
+  // In a file, not in code: only then does the MCP page offer to change them.
+  const mcpFile = join(dir, 'mcp.json');
+  writeFileSync(mcpFile, JSON.stringify({ mcpServers: {
+    toy: { command: process.execPath, args: [join(REPO, 'test-fixtures', 'toy-mcp-server.mjs')], env: { TOY_URL: 'https://toy.example', TOY_TOKEN: 'a-literal-secret' } },
+    'an-unreachable-server-with-a-long': { url: 'http://127.0.0.1:9/mcp', headers: { Authorization: 'Bearer literal' } },
+    resting: { url: 'https://example.test/mcp', disabled: true }
+  } }));
   const { start } = await import('../server/server.ts');
   const provider = await layoutProvider();
   const srv = await start({
-    port: 0, host: '127.0.0.1', configFile: false, mcpServers: {}, dbPath,
+    port: 0, host: '127.0.0.1', configFile: false, mcpFile, dbPath,
     config: {
       authMode: 'local', baseUrl: provider.url, apiKey: 'k', model: 'layout-model',
       // A config given in code is read-only, so the model is fixed and the chip
@@ -372,6 +379,39 @@ const STATES = [
     }
   },
   { name: 'mcp', run: async (page, shape) => { await openSidebarItem(page, shape, '#toggle-mcp'); return true; } },
+  { name: 'mcp, server menu', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#toggle-mcp');
+    await page.locator('.server-menu button').last().click();
+    await page.waitForSelector('.server-menu-pop');
+    return true;
+  } },
+  { name: 'mcp, add server dialog', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#toggle-mcp');
+    await page.click('#addServer');
+    await page.fill('#serverName', 'mealie');
+    await page.fill('#serverCommand', 'no-such-program');
+    await page.getByRole('button', { name: '+ Add argument' }).click();
+    await page.getByLabel('Argument 1', { exact: true }).fill('@example/a-package-with-a-rather-long-name-for-one-row');
+    await page.getByRole('button', { name: '+ Add variable' }).click();
+    await page.getByRole('button', { name: 'Test connection' }).click();
+    await page.waitForSelector('.server-test');
+    return true;
+  } },
+  { name: 'mcp, edit remote server dialog', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#toggle-mcp');
+    await page.getByRole('button', { name: 'an-unreachable-server-with-a-long: more' }).click();
+    await page.getByText('Edit connection').click();
+    await page.waitForSelector('#serverUrl');
+    await page.getByText('Advanced settings').click();
+    await page.locator('#serverIcons').scrollIntoViewIfNeeded();
+    return true;
+  } },
+  { name: 'mcp, json', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#toggle-mcp');
+    await page.click('#editMcpJson');
+    await page.waitForSelector('#mcpText');
+    return true;
+  } },
   { name: 'assistants', run: async (page, shape) => { await openSidebarItem(page, shape, '#open-assistants'); return true; } },
   {
     name: 'assistant thread',
