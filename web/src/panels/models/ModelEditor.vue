@@ -155,26 +155,26 @@ function togglePick(v: string, on: boolean) {
     </section>
 
     <section v-if="model.tools" class="set-group">
-      <header><h3>MCP servers</h3><p>Choose which servers this model can use. Fewer mean a shorter prompt and fewer tools to pick wrongly from.</p></header>
+      <header><h3>MCP servers</h3><p>Fewer servers keep the prompt short.</p></header>
       <div class="choice-list" role="radiogroup" aria-label="MCP servers this model can use">
         <label class="choice">
           <input type="radio" :name="fid('mcp')" :checked="scope === 'all'" :disabled="locked" @change="setScope('all')">
-          <span><b>All servers</b><small>Includes servers added in the future.</small></span>
+          <span><b>All servers</b><small>Including any added later.</small></span>
         </label>
         <label class="choice">
           <!-- Which servers there are is what it starts from. -->
           <input type="radio" :name="fid('mcp')" :checked="scope === 'some'" :disabled="locked || (!config.tools && scope === 'all')" @change="setScope('some')">
-          <span><b>Selected servers</b><small>{{ config.toolsError || 'Only the ones you pick.' }}</small></span>
+          <span><b>Selected servers</b><small v-if="config.toolsError">{{ config.toolsError }}</small></span>
         </label>
         <div v-if="scope === 'some'" class="choice-more">
           <MultiPick :model-value="model.mcpServers ?? []" :options="servers" :disabled="locked" :complete="Boolean(config.tools)"
                      label="Servers this model can use" placeholder="Search servers…" missing="Not among the MCP servers now"
                      @update:model-value="model.mcpServers = $event" />
-          <small v-if="!model.mcpServers?.length">Nothing picked yet: saved like this, it has only built-in tools.</small>
+          <small v-if="!model.mcpServers?.length">Nothing picked yet, so only built-in tools.</small>
         </div>
         <label class="choice">
           <input type="radio" :name="fid('mcp')" :checked="scope === 'none'" :disabled="locked" @change="setScope('none')">
-          <span><b>None</b><small>Only built-in tools are available.</small></span>
+          <span><b>None</b><small>Built-in tools only.</small></span>
         </label>
       </div>
     </section>
