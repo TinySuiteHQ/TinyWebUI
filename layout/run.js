@@ -512,12 +512,32 @@ const STATES = [
       await servers.scrollIntoViewIfNeeded();
       assert.match(await servers.innerText(), /a-server-with-a-name/);
       // The drawn track once lay over its checkbox and swallowed the click.
-      const lands = await servers.locator('.set-switch').first().evaluate((el) => {
+      const lands = await page.locator('#settingsDialog .set-switch').first().evaluate((el) => {
         el.scrollIntoView({ block: 'center' });
         const { left, top, width, height } = el.getBoundingClientRect();
         return document.elementFromPoint(left + width / 2, top + height / 2)?.tagName;
       });
       assert.equal(lands, 'INPUT', 'a click on a settings switch reaches its checkbox');
+      await servers.scrollIntoViewIfNeeded();
+      return true;
+    }
+  },
+  {
+    name: 'server picker in an assistant dialog',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.click('#newAssistant');
+      await page.waitForSelector('dialog[open] .assistant-fields');
+      await page.getByText('Tools and permissions', { exact: true }).click();
+      await page.locator('dialog[open] .assistant-tools-mode input[type=radio]').nth(1).check();
+      await page.locator('dialog[open] .pick-open').click();
+      await page.waitForSelector('dialog[open] .pick-menu');
+      // Escape closes the menu alone, not the dialog it is in.
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.pick-menu').count(), 0);
+      assert.equal(await page.locator('dialog[open] .assistant-fields').count(), 1);
+      await page.locator('dialog[open] .pick-open').click();
+      await page.waitForSelector('dialog[open] .pick-menu');
       return true;
     }
   },
