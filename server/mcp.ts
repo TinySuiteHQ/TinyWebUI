@@ -266,6 +266,7 @@ export class McpHub {
   served: Map<string, Promise<Served>>;
   retries: Map<string, Retry>;
   attaching: Map<string, Promise<boolean>>;
+  opening: Map<Client, string>;
   retryDelay: { first: number; max: number };
 
   /**
@@ -327,6 +328,9 @@ export class McpHub {
     // tried next; and connects under way, so a retry never runs twice at once.
     this.retries = new Map();
     this.attaching = new Map();
+    // Connections still being made -> their server, so that giving up on one
+    // also stops the process it started.
+    this.opening = new Map();
     this.retryDelay = { first: RETRY_FIRST_MS, max: RETRY_MAX_MS };
   }
 
@@ -351,20 +355,69 @@ export class McpHub {
 
   async connect(): Promise<this> {
     // Sorted so the tool block handed to the model is byte-identical run to run.
-    for (const name of Object.keys(this.servers).sort()) {
-      const spec = this.servers[name];
-      if (spec.disabled) continue;
-      // Fail closed: a server meant to see each user separately is not
-      // connected at all rather than connected as one shared caller.
-      const problems = this.problems(name, spec);
-      if (problems.length) {
-        this.errors.push(`${name}: ${problems.join('; ')}`);
-        log.error(`${name} not connected: ${problems.join('; ')}`);
-        continue;
-      }
-      await this.retry(name);
-    }
+    for (const name of Object.keys(this.servers).sort()) await this.connectOne(name);
     return this;
+  }
+
+  async connectOne(name: string): Promise<void> {
+    const spec = this.servers[name];
+    if (!spec || spec.disabled) return;
+    // Fail closed: a server meant to see each user separately is not
+    // connected at all rather than connected as one shared caller.
+    const problems = this.problems(name, spec);
+    if (problems.length) {
+      this.errors.push(`${name}: ${problems.join('; ')}`);
+      log.error(`${name} not connected: ${problems.join('; ')}`);
+      return;
+    }
+    await this.retry(name);
+  }
+
+  /**
+   * Follows a changed mcp.json: only the servers whose entry changed are
+   * reconnected, and those that are down are tried again. The rest keep their
+   * connections, their processes and whatever call they are in the middle of.
+   * `also` names servers to reconnect though nothing about them changed.
+   */
+  async update(servers: McpServers, also: string[] = []): Promise<void> {
+    const next: McpServers = Object.fromEntries(Object.entries(servers).map(([name, spec]) => [name, withCurrentFloor(spec)]));
+    const changed = [...new Set([...Object.keys(this.servers), ...Object.keys(next)])].sort()
+      .filter((name) => also.includes(name) || JSON.stringify(this.servers[name]) !== JSON.stringify(next[name]));
+    const old = this.servers;
+    // An unchanged entry keeps its object: a connect under way recognises it (current()).
+    this.servers = Object.fromEntries(Object.entries(next).map(([name, spec]) => [name, changed.includes(name) ? spec : old[name]]));
+    await Promise.all(changed.map((name) => this.detach(name)));
+    for (const name of Object.keys(this.servers).sort()) {
+      if (changed.includes(name) || !this.clients.has(name)) {
+        this.errors = this.errors.filter((e) => !e.startsWith(`${name}: `));
+        await this.connectOne(name);
+      }
+    }
+  }
+
+  /** Whether `spec` is still this server's configuration: a slow connect can outlive it. */
+  current(name: string, spec: McpServerSpec): boolean {
+    return this.servers[name] === spec;
+  }
+
+  /** Forgets one server: its connections, its process, its tools and its errors. */
+  async detach(name: string): Promise<void> {
+    const state = this.retries.get(name);
+    if (state?.timer) clearTimeout(state.timer);
+    const client = this.clients.get(name);
+    const pool = this.pools.get(name);
+    const served = this.served.get(name);
+    for (const map of [this.retries, this.clients, this.pools, this.served, this.attaching, this.reconnecting, this.manifests, this.install]) map.delete(name);
+    this.dead.delete(name);
+    this.errors = this.errors.filter((e) => !e.startsWith(`${name}: `));
+    const gone = new Set([...this.routes].filter(([, route]) => route.server === name).map(([flat]) => flat));
+    this.tools = this.tools.filter((t) => !gone.has(t.function.name));
+    for (const flat of gone) { this.routes.delete(flat); this.readOnly.delete(flat); this.idempotent.delete(flat); }
+    for (const [opening, server] of this.opening) if (server === name) quietClose(Promise.resolve(opening));
+    for (const entry of pool?.values() ?? []) quietClose(entry.client);
+    try { await client?.close(); } catch { /* already gone */ }
+    // One still starting is stopped once it is up; nobody waits for that.
+    served?.then((s) => s.stop()).catch(() => { /* it never started */ });
   }
 
   /** Why a server's configuration keeps it from being connected at all; retrying cannot help. */
@@ -389,11 +442,12 @@ export class McpHub {
     const state = this.retries.get(name);
     if (state?.timer) clearTimeout(state.timer);
     if (state) Object.assign(state, { timer: null, nextAt: null });
-    const run = (async () => {
+    const run: Promise<boolean> = (async () => {
       try {
         await this.attach(name, spec);
       } catch (err) {
-        this.failed(name, spec, err);
+        // Changed or removed while it connected: its new entry has a connect of its own.
+        if (this.current(name, spec)) this.failed(name, spec, err);
         return false;
       }
       if (this.closing) {
@@ -406,7 +460,7 @@ export class McpHub {
       if (state) log.info(`${name} connected after ${state.attempts} failed attempt${state.attempts === 1 ? '' : 's'}`);
       this.retries.delete(name);
       return true;
-    })().finally(() => this.attaching.delete(name));
+    })().finally(() => { if (this.attaching.get(name) === run) this.attaching.delete(name); });
     this.attaching.set(name, run);
     return run;
   }
@@ -422,9 +476,10 @@ export class McpHub {
     try {
       await this.discoverManagement(name, client);
       ({ tools } = await client.listTools());
+      if (!this.current(name, spec)) throw new Error('its configuration changed while it connected');
     } catch (err) {
       // Connected without its tools is not connected: drop it, so a retry starts clean.
-      this.clients.delete(name);
+      if (this.clients.get(name) === client) this.clients.delete(name);
       quietClose(Promise.resolve(client));
       throw err;
     }
@@ -487,6 +542,10 @@ export class McpHub {
    */
   async open(name: string, spec: McpServerSpec): Promise<Client> {
     const client = await this.connectClient(name, spec, spec.identity ? DISCOVERY_PRINCIPAL : null, true);
+    if (!this.current(name, spec)) {
+      quietClose(Promise.resolve(client));
+      throw new Error('its configuration changed while it connected');
+    }
     client.onclose = () => { if (!this.closing && this.clients.get(name) === client) this.dead.add(name); };
     this.clients.set(name, client);
     this.dead.delete(name);
@@ -512,7 +571,8 @@ export class McpHub {
     // download, a bad import) says why only on stderr, while the SDK reports
     // just "Connection closed".
     if (transport instanceof StdioClientTransport) this.pipeStderr(name, transport.stderr);
-    await client.connect(transport);
+    this.opening.set(client, name);
+    try { await client.connect(transport); } finally { this.opening.delete(client); }
     return client;
   }
 
@@ -558,7 +618,7 @@ export class McpHub {
     try {
       const { resources } = await client.listResources(undefined, { timeout: MANAGE_TIMEOUT_MS });
       const manifest = resources.find((r) => r.mimeType === MANIFEST_MIME);
-      if (manifest) this.manifests.set(name, manifest.uri);
+      if (manifest && this.clients.get(name) === client) this.manifests.set(name, manifest.uri);
     } catch (err) {
       // Not a reason to drop the server: its tools still work without a page.
       log.warn(`${name}: could not list resources (${err.message})`);
@@ -713,10 +773,10 @@ export class McpHub {
     let pending = this.reconnecting.get(name);
     if (!pending) {
       const old = this.clients.get(name);
-      pending = (async () => {
+      const started = pending = (async () => {
         try { await old?.close(); } catch { /* already gone */ }
         return this.open(name, this.servers[name]);
-      })().finally(() => this.reconnecting.delete(name));
+      })().finally(() => { if (this.reconnecting.get(name) === started) this.reconnecting.delete(name); });
       this.reconnecting.set(name, pending);
     }
     return pending;
@@ -994,6 +1054,7 @@ export class McpHub {
     if (this.sweeper) clearInterval(this.sweeper);
     this.sweeper = null;
     for (const state of this.retries.values()) if (state.timer) clearTimeout(state.timer);
+    for (const client of this.opening.keys()) quietClose(Promise.resolve(client));
     for (const client of this.clients.values()) {
       try { await client.close(); } catch { /* shutting down anyway */ }
     }
