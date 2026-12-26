@@ -37,7 +37,8 @@ server/
   retrieval/     hybrid search engine (BM25 + embeddings, RRF) over any registered corpus
   access/        who is asking (auth_gate.ts), sessions/passwords (auth.ts), roles (policy.ts)
   config/        config loading/saving and the Config type (config.ts), model catalog,
-                 tool-approval rules
+                 tool-approval rules, mcp_edit.ts (one server's entry in mcp.json checked,
+                 changed and masked, for the MCP page and manage_mcp alike)
   automations/   scheduled runs: automation.ts (tool + cron), scheduler.ts
   assistant/     assistants, the personas people talk to in a messenger thread each:
                  assistant.ts (resolving one for a run: prompt, tools, approval preset,
@@ -46,11 +47,14 @@ server/
   files/         turning uploads into text or wire-safe images
   transfer/      export and import: backup.ts (the backup file, its checks, import that
                  never overwrites), markdown.ts (a chat as a readable transcript)
-  mcp.ts         MCP client hub; mcp_serve.ts starts local servers over HTTP (serve);
+  mcp.ts         MCP client hub (update() reconnects only the servers that changed);
+                 mcp_serve.ts starts local servers over HTTP (serve); mcp_test.ts tries a
+                 server without saving it;
                  log.ts; audit.ts; cli.ts
 bin/tinywebui.ts the CLI entry
 shared/          imported by the server and the page (events, features, usage, origins,
-                 settings value lists, attachment_note, declined, api: typed reply shapes);
+                 settings value lists, tool_prefs: what a chat leaves out, attachment_note, declined,
+                 api: typed reply shapes);
                  imports nothing
 web/             the page: Vue 3 + TS, built by Vite (vite.config.ts) into dist/
   src/main.ts    creates the app
@@ -68,7 +72,7 @@ web/             the page: Vue 3 + TS, built by Vite (vite.config.ts) into dist/
   src/stores/    Pinia: session (who, can()), config, chats (sidebar), chat (the open chat,
                  its run, queue, held input), attachments, panels (PANEL), ui, theme, admin,
                  viewer (the file open in the in-app viewer), context (how full the open
-                 chat's context is)
+                 chat's context is), tools (what the open chat may use and leaves out)
   src/chat/      ChatView.vue (the chat screen), Markdown.vue (also used by panels), and
                  sidebar/ (chat list with forks under their originals, folders and their
                  instructions (FolderDialog), account menu),
@@ -85,7 +89,7 @@ web/             the page: Vue 3 + TS, built by Vite (vite.config.ts) into dist/
                  SettingsHead (title, status) and SaveBar (the one Save, shown while unsaved)
   src/auth/      sign-in and the waiting room
   src/ui/        app-agnostic widgets: Icon, Modal (given a title, the small dialogs' card),
-                 Popover, Switch
+                 Popover, Switch, MultiPick (several from a searchable list), use_menu.ts
   src/styles/    base.css (tokens, layout, panels), chat.css (the transcript)
   public/        copied into dist/ as is: favicon, icons, themes/ (see its README)
 test/            node:test suites; evals/ model-behaviour evals (costs API calls)
@@ -104,6 +108,8 @@ layout/          the page at real sizes in Chrome (npm run test:layout); outside
 - **Text the server writes and the page recognises** (an attachment note, a declined call): one module in `shared/` that both writes and matches it, never a copy of the wording on either side.
 - **New built-in tool:** a file in `server/tools/` exporting `xToolDef(): ToolDef` and `callX(args, deps)` (the contract is `tools/types.ts`), registered in `connectHub()` in `server.ts`, and its name added to `RESERVED` in `mcp.ts`.
 - **Something the config file can declare** (themes, assistants, automations): `config/declared.ts` checks the entries and makes the rows follow the file (`syncDeclared()`, at start, on reload and each minute). Those rows are marked `config` (`CONFIG_OWNED`, `AUTOMATION_SOURCE.CONFIG`) and reach the page as `fromConfig`: every way to change one must refuse it. Nothing the page can set up for the whole deployment may be out of the files' reach.
+- **Anything that decides which tools a turn gets:** `turnSetup()` in `chat/runs.ts`, the one place the model's servers, the role, the assistant and the chat's own choices are applied. The request, the MCP instructions, the context meter, the tools route and the check before a call runs all read its answer; never filter in one of them alone. The composer changes only the open chat (`stores/tools.ts`); what everyone gets is changed on the MCP page.
+- **Changing a server in `mcp.json`:** through `config/mcp_edit.ts`, which keeps the fields it does not know, masks credentials on the way out and puts them back on the way in, then `applyServers()` in `server.ts`, which has the hub reconnect only what changed. In `routes/mcp.ts` every write goes through `save()` (revision, checks, audit).
 - **New stream event:** add it to `shared/events.ts` and handle it in `HANDLERS` in `web/src/model/turn_model.ts` (typed against every event, so it will not compile until handled), with a case in `test/turn-model.test.ts` if it changes what is drawn. A stored history must replay to the same model as the live stream (`historyToEvents`).
 - **New page code:** state that more than one component reads goes in a store (`web/src/stores/`), loaded by an action; components read the store and call its actions. Imports go one way: `app/` → `panels/` → `chat/` → `stores/` → `model/`, `core/` → `shared/`, `ui/` imports nothing of the app, and `model/` (the transcript reducer) imports only `shared/` (no Vue, no DOM). Stores do nothing on import: their `init()` is called from `app/AppShell.vue`. `test/page-structure.test.js` enforces this. The one store outside `stores/` is the settings draft's (`panels/settings/draft_store.ts`): it is built on `draft.ts`, which `stores/` may not import.
 - **New panel:** a folder `web/src/panels/<name>/` whose `<Name>Panel.vue` root is `<section :id="name" :class="{ open: isOpen }">` (a full-column page in `main` is also `container-type: inline-size`, as `#files`/`#mcp` are), using `usePanel(PANEL.X, hooks)`; add the name to `PANEL` in `stores/panels.ts`. Anything that configures the app is a settings section: add it to `SETTINGS_SECTIONS` there, with its group (`you` for what is the person's own, `workspace` for what runs the place) and when it is visible; that is its place in the dialog's rail. Give it a loader in `LOADERS` (`app/lazy.ts`, typed against every `PANEL`, so a new one will not compile without it) and add its name to `SECTIONS` in `app/SettingsDialog.vue`, with `class="set-panel"` on its root. A panel mounts on its first open, after the open: do its loading in `onOpen` (the store calls it for a panel that registers late), not at import or as a side effect of mounting hidden. A page edits the shared settings draft through `useSettingsDraft()` (and joins `DRAFT_PANELS`) or saves on its own; never both for the same key. Only a page about the person's own content or their connected tools (Files, MCP) goes in the main column, in `app/AppShell.vue` (through `LAZY`, as those two are) with a nav item in `chat/sidebar/Sidebar.vue`; keep the sidebar otherwise about chats. Open or close a panel only through the panels store.
