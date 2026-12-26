@@ -145,3 +145,28 @@ test('users password is the break glass: a new password for a local account, eve
     assert.doesNotMatch(go('chosen again here\n', 'owner@example.com', '--stdin').out, /chosen again here/, 'a password from stdin is never echoed');
   } finally { rmSync(local, { recursive: true, force: true }); }
 });
+
+// Through the real entry point: runCli knew `assistants` while bin/ refused it as unknown.
+test('assistants create, list, export and delete run from the command line', () => {
+  const local = mkdtempSync(join(tmpdir(), 'tinywebui-cli-assistants-'));
+  writeFileSync(join(local, 'tinywebui.config.json'), '{ "authMode": "multiuser" }\n');
+  writeFileSync(join(local, 'mcp.json'), '{ "mcpServers": {} }\n');
+  const file = join(local, 'chef.assistant.json');
+  writeFileSync(file, JSON.stringify({ format: 'tinywebui.assistant', version: 1, name: 'Chef', prompt: 'You are a chef.' }));
+  const go = (...args) => {
+    const env = { ...process.env, TINYWEBUI_DB: join(local, 'tinywebui.db') };
+    delete env.TINYWEBUI_CONFIG; delete env.TINYWEBUI_MCP;
+    const r = spawnSync(process.execPath, [BIN, 'assistants', ...args], { cwd: local, env, encoding: 'utf8' });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+  try {
+    const made = go('create', file, '--shared');
+    assert.equal(made.code, 0, made.err);
+    // The id from list: create's stdout also carries the audit line.
+    const { id, shared } = JSON.parse(go('list').out).find((a) => a.name === 'Chef');
+    assert.equal(shared, true);
+    assert.equal(JSON.parse(go('export', id).out).prompt, 'You are a chef.');
+    assert.equal(go('delete', id).code, 0);
+    assert.ok(!JSON.parse(go('list').out).some((a) => a.id === id));
+  } finally { rmSync(local, { recursive: true, force: true }); }
+});
