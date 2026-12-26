@@ -27,7 +27,7 @@ const dir = mkdtempSync(join(tmpdir(), 'tinywebui-folders-'));
 const { start } = await import('../server/server.ts');
 const srv = await start({
   port: 0, host: '127.0.0.1', configFile: false, mcpServers: {}, dbPath: join(dir, 'chats.db'),
-  config: { authMode: 'local', baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'k', model: 'fake-model', systemPrompt: 'BASE PROMPT', retrieval: { mode: 'lexical' } }
+  config: { authMode: 'local', baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'k', model: 'fake-model', systemPrompt: 'BASE PROMPT', autoTitle: false, retrieval: { mode: 'lexical' } }
 });
 test.after(async () => { await srv.shutdown(); fake.close(); });
 const base = `http://127.0.0.1:${srv.address().port}`;

@@ -16,6 +16,9 @@ export const useUi = defineStore('ui', () => {
   const collapsed = ref(saved);
   /** What the sidebar lists: the chats, or the assistants (a messenger's conversations). */
   const sideView = ref<'chats' | 'assistants'>('chats');
+  /** An assistant thread's media, files and links, open beside it (ThreadMedia). */
+  const threadInfo = ref(false);
+  const threadSearch = ref(false);
 
   function init() {
     // A resize can move an open drawer onto the desktop layout (or back):
@@ -31,5 +34,5 @@ export const useUi = defineStore('ui', () => {
   const toggleMenu = () => (narrow.value ? (drawerOpen.value = !drawerOpen.value) : setCollapsed(!collapsed.value));
   const closeDrawer = () => { drawerOpen.value = false; };
 
-  return { narrow, drawerOpen, collapsed, sideView, init, toggleMenu, closeDrawer };
+  return { narrow, drawerOpen, collapsed, sideView, threadInfo, threadSearch, init, toggleMenu, closeDrawer };
 });

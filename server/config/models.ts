@@ -52,6 +52,12 @@ export interface ModelEntry {
   images?: boolean;
   /** The model is offered tools. On unless false: off is for a model that cannot call them. */
   tools?: boolean;
+  /**
+   * How many tokens one request may hold, prompt and reply together. Unset:
+   * read from the endpoint where it says (harness/model_info.ts). Only the
+   * composer's context meter reads it; it trims nothing.
+   */
+  contextWindow?: number;
   /** Older form: what the model can do. Still read (see takesImages); the editor writes images/tools instead. */
   tags?: string[];
   systemPrompt?: string;
@@ -83,7 +89,7 @@ export const THINKING_SEND: ThinkingSend[] = [...THINKING_SENDS];
 /** The older `tags` values, accepted so configs that list them still load. */
 export const LEGACY_TAGS = ['vision', 'reasoning', 'tools'];
 
-const ENTRY_KEYS = new Set(['id', 'model', 'label', 'description', 'enabled', 'connector', 'images', 'tools', 'tags', 'thinking', ...MODEL_OVERRIDES]);
+const ENTRY_KEYS = new Set(['id', 'model', 'label', 'description', 'enabled', 'connector', 'images', 'tools', 'tags', 'thinking', 'contextWindow', ...MODEL_OVERRIDES]);
 
 /**
  * The file keeps each model with the endpoint that serves it: top-level
@@ -321,6 +327,7 @@ export function modelProblems(cfg: Record<string, any>): string[] {
       if (e[k] !== undefined && e[k] !== null && !(typeof e[k] === 'number' && Number.isFinite(e[k]))) out.push(`${at}.${k} must be ${NUMERIC[k]}`);
     }
     if (e.maxToolRounds !== undefined && !(Number.isInteger(e.maxToolRounds) && e.maxToolRounds >= 0)) out.push(`${at}.maxToolRounds must be a whole number >= 0`);
+    if (e.contextWindow !== undefined && !(Number.isInteger(e.contextWindow) && e.contextWindow >= 1)) out.push(`${at}.contextWindow must be a whole number of tokens`);
     if (e.cacheMode !== undefined && !['auto', 'implicit', 'explicit', 'rolling', 'off'].includes(e.cacheMode)) out.push(`${at}.cacheMode must be one of auto, implicit, explicit, rolling, off`);
     if (e.reasoningReplay !== undefined && !REASONING_REPLAY.includes(e.reasoningReplay)) out.push(`${at}.reasoningReplay must be one of ${REASONING_REPLAY.join(', ')}`);
     if (e.cacheTtl !== undefined && !['5m', '1h'].includes(e.cacheTtl)) out.push(`${at}.cacheTtl must be 5m or 1h`);

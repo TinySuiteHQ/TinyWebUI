@@ -1288,8 +1288,9 @@ button.primary { color: var(--bg); }
    inset beside it, nothing lined up.) */
 #shell { padding: 0; gap: 0; }
 #side {
+  --side-control-gap: .875rem;
   border: 0; border-right: 1px solid var(--line); border-radius: 0; background: var(--panel);
-  box-shadow: none; padding: .5rem; overflow: hidden;
+  box-shadow: none; padding: .5rem; overflow: clip;
 }
 /* The brand row is as tall as a page header, so its toggle sits level with the titles beside it. */
 .brand { display: flex; align-items: center; gap: .25rem; height: 2rem; margin-bottom: .5rem; }
@@ -1327,6 +1328,7 @@ button.primary { color: var(--bg); }
 button.nav-item:active:not(:disabled) { transform: none; }
 
 /* Search: opened from the header icon, it is a field while it is there. */
+.side-scroll > .nav { padding-top: calc(var(--side-control-gap) - .125rem); }
 .search-row.nav-item { position: relative; padding: 0 .5rem; border: 0; cursor: text; margin-bottom: .25rem; background: var(--raise); box-shadow: 0 0 0 1px var(--line); }
 .icon-btn.active { background: var(--accent-soft); color: var(--fg); }
 .search-row input {
@@ -1414,6 +1416,7 @@ footer { padding: .25rem 1rem 1rem; }
 .composer-bar { display: flex; align-items: center; gap: .5rem; }
 .composer-bar .grow { flex: 1; }
 .composer .composer-bar > button { height: 2.125rem; min-height: 0; }
+.composer .composer-bar > .composer-context { width: 2.125rem; min-width: 0; }
 .composer-attach {
   width: 2.125rem; min-width: 0; border-radius: var(--r-pill);
   background: var(--raise); border: 1px solid var(--line); color: var(--fg);
@@ -1437,7 +1440,8 @@ footer { padding: .25rem 1rem 1rem; }
 /* A thumb needs more than a mouse: the bar's buttons grow to a full tap target. */
 @media (pointer: coarse) {
   .composer .composer-bar > button { height: 2.75rem; }
-  .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-send { width: 2.75rem; }
+  .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-send,
+  .composer .composer-bar > .composer-context { width: 2.75rem; }
 }
 .composer-model.model-chip {
   max-width: 22rem; padding: .25rem .625rem; border: 1px solid var(--line); border-radius: var(--r-pill);
@@ -1448,6 +1452,31 @@ footer { padding: .25rem 1rem 1rem; }
 /* Nothing to pick: the chip only names the model, so it drops what makes it look pressable. */
 .composer-model.model-chip.static:disabled { opacity: 1; cursor: default; border-color: transparent; background: none; color: var(--muted); }
 .composer-model.static .chev { display: none; }
+/* The context ring: how full the window is, filling clockwise; it warms as it fills. */
+.composer-context { border-radius: var(--r-pill); color: var(--muted); }
+.composer-context svg { width: 1.125rem; height: 1.125rem; display: block; fill: none; stroke-width: 2.5; }
+.composer-context .ring-track { stroke: var(--line); }
+.composer-context .ring-fill { stroke: currentColor; stroke-linecap: round; transition: stroke-dasharray .3s ease; }
+.composer-context.high { color: var(--chart-4); }
+.composer-context.full { color: var(--chart-8); }
+.composer-context.unknown .ring-track { stroke-dasharray: 2 2.4; stroke: var(--faint); }
+@media (prefers-reduced-motion: reduce) { .composer-context .ring-fill { transition: none; } }
+.ctx { display: flex; flex-direction: column; gap: .5rem; width: min(20rem, 100%); padding: .375rem .5rem .25rem; }
+.ctx-head { display: flex; align-items: baseline; gap: .5rem; }
+.ctx-title { font-weight: 600; }
+.ctx-total { margin-left: auto; color: var(--muted); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.ctx-sum { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
+.ctx-bar { display: flex; height: .375rem; border-radius: var(--r-pill); overflow: hidden; background: var(--line); }
+.ctx-bar > span { display: block; min-width: 0; height: 100%; }
+.ctx-bar > span + span { box-shadow: -1px 0 0 var(--panel); }
+.ctx-reply { background: repeating-linear-gradient(135deg, var(--faint) 0 2px, transparent 2px 4px); }
+.ctx-parts { width: 100%; border-collapse: collapse; font-size: var(--fs-meta); }
+.ctx-parts th { text-align: left; font-weight: 400; color: var(--fg); padding: .25rem 0; overflow-wrap: anywhere; }
+.ctx-parts td { text-align: right; color: var(--muted); padding: .25rem 0 .25rem .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ctx-parts .ctx-muted th { color: var(--muted); }
+.ctx-swatch { display: inline-block; width: .625rem; height: .625rem; margin-right: .5rem; border-radius: 2px; vertical-align: -.0625rem; }
+.ctx-swatch.ctx-free { background: none; box-shadow: inset 0 0 0 1px var(--line); }
+.ctx-note { margin: 0; padding-top: .5rem; border-top: 1px solid var(--line); color: var(--faint); font-size: var(--fs-meta); line-height: 1.5; }
 .composer-send { width: 2.125rem; min-width: 0; padding: 0; border-radius: var(--r-pill); }
 .composer-send.stop, .composer-send.stop:hover { background: var(--fg); color: var(--bg); border-color: var(--fg); }
 /* Nothing to send: a grey disc, not a faded black one. */
@@ -1929,7 +1958,7 @@ button.files-chat-link:active:not(:disabled) { transform: none; }
 .side-new:hover { background: color-mix(in srgb, var(--fg) 11%, var(--panel)); }
 .side-new .ic { width: 1.125rem; height: 1.125rem; color: var(--muted); }
 .side-tabs {
-  display: flex; gap: 2px; margin: .875rem 0 .125rem; padding: 3px; border-radius: .6875rem;
+  display: flex; gap: 2px; margin: var(--side-control-gap, .875rem) 0 .125rem; padding: 3px; border-radius: .6875rem;
   background: color-mix(in srgb, var(--fg) 6%, var(--panel));
 }
 .side-tab {
@@ -1939,7 +1968,17 @@ button.files-chat-link:active:not(:disabled) { transform: none; }
 }
 .side-tab:hover { color: var(--fg); }
 .side-tab.on { background: var(--raise); color: var(--fg); font-weight: 500; box-shadow: 0 1px 4px rgb(0 0 0 / 8%); }
-.side-tab .adm-badge { flex: none; }
+.unread-badge {
+  flex: none; min-width: 1.125rem; padding: 0 .3125rem; border-radius: var(--r-pill);
+  background: var(--accent); color: var(--raise); font-size: .75rem; font-weight: 600;
+  line-height: 1.125rem; font-variant-numeric: tabular-nums; text-align: center;
+}
+.chat-folder-heading .unread-badge { margin-left: auto; }
+.unread-badge + .folder-actions { margin-left: 0; }
+@container (max-width: 14rem) {
+  .side-tabs:has(.unread-badge) .side-tab { flex-direction: column; }
+}
+.side-tabs:has(.unread-badge) .side-tab { flex: 1 1 auto; padding-inline: .125rem; gap: .25rem; }
 button.side-tab:active:not(:disabled), button.side-new:active:not(:disabled) { transform: none; }
 .side-foot {
   position: relative; flex: none; display: flex; flex-direction: column; gap: 1px;
@@ -2188,14 +2227,58 @@ button.folder-chat:active:not(:disabled) { transform: none; }
    2.75rem. They keep their look; only the box that takes the tap grows. */
 @media (pointer: coarse), (max-width: 640px) {
   .icon-btn, #log .msg-tools .icon-btn, #log .turn-meta .icon-btn { width: 2.75rem; height: 2.75rem; }
+  #log .turn:not(.messenger) > .turn-meta { margin-left: -.875rem; min-height: 2.75rem; }
   #log .msg-tools { gap: 0; margin-top: 0; }
   .side-label .icon-btn { margin: -.75rem 0; }
   .brand { height: 2.75rem; }
   #menu { top: .125rem; left: .25rem; }
   main .panel-head, #shell.side-collapsed main .panel-head { padding-left: 3.25rem; }
-  .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-send { width: 2.75rem; height: 2.75rem; }
+  .composer .composer-bar > .composer-attach, .composer .composer-bar > .composer-send,
+  .composer .composer-bar > .composer-context { width: 2.75rem; height: 2.75rem; }
   /* A tool or server switch: the box stays small, the label around it takes the tap. */
   label.tgl { padding: .75rem; margin: -.75rem; }
   label.tgl input { width: 1.25rem; height: 1.25rem; }
   .queued-drop { min-height: 2.5rem; }
 }
+
+dialog.confirmation-dialog {
+  width: min(27rem, calc(100vw - 2rem));
+  box-shadow: 0 .75rem 2.5rem rgb(0 0 0 / 18%);
+}
+dialog.confirmation-dialog::backdrop { background: rgb(0 0 0 / 32%); backdrop-filter: none; }
+.confirmation-dialog .modal-body { gap: .75rem; padding-top: .625rem; }
+.confirmation-dialog .modal-body > p {
+  margin: 0; color: var(--muted); font-size: .875rem; line-height: 1.5; overflow-wrap: anywhere;
+}
+.confirmation-dialog .dialog-actions {
+  margin: .125rem 0 0; padding: 0 0 1.125rem; border: 0; background: none;
+}
+.confirmation-dialog .dialog-actions button { min-width: 0; min-height: 2.375rem; }
+.confirmation-dialog .confirmation-cancel { border-color: transparent; background: transparent; }
+.confirmation-dialog .confirmation-cancel:hover { background: var(--accent-soft); }
+.confirmation-option { display: flex; align-items: center; gap: .5rem; font-size: var(--fs-ui); }
+
+.settings-disclosure > summary {
+  display: flex; align-items: center; gap: .625rem; min-height: 2rem;
+  cursor: pointer; list-style: none;
+}
+.settings-disclosure > summary::-webkit-details-marker { display: none; }
+.settings-disclosure > summary::before {
+  content: ''; width: .375rem; height: .375rem; flex: none;
+  border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+.settings-disclosure[open] > summary { margin-bottom: .625rem; }
+.settings-disclosure[open] > summary::before { transform: rotate(45deg); }
+.settings-disclosure > p { margin: 0 0 .625rem; color: var(--muted); font-size: var(--fs-meta); }
+.theme-preview {
+  display: flex; align-items: center; gap: .875rem; padding: .5rem 0 1rem;
+  font-size: var(--fs-ui);
+}
+.theme-preview-sample {
+  display: grid; align-content: center; gap: .375rem; width: 5rem; height: 3rem;
+  padding: .5rem; border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--panel); flex: none;
+}
+.theme-preview-sample span { height: .375rem; border-radius: .25rem; background: var(--accent); width: 55%; }
+.theme-preview-sample span:last-child { background: var(--muted); width: 80%; justify-self: end; }
+#statistics .kpi-value { font-size: clamp(1.125rem, 3cqi, 1.5rem); }

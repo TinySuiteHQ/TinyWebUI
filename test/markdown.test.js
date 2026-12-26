@@ -3,7 +3,7 @@
 // these are injection tests first and rendering tests second.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderMarkdown, renderBlocks, markSnippet } from '../web/src/core/md.ts';
+import { messageLinks, renderMarkdown, renderBlocks, markSnippet } from '../web/src/core/md.ts';
 
 // No tag the renderer does not make itself, and no attribute outside a quoted value.
 const OWN_TAGS = new Set(['p', 'br', 'strong', 'em', 'del', 'code', 'pre', 'a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
@@ -123,4 +123,12 @@ test('read again only from its end, a growing answer still renders as the whole 
     const text = answer.slice(0, n);
     assert.equal(renderBlocks(text, cache).join('\n'), renderMarkdown(text), `after ${n} characters`);
   }
+});
+
+test('sent messages keep their text and make only web links clickable', () => {
+  const text = 'See (https://example.test/a_(b)).\nwww.example.test and [unsafe](javascript:alert(1))';
+  const parts = messageLinks(text);
+  assert.equal(parts.map((part) => part.text).join(''), text);
+  assert.deepEqual(parts.flatMap((part) => part.href ? [part.href] : []),
+    ['https://example.test/a_(b)', 'http://www.example.test']);
 });

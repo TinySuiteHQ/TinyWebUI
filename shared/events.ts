@@ -26,6 +26,7 @@ export const EVENT = Object.freeze({
   USAGE: 'usage',                   // token usage for one model round
   NOTICE: 'notice',                 // something worth telling the user, not an error
   ERROR: 'error',                   // the run failed or was stopped
+  DELIVERY: 'delivery',             // a completed reply or automation result is available to read
   DONE: 'done'                      // the turn finished
 } as const);
 

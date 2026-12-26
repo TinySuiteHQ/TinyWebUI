@@ -1,3 +1,4 @@
+import type { StoredChatMessage } from '../../shared/api.ts';
 /* Row <-> message shapes: what the model is sent (toWire) and what the UI shows (toView). */
 
 import type { ChatMessage, ContentPart, ReasoningDetail } from '../harness/types.ts';
@@ -7,15 +8,10 @@ import type { MessageImage, MessageRow } from './messages.ts';
 export type WireRow = Pick<MessageRow, 'role' | 'content'> & Partial<Omit<MessageRow, 'role' | 'content'>>;
 
 /** A row as the transcript shows it. */
-export interface ViewMessage extends ChatMessage {
+export interface ViewMessage extends StoredChatMessage {
   seq: number;
-  usage?: Record<string, unknown>;
   compacted?: true;
-  origin?: Record<string, unknown>;
-  images?: MessageImage[];
-  reactions?: Record<string, string>;
-  /** When it was written (ms since the epoch): the messenger's timestamps and day dividers. */
-  at?: number;
+  reasoning_details?: ReasoningDetail[];
 }
 
 /**
@@ -98,7 +94,7 @@ export function toView(row: MessageRow): ViewMessage {
   if (usage) msg.usage = usage;
   if (row.stub_text) msg.compacted = true;
   const origin = parseColumn(row.origin_json, 'object');
-  if (origin) msg.origin = origin;
+  if (typeof origin?.type === 'string') msg.origin = { ...origin, type: origin.type };
   const reactions = parseColumn(row.reactions_json ?? null, 'object');
   if (reactions) msg.reactions = reactions as Record<string, string>;
   if (row.created_at) msg.at = row.created_at;

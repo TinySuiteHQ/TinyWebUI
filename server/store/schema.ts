@@ -395,7 +395,7 @@ const SUPERSEDE_CLEANUP = `
  * database. Stored in SQLite's user_version, so deployments can see where a
  * file stands and run migrations deliberately (`tinywebui migrate`).
  */
-export const SCHEMA_VERSION = 22;
+export const SCHEMA_VERSION = 24;
 
 /**
  * Adds a column if it isn't already there. `CREATE TABLE IF NOT EXISTS` is a
@@ -471,6 +471,24 @@ export function migrate(db: DatabaseSync, { fresh }: { fresh: boolean }): void {
   // opened since; NULL once read. Automations post into chats, so the
   // sidebar is where their results are found.
   ensureColumn(db, 'chats', 'unread_at', 'INTEGER');
+  ensureColumn(db, 'chats', 'unread_count', 'INTEGER NOT NULL DEFAULT 0');
+  // A delivery survives restart and can only be acknowledged through an
+  // observed id. Deleting its message (including rewind) deletes the delivery.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS chat_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      message_id INTEGER UNIQUE REFERENCES messages(id) ON DELETE CASCADE,
+      count INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE INDEX IF NOT EXISTS chat_deliveries_chat ON chat_deliveries(chat_id, id);
+    BEGIN;
+    INSERT OR IGNORE INTO chat_deliveries(chat_id, message_id, count)
+      SELECT id, (SELECT m.id FROM messages m WHERE m.chat_id = chats.id ORDER BY m.seq DESC LIMIT 1),
+             MAX(1, unread_count) FROM chats WHERE unread_at IS NOT NULL;
+    UPDATE chats SET unread_at = NULL, unread_count = 0 WHERE unread_at IS NOT NULL;
+    COMMIT;
+  `);
   // A fork: the chat it was branched from and the last message seq it copied.
   // No foreign key: deleting the original leaves its forks standing on their own.
   ensureColumn(db, 'chats', 'parent_id', 'TEXT');

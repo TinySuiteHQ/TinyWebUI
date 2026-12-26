@@ -1,3 +1,4 @@
+import type { CustomThemeView, ThemesReply } from '../../shared/api.ts';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -78,7 +79,7 @@ export function themeRoutes({ config, multiUser, saveConfig, store }: Pick<Route
         // Saving the default writes the config file, which a frozen deployment or a code pin forbids.
         multiUser: multiUser(),
         custom: store.themes.list(scopeOf(auth)).map((t) => ({ id: t.id, name: t.name, shared: t.user_id === null }))
-      });
+      } satisfies ThemesReply);
     } },
 
     { method: 'GET', path: /^\/api\/themes\/(t-[0-9a-f]{8})\.css$/, feature: null, handle: ({ res, auth, params: [id] }) => {
@@ -89,7 +90,7 @@ export function themeRoutes({ config, multiUser, saveConfig, store }: Pick<Route
         'content-type': 'text/css; charset=utf-8',
         'content-length': Buffer.byteLength(theme.css),
         // An id is never reused for other CSS, so a browser may keep it; private, as it can be one person's.
-        'cache-control': 'private, max-age=86400'
+        'cache-control': 'no-store'
       });
       return res.end(theme.css);
     } },
@@ -111,7 +112,7 @@ export function themeRoutes({ config, multiUser, saveConfig, store }: Pick<Route
       // themeCssProblem() returned null, so css is a string.
       const theme = store.themes.add({ owner, name: label, css: css as string });
       if (forEveryone && multiUser()) audit('admin.theme_added', { by: auth.userId ?? null, id: theme.id });
-      return json(res, 201, { id: theme.id, name: theme.name, shared: theme.user_id === null });
+      return json(res, 201, { id: theme.id, name: theme.name, shared: theme.user_id === null } satisfies CustomThemeView);
     } },
 
     { method: 'DELETE', path: /^\/api\/themes\/(t-[0-9a-f]{8})$/, feature: null, handle: ({ res, auth, params: [id] }) => {

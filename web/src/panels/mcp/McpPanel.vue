@@ -35,7 +35,7 @@ const enc = encodeURIComponent;
 const config = useConfig();
 const panels = usePanels();
 // The page's ×: back to where a chat starts, as New chat in the sidebar does.
-function toNewChat() { if (panels.closeAll()) useChat().newChat(); }
+async function toNewChat() { if (await panels.closeAll()) useChat().newChat(); }
 const session = useSession();
 const { toggleTool, setApproval, defaultApproval } = useToolActions();
 
@@ -135,18 +135,18 @@ function back(): boolean {
 /* ---------- the global approval mode: saved as it changes, like the per-tool rows ---------- */
 
 const approval = computed(() => config.tools?.toolApproval || config.cfg?.toolApproval || 'writes');
-const approvalLocked = computed(() => !session.can(FEATURE.SETTINGS) || config.isLocked('toolApproval') || Boolean(config.cfg?.frozen));
+const approvalLocked = computed(() => !session.me.isAdmin || !session.can(FEATURE.SETTINGS) || config.isLocked('toolApproval') || Boolean(config.cfg?.frozen));
 const approvalWhy = computed(() => {
-  if (!session.can(FEATURE.SETTINGS)) return 'changing it needs the settings permission';
+  if (!session.me.isAdmin || !session.can(FEATURE.SETTINGS)) return 'Only an administrator with settings access can change this.';
   if (config.cfg?.frozen) return 'frozen deployment: change the config file';
-  return config.isLocked('toolApproval') ? 'set in code' : 'Whether MCP tool calls wait for your approval. Each tool can override it.';
+  return config.isLocked('toolApproval') ? 'set in code' : 'Whether MCP tool calls wait for approval. Ask all applies to every tool.';
 });
 const approvalMsg = ref('');
 async function setMode(e: Event) {
   const toolApproval = (e.target as HTMLSelectElement).value;
   approvalMsg.value = '';
   try {
-    await api.post('/api/config', { toolApproval });
+    await api.post<void>('/api/config', { toolApproval });
     await Promise.all([config.load(), config.loadTools()]);
   } catch (err) { approvalMsg.value = err.message; }
 }

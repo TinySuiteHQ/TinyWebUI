@@ -210,8 +210,8 @@ export function adminRoutes({ config, multiUser, refreshConfig, runs, source, st
       if (!target.password_hash) return json(res, 400, { error: 'this account signs in another way and has no password' });
       const { password } = await readJson(req);
       const problem = passwordProblem(password);
-      if (problem) return json(res, 400, { error: problem });
-      store.users.setPassword(target.id, hashPassword(password));
+      if (problem || typeof password !== 'string') return json(res, 400, { error: problem || 'password must be text' });
+      store.users.setPassword(target.id, await hashPassword(password));
       destroyUserSessions(store, target.id);
       audit('auth.password_changed', { userId: target.id, by: auth.userId });
       return json(res, 200, { ok: true });

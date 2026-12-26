@@ -8,6 +8,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
+import { useConfirmation } from '../../stores/confirmation.ts';
 import { useConfig } from '../../stores/config.ts';
 import { useSession } from '../../stores/session.ts';
 import { PANEL, type PanelName } from '../../stores/panels.ts';
@@ -61,16 +62,25 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
 
   // The clashes the person was already told about: saving again with the same ones overwrites them.
   let acknowledged = '';
+  const saving = ref(false);
 
   async function save() {
     const d = draft.value;
-    if (!d) return;
+    if (!d || saving.value) return;
+    saving.value = true;
+    try { await saveDraft(d); } finally { saving.value = false; }
+  }
+
+  async function saveDraft(d: NonNullable<typeof draft.value>) {
+    const original = snapshot();
     const opts = () => ({ admin: admin.value, lockedKeys: config.lockedKeys });
     let next;
     try { next = buildPatch(d, opts()); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return; }
     // The config as it is now, which may have moved since the page opened.
     // The draft is dirty, so this reload leaves it alone (see the watch below).
-    try { await config.load(); } catch { /* compare against what we have */ }
+    await config.load();
+    if (config.loadError) { saveMsg.value = 'Refresh failed. Your edits are still here. Try saving again.'; return; }
+    if (draft.value !== d || snapshot() !== original) return;
     let patch = next;
     if (saved.value && saved.value !== 'invalid' && config.cfg) {
       const changed = changedPatch(next, JSON.parse(saved.value), buildPatch(fromConfig(config.cfg), opts()));
@@ -83,19 +93,23 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
       patch = changed.patch;
     }
     acknowledged = '';
-    try { if (Object.keys(patch).length) await api.post('/api/config', patch); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return; }
+    try { if (Object.keys(patch).length) await api.post<void>('/api/config', patch); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return; }
     await config.load();
     await session.loadAccess(); // a changed model changes what it can take
     await config.loadTools(); // the per-tool "default" labels follow the global settings
-    reset();
-    // Stays open: the next section is one click away in the rail.
-    saveMsg.value = 'Saved';
+    if (config.loadError || !cfg.value) {
+      saveMsg.value = 'Settings were saved. Refresh failed and the current values could not be verified.';
+      return;
+    }
+    if (draft.value === d && snapshot() === original) reset();
+    else saved.value = JSON.stringify(buildPatch(fromConfig(cfg.value), opts()));
+    saveMsg.value = dirty.value ? 'Saved. You have further edits.' : 'Saved';
   }
 
   /** Leaving the draft pages with edits asks, and on yes goes back to what is saved. */
-  function canClose({ to }: { to: PanelName | null }) {
+  async function canClose({ to }: { to: PanelName | null }) {
     if ((to && DRAFT_PANELS.has(to)) || !dirty.value) return true;
-    if (!window.confirm('Discard unsaved settings changes?')) return false;
+    if (!await useConfirmation().ask({ title: 'Discard unsaved settings?', label: 'Discard changes' })) return false;
     reset();
     return true;
   }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ConnectorTestReply } from '../../../../shared/api.ts';
 /** One connector: an OpenAI-compatible API, its URL and a key if it needs one. Its models are added under it. */
 import { ref, useId } from 'vue';
 import Icon from '../../ui/Icon.vue';
@@ -23,7 +24,7 @@ function renamed() {
 async function test() {
   msg.value = 'testing…';
   try {
-    const out = await api.post('/api/connectors/test', { id: props.connector.id.trim(), baseUrl: props.connector.baseUrl.trim(), apiKey: props.connector.apiKey });
+    const out = await api.post<ConnectorTestReply>('/api/connectors/test', { id: props.connector.id.trim(), baseUrl: props.connector.baseUrl.trim(), apiKey: props.connector.apiKey });
     msg.value = out.ok ? `reachable${out.models != null ? ` · ${out.models} models` : ''}` : out.error || `status ${out.status}`;
   } catch (err) { msg.value = err.message; }
 }

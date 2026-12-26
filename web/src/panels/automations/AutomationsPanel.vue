@@ -45,14 +45,14 @@ function goTo(chatId: string) { close(); chat.openChat(chatId); }
 // The switch saves on its own: pausing should not need the editor.
 async function setEnabled(a: AutomationView, on: boolean) {
   busy.value.add(a.id);
-  try { await api.patch(url(a), { enabled: on }); } catch (err) { alert(err.message); }
+  try { await api.patch<void>(url(a), { enabled: on }); } catch (err) { alert(err.message); }
   busy.value.delete(a.id);
   await load();
 }
 
 async function runNow(a: AutomationView) {
   busy.value.add(a.id);
-  try { await api.post(url(a, '/trigger')); } catch (err) { busy.value.delete(a.id); alert(err.message); return; }
+  try { await api.post<void>(url(a, '/trigger')); } catch (err) { busy.value.delete(a.id); alert(err.message); return; }
   busy.value.delete(a.id);
   goTo(a.chatId);
 }
@@ -74,7 +74,6 @@ onBeforeUnmount(() => clearInterval(timer));
     <div class="panel-head"><h2>Automations</h2></div>
     <div class="automation-content">
       <div v-if="snapshot.automations.length && openForm !== 'new'" class="page-toolbar">
-        <span class="page-toolbar-note">{{ snapshot.automations.length }} automation{{ snapshot.automations.length === 1 ? '' : 's' }}</span>
         <span class="grow" />
         <button class="primary" type="button" @click="openForm = 'new'">New automation</button>
       </div>
@@ -103,7 +102,7 @@ onBeforeUnmount(() => clearInterval(timer));
           </div>
           <div class="automation-facts">
             <span :title="a.nextRunAt ? absolute(a.nextRunAt) : undefined">
-              {{ a.enabled ? (a.nextRunAt ? `Next ${relative(a.nextRunAt)}` : 'Not scheduled') : 'Paused' }}
+              {{ a.enabled ? (a.nextRunAt ? `Next run ${relative(a.nextRunAt)}` : 'Not scheduled') : 'Paused' }}
             </span>
             <span class="automation-last">Last run <StatusPill :status="a.lastStatus" />
               <span v-if="a.lastRunAt" :title="absolute(a.lastRunAt)">{{ relative(a.lastRunAt) }}</span></span>

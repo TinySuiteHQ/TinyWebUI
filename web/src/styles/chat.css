@@ -1,7 +1,8 @@
 /* The conversation, calm by default: the answer is the thing that streams.
-   What the agent did collapses into one row above it, and only what needs
-   the person (an approval, a question) asks for attention. Every colour comes
-   from the tokens in base.css, so themes restyle it without knowing it. */
+   What the agent did folds into rows, with what it said along the way left
+   readable between them; only what needs the person (an approval, a question)
+   asks for attention. Every colour comes from the tokens in base.css, so
+   themes restyle it without knowing it. */
 
 /* Vue's mount point stands between body and the shell; it passes the full
    height straight through. */
@@ -22,7 +23,9 @@
    one never drawn yet is estimated. Left out: a turn still running (it
    changes every frame), a question being edited and a turn with its reaction
    menu open (their menus open outside them, and this clips). The clip margin keeps focus rings at the edge whole. */
-#wrap > .msg.user:not(.editing), #wrap > .turn:not(.live):not(:has(.react-menu)) { content-visibility: auto; overflow-clip-margin: .5rem; }
+#wrap > :is(.msg.user:not(.editing), .turn:not(.live):not(:last-child):not(:has(.react-menu))):not(.thread-search-target) {
+  content-visibility: auto; overflow-clip-margin: .5rem;
+}
 #wrap > .msg.user:not(.editing) { contain-intrinsic-block-size: auto 4rem; }
 #wrap > .turn:not(.live) { contain-intrinsic-block-size: auto 20rem; }
 
@@ -40,17 +43,13 @@ button.activity-row:active:not(:disabled) { transform: none; }
 .activity-row .ic { color: var(--faint); }
 .activity-row .chev { transition: transform var(--t-fast) var(--ease); }
 .activity.open .activity-row .chev { transform: rotate(90deg); }
-.activity-label { color: var(--fg); font-weight: 500; }
+/* A recap, so it speaks a step quieter than the answer it leads into. */
+.activity-label { font-weight: 500; }
 .activity-count { color: var(--faint); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-/* The live status: one line, softly shimmering, never a wall of events. */
 .status-line {
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
-  background: linear-gradient(90deg, var(--muted) 0%, var(--muted) 40%, var(--fg) 50%, var(--muted) 60%, var(--muted) 100%);
-  background-size: 250% 100%; background-clip: text; -webkit-background-clip: text; color: transparent;
-  animation: shimmer 2.2s linear infinite;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--muted);
 }
-@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 .status-dot {
   width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: var(--accent);
   animation: breathe 1.4s ease-in-out infinite;
@@ -59,22 +58,26 @@ button.activity-row:active:not(:disabled) { transform: none; }
 @keyframes breathe { 0%, 100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1); } }
 
 .activity-body {
-  align-self: stretch; display: flex; flex-direction: column; gap: .375rem;
-  margin: .25rem 0 .375rem .25rem; padding: .125rem 0 .125rem .875rem;
-  border-left: 1px solid var(--line);
+  align-self: stretch; min-width: 0; display: flex; flex-direction: column; gap: .125rem;
+  margin: .375rem 0 .625rem; padding: .375rem;
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+  border: 1px solid var(--line); border-radius: var(--r-md);
   animation: reveal var(--t-med) var(--ease);
 }
-.activity-body > .usage { padding: .125rem 0; }
+.activity-body > .usage, .activity-note { padding: .375rem .625rem; overflow-wrap: anywhere; }
+.thought[open], .tool-step.open { background: var(--raise); border-radius: var(--r-sm); }
+.thought[open] .chev { transform: rotate(90deg); }
+.thought .chev { margin-left: auto; color: var(--faint); }
 
 .thought > summary {
-  cursor: pointer; list-style: none; color: var(--faint); font-size: var(--fs-meta);
-  min-height: 1.75rem; display: flex; align-items: center;
+  cursor: pointer; list-style: none; color: var(--fg); font-size: var(--fs-ui); font-weight: 500;
+  display: flex; align-items: center; gap: .5rem; padding: .5rem .625rem; border-radius: var(--r-sm);
 }
 .thought > summary::-webkit-details-marker { display: none; }
-.thought > summary:hover { color: var(--muted); }
+.thought > summary:hover { background: var(--accent-soft); }
 .thought-body {
-  margin: .125rem 0 .375rem; color: var(--faint); white-space: pre-wrap;
-  font-size: var(--fs-meta); line-height: 1.55; max-height: 14rem; overflow-y: auto;
+  padding: .25rem .75rem .75rem; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: var(--fs-ui); line-height: 1.55; max-height: 14rem; overflow-y: auto;
 }
 .activity-note .md { color: var(--muted); font-size: var(--fs-ui); }
 
@@ -82,13 +85,16 @@ button.activity-row:active:not(:disabled) { transform: none; }
 .tool-step { border-radius: var(--r-sm); }
 .tool-step-head {
   display: flex; align-items: center; gap: .5rem; width: 100%; min-height: 1.875rem;
-  padding: .25rem .5rem; border: 0; border-radius: var(--r-sm); background: none;
-  font: var(--fs-meta)/1.3 var(--mono); color: var(--muted); text-align: left;
+  padding: .5rem .625rem; border: 0; border-radius: var(--r-sm); background: none;
+  font: var(--fs-meta)/1.4 var(--sans); color: var(--muted); text-align: left;
 }
 .tool-step-head:hover { background: var(--accent-soft); }
 button.tool-step-head:active:not(:disabled) { transform: none; }
-.tool-step .name { color: var(--fg); flex: none; }
-.tool-step .arg { color: var(--faint); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-step .name {
+  color: var(--fg); font-size: var(--fs-ui); font-weight: 500; min-width: 0;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.tool-step .arg { color: var(--muted); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tool-step .ms { color: var(--faint); font-variant-numeric: tabular-nums; flex: none; }
 .tool-step .chip { flex: none; font-family: var(--sans); }
 .tool-step .chev { color: var(--faint); transition: transform var(--t-fast) var(--ease); }
@@ -98,8 +104,8 @@ button.tool-step-head:active:not(:disabled) { transform: none; }
 .tool-step.bad .tool-dot, .tool-step.denied .tool-dot { background: var(--err); }
 .tool-step.stopped .tool-dot, .tool-step.skipped .tool-dot { background: var(--faint); }
 .tool-step.bad .name { color: var(--err); }
-.tool-step-body { padding: .25rem .5rem .5rem 1.375rem; animation: reveal var(--t-med) var(--ease); }
-.tool-step-label { margin: .375rem 0 .25rem; color: var(--faint); font-size: var(--fs-meta); }
+.tool-step-body { padding: 0 .625rem .625rem; animation: reveal var(--t-med) var(--ease); }
+.tool-step-label { overflow-wrap: anywhere; margin: .375rem 0 .25rem; font-weight: 500; color: var(--muted); font-size: var(--fs-meta); }
 .tool-step-body pre {
   margin: 0; padding: .5rem .625rem; border-radius: var(--r-sm); background: var(--panel);
   font: var(--fs-meta)/1.5 var(--mono); color: var(--muted);
@@ -135,40 +141,40 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
 
 /* ---- the answer: a readable column, no card around it ---- */
 .msg.assistant.answer .md { font-size: var(--fs-body); line-height: 1.7; }
-.msg.assistant.answer { animation: fade var(--t-med) ease; }
-/* An ordinary chat's answer carries the mascot beside it, so who is speaking
-   reads at a glance; the text keeps its own column. Not on a phone-narrow
-   column, where those 2.5rem are better spent on the answer. */
-.msg.assistant.answer.signed { position: relative; padding-left: 2.5rem; }
-.answer-avatar { position: absolute; left: 0; top: .125rem; width: 1.75rem; height: 1.75rem; }
+/* An ordinary chat's turn is one column: its work rows, what it said along
+   the way, the answer, cards and actions all start where the answer's text
+   does, and the mascot hangs in the margin beside the first thing it says
+   (the answer, or with progress updates on, a note before it), so who is
+   speaking reads at a glance without a second left edge. Not on a
+   phone-narrow column, where those 2.5rem are better spent on the answer. */
+.turn:not(.messenger) { padding-left: 2.5rem; }
+.msg.assistant.signed { position: relative; }
+.answer-avatar { position: absolute; left: -2.5rem; top: .125rem; width: 1.75rem; height: 1.75rem; }
+/* What the model said between runs of work: the answer's voice, so prose
+   the person watched stream does not change when work follows it. */
+.msg.assistant.interim .md { font-size: var(--fs-body); line-height: 1.7; }
 @container (max-width: 480px) {
-  .msg.assistant.answer.signed { padding-left: 0; }
+  .turn:not(.messenger) { padding-left: 0; }
   .answer-avatar { display: none; }
 }
-/* A soft caret while the answer is still being written. */
-.answer.streaming .md > .md-part:last-child > :last-child::after {
-  content: ""; display: inline-block; width: .45em; height: 1em; margin-left: .15em;
-  vertical-align: -.12em; border-radius: 2px; background: currentColor; opacity: .3;
-  animation: caret 1s steps(2, start) infinite;
-}
-.answer.streaming .md > .md-part:last-child > pre:last-child::after { display: none; }
-@keyframes caret { to { visibility: hidden; } }
-
 .turn-meta {
   display: flex; align-items: center; gap: .5rem; min-height: 1.75rem; margin-top: -.25rem;
   opacity: 0; transition: opacity var(--t-fast);
 }
 .turn:hover .turn-meta, .turn:focus-within .turn-meta, .turn:last-child .turn-meta { opacity: 1; }
 .turn-meta .icon-btn { width: 1.75rem; height: 1.75rem; }
-/* Under a message the actions are not equals: copying is what people come for,
-   so it keeps the muted ink; the ones that rewrite history (edit, retry, fork)
-   recede a step, and delete stands apart and shows red only when pointed at. */
-.turn-meta .icon-btn, .msg-tools .icon-btn { color: var(--faint); }
-.turn-meta .icon-btn.act-main, .msg-tools .icon-btn.act-main { color: var(--muted); }
-.turn-meta .icon-btn:hover, .msg-tools .icon-btn:hover { color: var(--fg); }
+#log { --quiet-action: color-mix(in srgb, var(--faint) 83%, transparent); }
+.turn-meta .icon-btn, .msg-tools .icon-btn { color: var(--quiet-action); }
+.turn-meta .icon-btn:is(:hover, :focus-visible), .msg-tools .icon-btn:is(:hover, :focus-visible) {
+  color: var(--fg);
+}
 .icon-btn.act-danger { margin-left: .375rem; }
-.icon-btn.act-danger:hover:not(:disabled) { color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); }
-.turn-meta .usage { font-size: .75rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.icon-btn.act-danger:is(:hover, :focus-visible):not(:disabled) { color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); }
+/* The copy glyph, not its button's box, lines up with the answer's text. */
+.turn:not(.messenger) > .turn-meta { margin-left: -.375rem; }
+/* The cost is a fact about the turn, not one of its actions: it sits at the
+   far end, apart from delete. */
+.turn-meta .usage { margin-left: auto; font-size: .75rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 @media (hover: none) { .turn-meta { opacity: 1; } }
 
 .notice {
@@ -202,6 +208,7 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
    skipping on #wrap's children (content-visibility, which clips) cut them off. */
 .msg-tools { gap: .125rem; margin-top: .25rem; }
 .msg-tools .icon-btn { width: 1.75rem; height: 1.75rem; }
+.msg-tools[inert] { visibility: hidden; }
 .msg-attachments { justify-content: flex-end; }
 .msg-images { justify-content: flex-end; }
 .attachment-chip .ic { width: 1.0625rem; height: 1.0625rem; color: var(--muted); }
@@ -258,7 +265,7 @@ main.empty-chat #hello { display: block; }
   #side:not(.open) { box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .status-line { animation: none; color: var(--muted); background: none; }
+  .status-dot, .tool-step:is(.running, .waiting) .tool-dot, .activity-body, .tool-step-body { animation: none; }
 }
 
 /* A document still uploading with the question it was sent on: a spinner in
@@ -280,8 +287,60 @@ main.empty-chat #hello { display: block; }
 .messenger-status { color: var(--muted); font-size: var(--fs-meta); }
 .messenger-hello { align-self: flex-start; max-width: 85%; padding: .625rem 1rem; border-radius: var(--r-bubble); background: var(--bg-soft); color: var(--muted); }
 .messenger-hello p { margin: 0; }
+/* The thread's head and the media column beside it are one height, so their
+   rules meet in one line, as a messenger's do. */
+.messenger-head, .thread-media-head { min-height: 6.125rem; }
 .messenger-head { position: relative; }
-.messenger-info { position: absolute; right: .75rem; top: 50%; transform: translateY(-50%); }
+.messenger-actions { position: absolute; right: .75rem; top: 50%; transform: translateY(-50%); display: flex; gap: .125rem; }
+.panel-head .messenger-actions button { margin-left: 0; }
+.messenger-actions .icon-btn.on { background: var(--accent-soft); color: var(--fg); }
+
+/* What a thread holds, beside it: the thread narrows for it rather than
+   being covered, as a messenger's contact info sits beside the chat. */
+#threadMedia {
+  flex: 0 0 22rem; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+  border-left: 1px solid var(--line); background: var(--bg); container-type: inline-size;
+  animation: fade var(--t-med) ease;
+}
+.thread-media-head {
+  flex: none; display: flex; align-items: center; gap: .5rem; padding: 0 .75rem 0 1rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.thread-media-head h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-ui); font-weight: 600; }
+.thread-media-tabs { flex: none; margin: .75rem 1rem .5rem; }
+.thread-media-count { color: var(--faint); font-variant-numeric: tabular-nums; }
+.thread-media-body { flex: 1; min-height: 0; overflow-y: auto; padding: .25rem 1rem 1rem; }
+.thread-media-empty { margin: 2rem .5rem; color: var(--muted); font-size: var(--fs-small); text-align: center; }
+/* Pictures as a messenger's media tab draws them: square tiles, edge to edge. */
+.thread-media-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; }
+.thread-media-tile {
+  aspect-ratio: 1; min-height: 0; padding: 0; border: 0; border-radius: var(--r-xs); overflow: hidden;
+  background: var(--panel); cursor: zoom-in;
+}
+.thread-media-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thread-media-tile:hover img { opacity: .88; }
+button.thread-media-tile:active:not(:disabled) { transform: none; }
+.thread-media-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.thread-media-row {
+  display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 3.25rem; padding: .375rem .5rem;
+  border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); text-align: left; text-decoration: none;
+  font: inherit; cursor: pointer;
+}
+.thread-media-row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+button.thread-media-row:active:not(:disabled) { transform: none; }
+.thread-media-icon {
+  flex: none; width: 2.25rem; height: 2.25rem; display: grid; place-items: center;
+  border-radius: var(--r-sm); background: var(--panel); color: var(--muted);
+}
+.thread-media-icon .ic { width: 1.125rem; height: 1.125rem; }
+.thread-media-icon .site-icon { width: 1.125rem; height: 1.125rem; }
+.thread-media-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .0625rem; }
+.thread-media-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-small); }
+.thread-media-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: var(--fs-meta); }
+/* The shell's phone shape: the column is the whole screen, the thread a tap away under its ×. */
+@media (max-width: 720px) {
+  #shell > #threadMedia { position: fixed; inset: 0; z-index: 40; border-left: 0; }
+}
 
 /* ---- assistants (PersonaAvatar, AssistantList, AssistantDialog): each has
    a colour from a fixed set of tokens. The bunny takes it as its fill; an
@@ -319,8 +378,10 @@ main.empty-chat #hello { display: block; }
   display: flex; align-items: center; gap: .625rem; margin: 1px 0; padding: .4375rem .5rem; min-height: 3.25rem;
   border-radius: var(--r-sm); cursor: pointer; color: var(--fg);
 }
-.persona-row:hover { background: var(--accent-soft); }
-.persona-row.active { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+/* A messenger's conversation list: the open one is a flat, slightly deeper
+   fill across the row, no card, rule or bar, from the same ink as hover. */
+.persona-row:hover { background: color-mix(in srgb, var(--fg) 5%, transparent); }
+.persona-row.active { background: color-mix(in srgb, var(--fg) 8%, transparent); }
 .persona-row-face { width: 2.375rem; height: 2.375rem; flex: none; }
 .persona-row-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .0625rem; }
 .persona-row-top { display: flex; align-items: baseline; gap: .375rem; min-width: 0; }
@@ -332,7 +393,7 @@ main.empty-chat #hello { display: block; }
 .persona-row.unread .persona-row-name, .persona-row.unread .persona-row-preview { color: var(--fg); font-weight: 600; }
 .persona-row-unread { width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: var(--accent); }
 
-dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); }
+dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); overflow: auto; }
 .assistant-fields { margin: 0; padding: 0 .125rem 0 0; border: 0; min-width: 0; max-height: calc(100dvh - 15rem); overflow: auto; display: flex; flex-direction: column; gap: 1.25rem; }
 .assistant-section { display: flex; flex-direction: column; gap: .875rem; }
 .assistant-section + .assistant-section { padding-top: 1.125rem; border-top: 1px solid var(--line); }
@@ -431,14 +492,15 @@ dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); }
 #log.messenger .msg.user .body { background: var(--accent); color: var(--bg); }
 #log.messenger .msg.user .body ::selection { background: color-mix(in srgb, var(--bg) 35%, transparent); }
 
-/* Its replies are bubbles too, on the left. */
-#log.messenger .msg.assistant.answer {
+/* Its replies are bubbles too, on the left, and so is what it says while it works. */
+#log.messenger .msg.assistant.answer, #log.messenger .msg.assistant.interim {
   position: relative; align-self: flex-start; max-width: 85%;
   background: var(--bg-soft); border-radius: var(--r-bubble); padding: .625rem 1rem;
 }
-#log.messenger .msg.assistant.answer .md { line-height: 1.55; }
-#log.messenger .msg.assistant.answer .md > :first-child { margin-top: 0; }
-#log.messenger .msg.assistant.answer .md > :last-child { margin-bottom: 0; }
+#log.messenger .msg.assistant.interim { animation: fade var(--t-med) ease; }
+#log.messenger :is(.msg.assistant.answer, .msg.assistant.interim) .md { line-height: 1.55; }
+#log.messenger :is(.msg.assistant.answer, .msg.assistant.interim) .md > :first-child { margin-top: 0; }
+#log.messenger :is(.msg.assistant.answer, .msg.assistant.interim) .md > :last-child { margin-bottom: 0; }
 /* Closer together than an ordinary chat's turns: the hover tools under each
    bubble already keep them apart. */
 #log.messenger .wrap { gap: .25rem; }
@@ -515,7 +577,7 @@ button.live-shot:active:not(:disabled) { transform: none; }
    Tiny's on the left. */
 .msg-time { display: block; font-size: var(--fs-meta); color: var(--faint); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .msg.user .msg-time { text-align: right; margin-top: .2rem; }
-#log.messenger .turn > .msg-time { align-self: flex-start; margin: -.15rem 0 0 .75rem; }
+#log.messenger .turn > .msg-time { align-self: flex-start; min-height: 1.2em; margin: -.15rem 0 0 .75rem; }
 #log.messenger .msg.user .body:has(.reaction-badge) + .msg-time { margin-top: .1rem; }
 
 /* What day it is, over each day's first message. Sticky, so scrolling up
@@ -580,3 +642,71 @@ button.live-shot:active:not(:disabled) { transform: none; }
 .citation-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .citation-host { flex: none; color: var(--faint); }
 .citation-group { margin: .5rem 0 0 .4rem; color: var(--faint); }
+/* What searches only turned up: folded under its count, opened on its own. */
+.citation-found { margin-top: .25rem; }
+.citation-found > summary {
+  cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: .4rem;
+  min-height: 1.75rem; padding: 0 .4rem; border-radius: .4rem; color: var(--faint);
+}
+.citation-found > summary::-webkit-details-marker { display: none; }
+.citation-found > summary::before {
+  content: ''; width: .3rem; height: .3rem; margin-right: .1rem;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg);
+}
+.citation-found[open] > summary::before { transform: rotate(45deg); }
+.citation-found > summary:hover, .citation-found[open] > summary { color: var(--fg); background: var(--panel); }
+.citation-count { font-variant-numeric: tabular-nums; color: var(--muted); }
+
+.messenger-head, .thread-media-head { height: 6rem; min-height: 6rem; box-sizing: border-box; }
+.messenger-head h2 { max-width: calc(100% - 11rem); }
+.messenger-head .messenger-identity {
+  display: grid; justify-items: center; gap: .125rem; width: 100%; padding: .2rem .65rem;
+  background: transparent; border: 0; color: inherit; overflow-wrap: anywhere;
+}
+.messenger-head .messenger-identity:hover { background: var(--bg-soft); }
+.messenger-identity .messenger-face { width: 2.5rem; height: 2.5rem; }
+.messenger-status { min-height: 1.15em; }
+.assistant-section summary { cursor: pointer; font-weight: 600; }
+.assistant-section[open] > summary { margin-bottom: .75rem; }
+.thread-search { width: min(100% - 1rem, 42rem); align-self: center; }
+.thread-search-bar { display: flex; align-items: center; gap: .25rem; padding: .4rem 0; }
+.thread-search-bar input { flex: 1; min-width: 0; }
+.thread-search-bar .icon-btn { flex: none; }
+.thread-search-count { padding-inline: .25rem; font-variant-numeric: tabular-nums; }
+::highlight(thread-matches) { background-color: #ffe28c; color: #281a08; }
+::highlight(thread-current-match) { background-color: #ffad52; color: #281a08; text-decoration: underline; }
+.thread-media-filter { margin: .5rem; min-width: 0; }
+.thread-media-entry { min-width: 0; }
+.thread-media-source { display: block; font-size: var(--fs-meta); margin: .2rem .4rem .5rem; }
+.conversation-controls { display: grid; gap: .4rem; padding: .55rem; }
+.conversation-warning { color: var(--err); font-weight: 700; }
+#log.messenger .msg.user .body { background: color-mix(in srgb, var(--accent) 86%, var(--bg)); }
+#log.messenger .day-divider { position: static; align-items: center; gap: .55rem; }
+#log.messenger .day-divider::before, #log.messenger .day-divider::after {
+  content: ''; width: 2rem; border-block-start: 1px solid var(--line);
+}
+#log.messenger .day-divider span { background: transparent; border: 0; }
+.usage-filters { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; }
+.usage-secondary-filters { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: .6rem; }
+.transcript-page { align-self: center; }
+/* Leave room for the floating Back to bottom button when browsing old pages. */
+.transcript-next { margin-bottom: 3.5rem; }
+.usage-filters label { display: grid; flex: 1 1 9rem; min-width: 0; gap: .2rem; }
+.usage-filters label > * { width: 100%; min-width: 0; }
+
+.thread-unread-divider { text-align: center; color: var(--muted); font-size: var(--fs-meta); border-block-end: 1px solid var(--line); padding: .2rem; }
+@media (prefers-reduced-motion: reduce) {
+  .flash { animation: none; outline: 2px solid var(--accent); }
+}
+
+.messenger-name { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.thread-media-day { grid-column: 1 / -1; margin: .55rem .45rem .25rem; font-size: var(--fs-meta); color: var(--muted); font-weight: 600; }
+
+#statistics .usage-bar-label { flex-basis: 7rem; }
+#statistics .usage-bar-count { flex-basis: 4.5rem; }
+
+.conversation-composer-bar { align-items: flex-end; gap: .35rem; }
+.conversation-composer-bar > .composer-input { flex: 1 1 0; min-width: 0; min-height: 2.125rem; padding: .3rem .25rem; }
+
+.msg.user .body a { color: inherit; text-decoration: underline; text-underline-offset: .15em; overflow-wrap: anywhere; }

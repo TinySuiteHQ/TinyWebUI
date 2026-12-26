@@ -27,7 +27,6 @@ export interface ChatRow {
   /** The assistant a thread is with (kind 'assistant'), or NULL. */
   assistant_id: string | null;
   /** An automation run finished here and the owner has not opened it since. */
-  unread_at: number | null;
   /** A fork: the chat it was branched from (which may since be gone), and the last seq it copied. */
   parent_id: string | null;
   fork_seq: number | null;
@@ -37,7 +36,7 @@ export interface ChatRow {
   model: string | null;
 }
 
-export type ChatListing = Pick<ChatRow, 'id' | 'title' | 'updated_at' | 'epoch' | 'boundary_seq' | 'folder' | 'unread_at' | 'parent_id' | 'fork_seq' | 'pinned_at'>;
+export type ChatListing = Pick<ChatRow, 'id' | 'title' | 'updated_at' | 'epoch' | 'boundary_seq' | 'folder' | 'parent_id' | 'fork_seq' | 'pinned_at'>;
 export type ChatPatch = Partial<Pick<ChatRow, 'title' | 'epoch' | 'boundary_seq' | 'window_seq' | 'checkpoint_json'>>;
 
 export type TaskStatus = 'pending' | 'in_progress' | 'completed';
@@ -225,7 +224,7 @@ export class ChatStore {
     const s = scope(userId);
     return this.db.prepare(
       // Pinned first, so an old pinned chat is never cut off by the limit.
-      `SELECT id, title, updated_at, epoch, boundary_seq, folder, unread_at, parent_id, fork_seq, pinned_at FROM chats
+      `SELECT id, title, updated_at, epoch, boundary_seq, folder, parent_id, fork_seq, pinned_at FROM chats
        WHERE ${s.sql} AND kind IS NULL ORDER BY pinned_at IS NULL, updated_at DESC LIMIT ?`
     ).all(...s.params, limit) as unknown as ChatListing[];
   }
@@ -278,15 +277,66 @@ export class ChatStore {
     this.db.prepare('UPDATE chats SET model = ? WHERE id = ?').run(model, id);
   }
 
-  /** Unscoped: an automation run, which already holds the chat it ran in. */
-  markUnread(id: string, at = Date.now()): void {
-    this.db.prepare('UPDATE chats SET unread_at = ? WHERE id = ?').run(at, id);
+  /** The run already holds a chat id and the stored message that finished it. */
+  deliver(id: string, seq: number): number | null {
+    const message = this.messages.idAt(id, seq);
+    if (message == null) return null;
+    const row = this.db.prepare(`
+      INSERT INTO chat_deliveries(chat_id, message_id) VALUES (?, ?)
+      ON CONFLICT(message_id) DO NOTHING RETURNING id
+    `).get(id, message);
+    return row ? Number(row.id) : null;
   }
 
-  /** The owner has seen it. False when the chat is not theirs (or gone). */
-  markRead(id: string, userId: Scope): boolean {
+  unread(id: string): { through: number; count: number } {
+    const row = this.db.prepare(`
+      SELECT MAX(id) AS through, COALESCE(SUM(count), 0) AS count FROM chat_deliveries WHERE chat_id = ?
+    `).get(id);
+    return { through: Number(row?.through ?? 0), count: Number(row?.count ?? 0) };
+  }
+
+  firstUnreadSeq(id: string, userId: Scope): number | null {
+    const s = scope(userId, 'c.user_id');
+    const row = this.db.prepare(
+      `SELECT m.seq FROM chat_deliveries d
+       JOIN chats c ON c.id = d.chat_id JOIN messages m ON m.id = d.message_id
+       WHERE d.chat_id = ? AND ${s.sql} ORDER BY d.id LIMIT 1`
+    ).get(id, ...s.params);
+    return typeof row?.seq === 'number' ? row.seq : null;
+  }
+
+  /** Aggregate across the owner's history, including chats outside the sidebar page. */
+  unreadChats(userId: Scope) {
     const s = scope(userId);
-    return this.db.prepare(`UPDATE chats SET unread_at = NULL WHERE id = ? AND ${s.sql}`).run(id, ...s.params).changes > 0;
+    const rows = this.db.prepare(`
+      SELECT id, folder, parent_id, pinned_at, (SELECT MAX(d.id) FROM chat_deliveries d WHERE d.chat_id = chats.id) AS through
+      FROM chats WHERE ${s.sql} AND kind IS NULL
+    `).all(...s.params) as unknown as (Pick<ChatRow, 'id' | 'folder' | 'parent_id' | 'pinned_at'> & { through: number | null })[];
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const unread = new Map<string, number>();
+    const folders = new Map<string, number>();
+    for (const row of rows) {
+      if (row.through == null) continue;
+      unread.set(row.id, row.through);
+      if (row.pinned_at != null) continue;
+      let root = row;
+      const seen = new Set([root.id]);
+      while (root.parent_id) {
+        const parent = byId.get(root.parent_id);
+        if (!parent || parent.pinned_at != null || seen.has(parent.id)) break;
+        seen.add(parent.id);
+        root = parent;
+      }
+      if (root.folder) folders.set(root.folder, (folders.get(root.folder) ?? 0) + 1);
+    }
+    return { unread, folders: Object.fromEntries(folders) };
+  }
+
+  /** A concurrent delivery with a higher id stays unread. */
+  markRead(id: string, userId: Scope, through: number): boolean {
+    if (!this.get(id, userId)) return false;
+    this.db.prepare('DELETE FROM chat_deliveries WHERE chat_id = ? AND id <= ?').run(id, through);
+    return true;
   }
 
   organize(id: string, { folder = null, tags }: { folder?: unknown; tags?: unknown } = {}, userId: Scope): ChatRow | null {
@@ -353,10 +403,15 @@ export class ChatStore {
    * are not the owner's are skipped. Neither move counts as activity, so the
    * list order stays. 'missing' when there is no such folder.
    */
-  setFolderChats(name: string, ids: string[], userId: Scope): number | 'missing' {
+  setFolderChats(name: string, ids: string[], userId: Scope, expectedIds?: string[]): number | 'missing' | 'changed' {
     const owner = ownerOf(userId);
     const s = scope(owner);
     if (!this.db.prepare(`SELECT 1 FROM folders WHERE name = ? AND ${s.sql}`).get(name, ...s.params)) return 'missing';
+    if (expectedIds) {
+      const current = this.db.prepare('SELECT id FROM chats WHERE folder = ? AND ' + s.sql).all(name, ...s.params);
+      const expected = new Set(expectedIds);
+      if (current.length !== expected.size || current.some((row) => !expected.has(String(row.id)))) return 'changed';
+    }
     const keep = [...new Set(ids)];
     const marks = keep.map(() => '?').join(', ');
     this.db.exec('BEGIN');
@@ -376,11 +431,15 @@ export class ChatStore {
    * are deleted with it (each as a chat delete is). 'missing' when there is no
    * such folder of the owner's.
    */
-  deleteFolder(name: string, userId: Scope, { withChats = false } = {}): { chats: number } | 'missing' {
+  deleteFolder(name: string, userId: Scope, { withChats = false, expectedIds }: { withChats?: boolean; expectedIds?: string[] } = {}): { chats: number } | 'missing' | 'changed' {
     const owner = ownerOf(userId);
     const s = scope(owner);
     if (!this.db.prepare(`SELECT 1 FROM folders WHERE name = ? AND ${s.sql}`).get(name, ...s.params)) return 'missing';
     const ids = this.db.prepare(`SELECT id FROM chats WHERE folder = ? AND ${s.sql}`).all(name, ...s.params).map((r) => r.id as string);
+    if (withChats && expectedIds) {
+      const expected = new Set(expectedIds);
+      if (expected.size !== ids.length || ids.some((id) => !expected.has(id))) return 'changed';
+    }
     if (withChats) for (const id of ids) this.delete(id, owner);
     else this.db.prepare(`UPDATE chats SET folder = NULL WHERE folder = ? AND ${s.sql}`).run(name, ...s.params);
     this.db.prepare(`DELETE FROM folders WHERE name = ? AND ${s.sql}`).run(name, ...s.params);
@@ -398,7 +457,7 @@ export class ChatStore {
   /**
    * A model-written title for a chat still named after its first message.
    * Unscoped (the run already holds the chat); `from` is the title it had when
-   * the request went out, so a rename made meanwhile is never overwritten.
+   * the turn began, so a rename made meanwhile is never overwritten.
    */
   retitle(id: string, from: string, title: string): boolean {
     const clean = title.replace(/\s+/g, ' ').trim().slice(0, 120);
@@ -521,6 +580,9 @@ export class ChatStore {
       // A frozen compaction boundary inside the cut no longer describes anything,
       // so the pinned cache breakpoint it drives has to go with it.
       const chat = this.byId(chatId);
+      if (chat?.fork_seq != null && chat.fork_seq >= seq) {
+        this.db.prepare('UPDATE chats SET fork_seq = ? WHERE id = ?').run(seq - 1, chatId);
+      }
       if (chat && chat.boundary_seq >= seq) this.touch(chatId, { boundary_seq: -1 });
       // Same for the hard window: a cut at or past the rewind point would hide
       // the very question being asked again. A checkpoint summarises what that
@@ -569,7 +631,7 @@ export class ChatStore {
     const id = randomUUID();
     this.db.exec('BEGIN');
     try {
-      this.create({ id, title: `${src.title} (fork)` }, userId);
+      this.create({ id, title: `${src.title} (branch)` }, userId);
       this.db.prepare('UPDATE chats SET parent_id = ?, fork_seq = ?, folder = ?, model = ? WHERE id = ?').run(chatId, throughSeq, src.folder, src.model, id);
       // The files the model made go with their answers, as the fork's own: the
       // notes that name them are rewritten to the copies, so the fork's cards

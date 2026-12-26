@@ -1,4 +1,5 @@
-import { randomBytes, createHmac, createHash, timingSafeEqual, scryptSync } from 'node:crypto';
+import { randomBytes, createHmac, createHash, timingSafeEqual, scrypt } from 'node:crypto';
+import { HttpError } from '../http.ts';
 import { BlockList, isIP } from 'node:net';
 import type { IncomingMessage } from 'node:http';
 import type { TLSSocket } from 'node:tls';
@@ -71,21 +72,52 @@ export function clearCookie({ secure = false } = {}): string {
 
 /* ---------- local passwords ---------- */
 
-const SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const LEGACY_SCRYPT = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+const SCRYPT = { ...LEGACY_SCRYPT, N: 32768, p: 3 };
+let activeHashes = 0;
+const waitingHashes: (() => void)[] = [];
 
-/** `scrypt$<salt hex>$<hash hex>` -- what authPassword holds. Never plaintext. */
-export function hashPassword(password: unknown): string {
-  const salt = randomBytes(16);
-  const hash = scryptSync(String(password), salt, 32, SCRYPT);
-  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
+async function derive(password: string, salt: Buffer, options: typeof SCRYPT): Promise<Buffer> {
+  if (activeHashes >= 2) {
+    if (waitingHashes.length >= 16) throw new HttpError(503, 'Password verification is busy. Try again shortly.');
+    await new Promise<void>((resume) => waitingHashes.push(resume));
+  } else activeHashes++;
+  try {
+    return await new Promise<Buffer>((resolve, reject) => {
+      scrypt(password, salt, 32, options, (err, key) => err ? reject(err) : resolve(key));
+    });
+  } finally {
+    const next = waitingHashes.shift();
+    if (next) next();
+    else activeHashes--;
+  }
 }
 
-export function verifyPassword(password: unknown, stored: string | null | undefined): boolean {
-  const [kind, saltHex, hashHex] = String(stored || '').split('$');
-  if (kind !== 'scrypt' || !saltHex || !hashHex) return false;
-  const expected = Buffer.from(hashHex, 'hex');
-  const actual = scryptSync(String(password ?? ''), Buffer.from(saltHex, 'hex'), expected.length, SCRYPT);
-  return timingSafeEqual(actual, expected);
+export async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  const hash = await derive(password, salt, SCRYPT);
+  return `scrypt-v2$${salt.toString('hex')}$${hash.toString('hex')}`;
+}
+
+export const legacyPasswordHash = (stored: string): boolean => stored.startsWith('scrypt$');
+
+export async function verifyPassword(password: string, stored: string | null | undefined): Promise<boolean> {
+  const [kind, salt, hash, extra] = (stored ?? '').split('$');
+  if ((kind !== 'scrypt' && kind !== 'scrypt-v2') || extra !== undefined ||
+      !salt || !hash || !/^[0-9a-f]{32}$/.test(salt) || !/^[0-9a-f]{64}$/.test(hash)) return false;
+  const actual = await derive(password, Buffer.from(salt, 'hex'), kind === 'scrypt' ? LEGACY_SCRYPT : SCRYPT);
+  return timingSafeEqual(actual, Buffer.from(hash, 'hex'));
+}
+
+/** Only an authenticated proxy hop can supply a client address. */
+export function clientAddress(req: IncomingMessage, trusted: string[]): string {
+  const peer = req.socket.remoteAddress || '?';
+  const forwarded = req.headers['x-forwarded-for'];
+  const normalize = (ip: string) => ip.replace(/^::ffff:(?=\d+\.)/i, '');
+  if (!ipInCidrs(peer, trusted) || typeof forwarded !== 'string') return normalize(peer);
+  const hops = forwarded.split(',').map((ip) => normalize(ip.trim()));
+  if (hops.length > 32 || hops.some((ip) => !isIP(ip))) return normalize(peer);
+  return hops.reverse().find((ip) => !ipInCidrs(ip, trusted)) ?? normalize(peer);
 }
 
 /** The raw session token from a validly signed cookie, or null. */

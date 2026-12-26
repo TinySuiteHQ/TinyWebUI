@@ -11,15 +11,15 @@ import { toolExecutor, type Approve, type Hooks } from './tool_executor.ts';
 import { ASK_USER } from '../tools/ask_tool.ts';
 import { openTasksNote } from '../tools/task_tool.ts';
 import { runAgentLoop, runHooks } from '../harness/agent.ts';
-import { needsReply, REPLY_INSTRUCTION, emDashFilter, noEmDash } from '../assistant/assistant.ts';
+import { needsReply, replyInstruction, emDashFilter, noEmDash } from '../assistant/assistant.ts';
 import type { ToolArgs } from '../tools/types.ts';
 import { repairToolHistory } from '../harness/history.ts';
 import { checkpointSource, checkpointSection, summarize } from '../harness/checkpoint.ts';
 import { harnessBlock, budgetFooter } from '../harness/prompt.ts';
-import { isOpenRouter, post, streamChunks, retryDelay, sleep, STREAM_RETRIES, StreamError } from '../harness/provider.ts';
+import { buildBody, isOpenRouter, post, streamChunks, retryDelay, sleep, STREAM_RETRIES, StreamError } from '../harness/provider.ts';
 import { EVENT, type RetryInfo } from '../../shared/events.ts';
 import {
-  digest, planEpoch, applyEpoch, planWindow, windowRows, estimateTokens, estimateToolTokens
+  digest, planEpoch, applyEpoch, planWindow, windowRows, estimateTokens, estimateToolTokens, calibration, fitToWindow, remainingContext
 } from './compact.ts';
 
 /**
@@ -34,8 +34,61 @@ import {
  * results that were stubbed on arrival at full size, because the turn that
  * fetched them sent them whole -- the next request sends the stub instead.
  */
+/** The rounds a turn may take, before its last reply without tools. */
+const roundsOf = (cfg: Pick<Config, 'maxToolRounds'>) => Math.max(1, cfg.maxToolRounds || 12);
+
+/** Which MCP server offers a tool, for attribution; the built-ins have none. */
+export const toolOwner = (hub: McpHub | null | undefined) => (name: string | undefined) => hub?.routes?.get(name!)?.server || 'built-ins';
+
+/**
+ * The system prompt as labelled parts, joined with blank lines into the real
+ * one: Statistics and the context meter weigh them apart. Built once per turn
+ * (after the window, so a checkpoint only changes it when the window moves,
+ * a cold request anyway), so every round of it sends the same system bytes.
+ * Server-level MCP guidance (call order, when to prefer one tool over
+ * another) rides along after the harness block.
+ */
+export function systemPartsFor({ cfg, tools, hub, summary }:
+  { cfg: Config; tools: ToolDef[]; hub: McpHub | null | undefined; summary: string | null }): SystemPart[] {
+  const harness = harnessBlock({
+    maxRounds: roundsOf(cfg), hasTools: tools.length > 0, timeZone: cfg.timezone, progress: cfg.progressUpdates === true,
+    canAsk: tools.some((t) => t.function?.name === ASK_USER)
+  });
+  return [
+    { category: 'operator', text: cfg.systemPrompt },
+    { category: 'harness', text: harness },
+    { category: 'mcp_instructions', text: hub?.instructionsBlock?.() ?? '' },
+    { category: 'checkpoint', text: summary ? checkpointSection(summary) : '' }
+  ];
+}
+
+export const withSystemParts = <C extends Config>(cfg: C, parts: SystemPart[]): C =>
+  ({ ...cfg, systemPrompt: parts.map((p) => p.text).filter(Boolean).join('\n\n') });
+
+/**
+ * Stored rows as the wire messages a request sends, and the index of the last
+ * one inside the frozen prefix (the pinned breakpoint; -1 before the first
+ * epoch, when nothing is frozen yet). Reasoning behind the frozen boundary
+ * goes too: providers only need it echoed within the turn that made it, and
+ * the boundary moves only at an epoch, a cold request anyway, so dropping it
+ * never costs cache.
+ */
+export function wireHistory(rows: MessageRow[], boundarySeq: number): { working: ChatMessage[]; epochIndex: number } {
+  const seqOf = new Map<ChatMessage, number>();
+  const working = repairToolHistory(rows.map((r) => {
+    const w = toWire(r);
+    if (boundarySeq >= 0 && r.seq < boundarySeq) { delete w.reasoning_details; delete w.reasoning; }
+    seqOf.set(w, r.seq);
+    return w;
+  }));
+  // Found by seq, not row index: a repair can add or drop messages before it.
+  const epochIndex = boundarySeq >= 0 ? working.findIndex((w) => seqOf.get(w)! >= boundarySeq) - 1 : -1;
+  return { working, epochIndex };
+}
+
 /** An assistant round as stored: what the model sent, what it cost, and which model (and catalog entry) served it. */
 export interface AssistantMessage extends ChatMessage { content: string | null; usage: StoredUsage; model: string; entry_id: string | null }
+type SavedRound = { assistant: AssistantMessage; seq: number; hasReply: boolean };
 
 function historyTokens(rows: MessageRow[], cfg: Config, tools: ToolDef[]) {
   const last = rows.findLastIndex((r) => r.usage_json);
@@ -85,7 +138,7 @@ export interface AssistantRun {
  * One chat turn: decides compaction and the hard window up front, then drives
  * the generic loop in agent.js with TinyWebUI's runtime -- the provider stream,
  * the tool policy, and persistence. `emit(event)` is called for every UI event.
- * Returns the messages appended to the conversation.
+ * Returns the model's final reply, if it gave one.
  */
 export async function runChat({
   cfg, chatId, store, tools, hub, emit, signal, historyFromSeq = null, unattended = false,
@@ -105,25 +158,19 @@ export async function runChat({
   // A thread with an assistant (assistant/assistant.ts): its own approval
   // rule and memory identity, and a last request that turns the work into a
   // short message. null for an ordinary chat.
-  assistant = null
+  assistant = null, workspaceAll, roleApproval,
+  // How many tokens a request to this model may hold, when known (its setting
+  // or its endpoint): compaction and the hard window fit under it.
+  contextWindow = null
 }: {
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
-  assistant?: AssistantRun | null;
-}): Promise<(AssistantMessage | NewMessage)[]> {
-  const maxRounds = Math.max(1, cfg.maxToolRounds || 12);
-  const operatorPrompt = cfg.systemPrompt;
-
-  // Built once per turn, so every round of it sends the same system bytes.
-  // Server-level MCP guidance (call order, when to prefer one tool over
-  // another) rides along after the harness block.
-  const instructions = hub?.instructionsBlock?.();
-  const harness = harnessBlock({
-    maxRounds, hasTools: tools.length > 0, timeZone: cfg.timezone,
-    canAsk: tools.some((t) => t.function?.name === ASK_USER)
-  });
-  const owner = (name: string | undefined) => hub?.routes?.get(name!)?.server || 'built-ins';
+  workspaceAll?: boolean; roleApproval?: string;
+  assistant?: AssistantRun | null; contextWindow?: number | null;
+}): Promise<string | null> {
+  const maxRounds = roundsOf(cfg);
+  const owner = toolOwner(hub);
 
   // Optional request fields this endpoint has already refused, learned once per turn.
   const disabled = new Set<string>();
@@ -135,10 +182,6 @@ export async function runChat({
   // One loader for every (re)read, so a reload after compaction can't drop the
   // automation boundary or the hard window.
   const scopeStart = Number.isSafeInteger(historyFromSeq) ? historyFromSeq : null;
-  const scoped = () => {
-    const all = store.messages.list(chatId);
-    return scopeStart == null ? all : all.filter((row) => row.seq >= scopeStart);
-  };
   // A checkpoint written under another history boundary (an automation run
   // in the same chat, or the chat itself) summarises messages this run must
   // not see, so it only counts when the boundary matches.
@@ -148,7 +191,7 @@ export async function runChat({
     // A summary that is not text is no summary: the window falls back to sending what it has.
     return cp && typeof cp.summary === 'string' && cp.scopeStart === scopeStart ? cp as { summary: string, scopeStart: unknown } : null;
   };
-  const load = () => windowRows(scoped(), store.chats.byId(chatId)!.window_seq, { summarized: Boolean(checkpoint()) });
+  const load = () => loadWindow(store, chatId, store.chats.byId(chatId)!.window_seq, Boolean(checkpoint()), scopeStart ?? 0);
   let rows = load();
   const chat = store.chats.byId(chatId)!;
   const keepTurns = Math.max(1, cfg.keepTurns || 2);
@@ -160,7 +203,21 @@ export async function runChat({
   // request is cold from that message on whatever we do. An epoch opened now
   // rides on that miss for free instead of costing its own later.
   const stubSwap = swapsStubThisTurn(rows, cfg);
-  const threshold = cfg.compactThreshold || 0;
+  // Both limits fit under the model's window when it is known (fitToWindow),
+  // counted in the provider's tokens through this chat's own scale.
+  const scale = contextWindow ? calibration(rows, cfg.model, entryId ?? null) ?? 1 : 1;
+  const assess = (candidate: MessageRow[], summary: string | null) =>
+    measureContext({ cfg, tools, hub, summary, rows: candidate, boundary: store.chats.byId(chatId)!.boundary_seq, scale, chatId });
+  const assessment = assess(rows, checkpoint()?.summary ?? null);
+  const limits = fitToWindow(
+    { threshold: cfg.compactThreshold || 0, maxHistory: cfg.maxHistoryTokens || 0, maxTokens: assessment.reply },
+    { window: contextWindow, overhead: assessment.overhead });
+  const checkCapacity = (body: RequestBody, estimated: number) => {
+    if (contextWindow && remainingContext(contextWindow, outputLimit(body), Math.ceil(scale * estimated)) < 0) {
+      throw new Error('This request may exceed the model’s context window. Shorten the request, reduce the reply limit or enabled tools, or choose a model with a larger window.');
+    }
+  };
+  const threshold = limits.threshold;
   if (threshold > 0) {
     const plan = planEpoch(rows, {
       threshold,
@@ -170,7 +227,9 @@ export async function runChat({
     const done = plan && applyEpoch(store, chat, plan, { minSaved: cfg.compactMinSaved || 0 });
     if (done) {
       rows = load();
-      emit({
+      // Not in an assistant's thread (nor the window's notice below): it reads
+      // as messages from a person, and housekeeping is not one of them.
+      if (!assistant) emit({
         type: EVENT.NOTICE,
         text: `Context compacted (epoch ${done.epoch}): ${done.saved.toLocaleString('en-US')} chars of earlier tool output and images moved out of the window. Use expand_context to read any of it.`
       });
@@ -181,65 +240,57 @@ export async function runChat({
   // The hard window, for when stubbing is not enough: a long conversation of
   // plain text has nothing for an epoch to shrink. Checked after the epoch so
   // it only ever moves when compaction has already done what it can.
-  const maxHistory = cfg.maxHistoryTokens || 0;
+  // planWindow weighs rows by estimate, so the limit goes back into estimated tokens.
+  const maxHistory = limits.maxHistory > 0 ? Math.max(1, Math.floor(limits.maxHistory / scale)) : 0;
   const cut = planWindow(rows, {
     maxTokens: maxHistory, targetTokens: Math.floor(maxHistory / 2), keepTurns, toWire
   });
   if (cut != null) {
     const before = rows.length;
-    const summary = cfg.llmCompaction
-      ? await summarizeDropped({ cfg, store, chatId, emit, signal, previous: checkpoint(),
-        dropped: scoped().filter((r) => r.seq >= (rows[0]?.seq ?? 0) && r.seq < cut) })
+    const retained = loadWindow(store, chatId, cut, false, scopeStart ?? 0);
+    const bare = assess(retained, null);
+    checkCapacity(bare.body, bare.input.estimatedTotal);
+    let summary = cfg.llmCompaction
+      ? await summarizeDropped({ cfg, store, chatId, emit, signal, previous: checkpoint(), checkCapacity,
+        dropped: store.messages.list(chatId, rows[0]?.seq ?? scopeStart ?? 0, cut) })
       : null;
+    let candidate = summary ? loadWindow(store, chatId, cut, true, scopeStart ?? 0) : retained;
+    const next = summary ? assess(candidate, summary) : bare;
+    if (summary && contextWindow && remainingContext(contextWindow, next.reply, Math.ceil(scale * next.input.estimatedTotal)) < 0) {
+      summary = null;
+      candidate = retained;
+    }
     // One statement, so a checkpoint is never stored against the wrong window.
     store.chats.touch(chatId, summary
       ? { window_seq: cut, checkpoint_json: JSON.stringify({ summary, throughSeq: cut - 1, scopeStart, model: cfg.model }) }
-      : { window_seq: cut });
-    rows = load();
-    emit({
+      : { window_seq: cut, checkpoint_json: null });
+    rows = candidate;
+    if (!assistant) emit({
       type: EVENT.NOTICE,
       text: `Context window full: the ${before - rows.length} oldest messages are no longer sent to the model (they stay in the transcript)`
         + (summary ? ' and are summarised for it instead.' : '.')
     });
   }
 
+  const first = assess(rows, checkpoint()?.summary ?? null);
+  checkCapacity(first.body, first.input.estimatedTotal);
+
   // Built once per turn, after the window, so every round of it sends the same
   // system bytes and a checkpoint only changes them when the window moves --
   // a cold request anyway. Kept apart so Statistics can say which part of the
   // system prompt costs what.
-  const cp = checkpoint();
-  const systemParts: SystemPart[] = [
-    { category: 'operator', text: operatorPrompt },
-    { category: 'harness', text: harness },
-    { category: 'mcp_instructions', text: instructions },
-    { category: 'checkpoint', text: cp ? checkpointSection(cp.summary) : '' }
-  ];
-  cfg = { ...cfg, systemPrompt: systemParts.map((p) => p.text).filter(Boolean).join('\n\n') };
+  const systemParts = systemPartsFor({ cfg, tools, hub, summary: checkpoint()?.summary ?? null });
+  cfg = withSystemParts(cfg, systemParts);
 
-  // Index of the last message inside the frozen prefix, for the pinned
-  // breakpoint. -1 before the first epoch, when there is nothing frozen yet.
-  const boundarySeq = store.chats.byId(chatId)!.boundary_seq;
-  // Reasoning behind the frozen boundary goes too. Providers only need it
-  // echoed within the turn that made it, and the boundary moves only at an
-  // epoch, which is a cold request anyway -- so dropping it never costs cache.
-  const seqOf = new Map<ChatMessage, number>();
-  const working = repairToolHistory(rows.map((r) => {
-    const w = toWire(r);
-    if (boundarySeq >= 0 && r.seq < boundarySeq) { delete w.reasoning_details; delete w.reasoning; }
-    seqOf.set(w, r.seq);
-    return w;
-  }));
-  // Found by seq, not row index: a repair can add or drop messages before it.
-  const epochIndex = boundarySeq >= 0
-    ? working.findIndex((w) => seqOf.get(w)! >= boundarySeq) - 1
-    : -1;
+  const { working, epochIndex } = wireHistory(rows, store.chats.byId(chatId)!.boundary_seq);
 
   // Whose turn this is, for MCP servers that keep data per user. Read from
   // the chat record, so it is the owner the route already authorised and not
   // anything the caller, the browser or the model could name.
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
-  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
-  const saved: { assistant: AssistantMessage; seq: number }[] = [];
+  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, workspaceAll, roleApproval, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
+  const saved: SavedRound[] = [];
+  const remember = (round: SavedRound) => { saved.push(round); };
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({
     messages: working,
     maxRounds,
@@ -248,8 +299,8 @@ export async function runChat({
       onEvent: emit,
       streamTurn: ({ messages, lastCall, pictures }) => streamTurn({
         cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, plain: Boolean(assistant?.plain),
-        attributionContext: { systemParts, owner },
-        onSaved: (assistant, seq) => saved.push({ assistant, seq })
+        attributionContext: { systemParts, owner }, checkCapacity,
+        onSaved: remember
       }),
       executeToolBatch: tools_.execute,
       pendingInput: takeInput && (async () => (await takeInput()).map((content) => {
@@ -279,12 +330,16 @@ export async function runChat({
   const draft = saved.at(-1);
   if (assistant?.replyPass && draft && !draft.assistant.tool_calls?.length && !signal?.aborted
       && needsReply(String(draft.assistant.content ?? ''), saved.some((x) => x.assistant.tool_calls?.length))) {
-    const replyRequest = [...repairToolHistory(load().map((r) => toWire(r))), { role: 'user' as const, content: REPLY_INSTRUCTION }];
-    emit({ type: EVENT.REPLY });
+    const replyRequest = [...repairToolHistory(load().map((r) => toWire(r))), { role: 'user' as const, content: replyInstruction(cfg.progressUpdates === true) }];
+    let announced = false;
     const reply = await streamTurn({
       cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages: replyRequest, lastCall: true, stubSwap, plain: assistant.plain,
       attributionContext: { systemParts, owner },
-      onSaved: (a, seq) => saved.push({ assistant: a, seq })
+      checkCapacity: (body, estimated) => {
+        checkCapacity(body, estimated);
+        if (!announced) { announced = true; emit({ type: EVENT.REPLY }); }
+      },
+      onSaved: remember
     });
     appended.push(reply);
   }
@@ -298,7 +353,10 @@ export async function runChat({
     store.messages.updateUsage(chatId, final.seq, final.assistant.usage);
   }
   emit({ type: EVENT.DONE, messages: appended });
-  return appended;
+  if (final?.hasReply && appended.at(-1) === final.assistant && !final.assistant.tool_calls?.length && !signal?.aborted) {
+    return final.assistant.content;
+  }
+  return null;
 }
 
 /**
@@ -336,20 +394,51 @@ export function prefixFingerprint(body: Pick<RequestBody, 'tools' | 'messages'>,
   return { tools, chain, matched, previous: previous ? previous.length : null };
 }
 
-async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, attributionContext, onSaved, plain = false }: {
+export function loadWindow(store: Store, chatId: string, windowSeq: number, summarized: boolean, scopeStart = 0) {
+  const from = Math.max(scopeStart, windowSeq);
+  const omitted = from > scopeStart ? store.messages.count(chatId, scopeStart, from) : 0;
+  return windowRows(store.messages.list(chatId, from), windowSeq, { summarized, omitted });
+}
+
+function outputLimit(body: RequestBody): number | null {
+  const limits = [body.max_completion_tokens, body.max_tokens].filter(
+    (limit): limit is number => typeof limit === 'number' && Number.isFinite(limit) && limit > 0);
+  return limits.length ? Math.max(...limits) : null;
+}
+
+export function measureContext({ cfg, tools, hub, summary, rows, boundary, scale, chatId }: {
+  cfg: Config; tools: ToolDef[]; hub: McpHub | null; summary: string | null; rows: MessageRow[];
+  boundary: number; scale: number; chatId?: string;
+}) {
+  const systemParts = systemPartsFor({ cfg, tools, hub, summary });
+  const { working, epochIndex } = wireHistory(rows, boundary);
+  const requestCfg = withSystemParts(cfg, systemParts);
+  const plan = { turn: working, tools, lastCall: false, epochIndex, chatId };
+  const body = buildBody(requestCfg, plan, new Set());
+  const empty = buildBody(requestCfg, { ...plan, turn: [] }, new Set());
+  const attribution = { systemParts, owner: toolOwner(hub) };
+  return {
+    body, input: attributeRequest(body, attribution), reply: outputLimit(body),
+    overhead: Math.ceil(scale * attributeRequest(empty, attribution).estimatedTotal)
+  };
+}
+
+async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, attributionContext, onSaved, checkCapacity, plain = false }: {
   // plain: the assistant chat's, whose text never carries an em dash (noEmDash).
   plain?: boolean;
   cfg: Config; entryId: string | null; chatId: string; store: Store; emit: Emit; signal?: AbortSignal; disabled: Set<string>; tools: ToolDef[];
   epochIndex: number; messages: ChatMessage[]; lastCall: boolean; stubSwap: boolean;
   // The newest pictures tools made this run; the reply pass sends none, since it only writes text.
   pictures?: Picture[];
-  attributionContext: Parameters<typeof attributeRequest>[1]; onSaved?: (assistant: AssistantMessage, seq: number) => void;
+  checkCapacity: (body: RequestBody, estimated: number) => void;
+  attributionContext: Parameters<typeof attributeRequest>[1]; onSaved?: (round: SavedRound) => void;
 }): Promise<AssistantMessage> {
   let input: InputEstimate | undefined;
   let prefix: PrefixFingerprint | undefined;
   const request = () => post(cfg, { turn: messages, tools, lastCall, epochIndex, chatId, pictures,
     onRequest: (body) => {
       input = attributeRequest(body, attributionContext);
+      checkCapacity(body, input.estimatedTotal);
       prefix = prefixFingerprint(body, lastChains.get(chatId));
       // Marks a break we chose (see swapsStubThisTurn), so Statistics doesn't
       // report it as a prefix bug.
@@ -454,7 +543,8 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   // only tried to call more tools. Say so in the transcript rather than
   // leaving a blank bubble; stored like any answer, so the next turn's model
   // sees it too and knows the question went unanswered.
-  if (!content.trim() && !toolCalls.some(Boolean)) {
+  const hasReply = Boolean(content.trim());
+  if (!hasReply && !toolCalls.some(Boolean)) {
     content = lastCall
       ? '(No answer: the tool budget ran out and the model replied without text. Ask again'
         + ' to have it answer from what it gathered, or raise maxToolRounds.)'
@@ -494,7 +584,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   // The provider id alone cannot tell apart entries built on the same model.
   assistant.entry_id = entryId;
   const seq = store.messages.add(chatId, assistant);
-  onSaved?.(assistant, seq);
+  onSaved?.({ assistant, seq, hasReply });
   if (usage) emit({ type: EVENT.USAGE, usage: assistant.usage });
   return assistant;
 }
@@ -505,13 +595,15 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
  * could not be made: the window then moves as it always has, dropping them
  * unsummarised, rather than failing the user's turn.
  */
-async function summarizeDropped({ cfg, store, chatId, emit, signal, previous, dropped }: {
+async function summarizeDropped({ cfg, store, chatId, emit, signal, previous, dropped, checkCapacity }: {
   cfg: Config; store: Store; chatId: string; emit: Emit; signal?: AbortSignal;
   previous: { summary: string } | null; dropped: MessageRow[];
+  checkCapacity: (body: RequestBody, estimated: number) => void;
 }): Promise<string | null> {
   try {
     const { text } = await summarize({
       cfg, signal, emit,
+      onRequest: (body) => checkCapacity(body, attributeRequest(body).estimatedTotal),
       // Raw rows, not the wire form: full tool text (cut down in the source)
       // and the artifact ids a stub would hide.
       source: checkpointSource({ previous: previous?.summary, rows: dropped.map((r) => ({

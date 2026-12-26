@@ -5,7 +5,7 @@
  * trained on -- no synthetic turns, nothing between a tool result and a reply.
  */
 import { post, streamChunks } from './provider.ts';
-import type { Emit, ProviderConfig, Role, ToolCall, Usage } from './types.ts';
+import type { RequestPlan, Emit, ProviderConfig, Role, ToolCall, Usage } from './types.ts';
 
 /** A row being summarised: the stored text, not the wire form. */
 export interface SourceRow { role: Role; content?: string | null; artifact_id?: string | null; tool_calls?: ToolCall[] }
@@ -71,8 +71,9 @@ export function checkpointSection(summary: string): string {
  * never stores half a summary. `usage` is reported through onUsage even when
  * the request fails partway, since it was still billed.
  */
-export async function summarize({ cfg, source, signal, emit, onUsage }: {
+export async function summarize({ cfg, source, signal, emit, onUsage, onRequest }: {
   cfg: ProviderConfig; source: string; signal?: AbortSignal; emit: Emit; onUsage?: (usage: Usage | null) => void;
+  onRequest?: RequestPlan['onRequest'];
 }): Promise<{ text: string; usage: Usage | null }> {
   const extraBody = { ...(cfg.extraBody || {}) };
   // Operator extras meant for the chat (forced tools, a response format) must
@@ -82,7 +83,7 @@ export async function summarize({ cfg, source, signal, emit, onUsage }: {
   // it, and reasoning spends the summary's own token budget.
   const summaryCfg = { ...cfg, systemPrompt: CHECKPOINT_PROMPT, maxTokens: cfg.compactionMaxTokens || 8192,
     cache: false, extraBody, thinkingLevel: null };
-  const res = await post(summaryCfg, { turn: [{ role: 'user', content: source }], tools: [], lastCall: true, epochIndex: -1 },
+  const res = await post(summaryCfg, { turn: [{ role: 'user', content: source }], tools: [], lastCall: true, epochIndex: -1, onRequest },
     signal, new Set(), emit);
   let text = '';
   let usage: Usage | null = null;

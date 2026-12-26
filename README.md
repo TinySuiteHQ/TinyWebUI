@@ -97,6 +97,8 @@ With Docker, run the image from [Docker Hub](https://hub.docker.com/r/marcellm01
 docker run -d --name tinywebui -p 127.0.0.1:7777:7777 -v tinywebui-data:/data marcellm01/tinywebui
 ```
 
+Get the first administrator’s setup code with `docker exec tinywebui node bin/tinywebui.ts users setup-code` and enter it on the setup screen.
+
 This publishes port 7777 on the host's loopback interface only. Keep the data volume: it contains the accounts, conversations and local password hashes.
 
 | Tag | Image |

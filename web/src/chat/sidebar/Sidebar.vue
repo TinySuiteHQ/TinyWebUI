@@ -42,14 +42,14 @@ const folderMenu = ref<string | null>(null);
 
 // Picking a chat or New is a way out of any open panel, unless it holds
 // unsaved edits the person chose to keep.
-const openChat = (id: string) => { if (panels.closeAll()) chat.openChat(id); };
-const newChat = () => { if (panels.closeAll()) { ui.sideView = 'chats'; chat.newChat(); } };
+const openChat = async (id: string) => { if (await panels.closeAll()) chat.openChat(id); };
+const newChat = async () => { if (await panels.closeAll()) { ui.sideView = 'chats'; chat.newChat(); } };
 
 /* ---------- assistants ---------- */
 
 const assistant = useAssistant();
 const showAssistants = computed(() => assistant.enabled && ui.sideView === 'assistants');
-const openAssistant = (id: string) => { if (panels.closeAll()) { void assistant.open(id); ui.closeDrawer(); } };
+const openAssistant = async (id: string) => { if (await panels.closeAll()) { void assistant.open(id); ui.closeDrawer(); } };
 /** The assistant being made (id null) or changed, in its dialog. */
 const assistantDialog = ref<{ id: string | null } | null>(null);
 function assistantSaved(id: string) {
@@ -63,9 +63,9 @@ watch(() => chats.chats, () => { void assistant.refresh(); }, { immediate: true 
 watch(() => chat.messenger, (on) => { if (on) ui.sideView = 'assistants'; }, { immediate: true });
 watch(() => assistant.enabled, (on) => { if (!on) ui.sideView = 'chats'; });
 /** A folder is a place to work in, not only to file into: a chat can start there. */
-function newChatIn(folder: string) {
+async function newChatIn(folder: string) {
   folderMenu.value = null;
-  if (!panels.closeAll()) return;
+  if (!await panels.closeAll()) return;
   chats.expanded.add(folder);
   chat.newChat({ folder });
 }
@@ -131,7 +131,9 @@ function bucketOf(updatedAt: number, now: number) {
 }
 
 type Row = { kind: 'heading', key: string, label: string } | { kind: 'chat', key: string, chat: ChatRow, depth: number };
-type Group = { folder: string | null, rows: Row[], count: number };
+type Group = { folder: string | null, rows: Row[], count: number, unread: number };
+const unreadChats = computed(() => chats.unreadCount);
+const badge = (n: number) => n >= 100 ? '100+' : String(n);
 
 // Pinned chats leave their folder and day for a section of their own above
 // the folders, most recently pinned first; their forks stay where they were.
@@ -202,7 +204,8 @@ const groups = computed<Group[]>(() => {
       withForks(c, 0, rows, seen);
       count += rows.length - before;
     }
-    return { folder, rows, count };
+    const unread = folder === null ? 0 : (Object.hasOwn(chats.unreadFolders, folder) ? chats.unreadFolders[folder] : 0);
+    return { folder, rows, count, unread };
   });
 });
 
@@ -366,12 +369,13 @@ function rowKey(e: KeyboardEvent, go: () => void) {
     <!-- Which list the sidebar shows; the chat or thread on screen is marked in the list itself. -->
     <div v-if="assistant.enabled" class="side-tabs" role="tablist" aria-label="Show">
       <button class="side-tab" type="button" role="tab" :class="{ on: !showAssistants }" :aria-selected="!showAssistants"
-              @click="ui.sideView = 'chats'">Chats</button>
+              @click="ui.sideView = 'chats'">Chats
+        <span v-if="unreadChats" class="unread-badge" :title="`${badge(unreadChats)} unread chats`">{{ badge(unreadChats) }}</span>
+      </button>
       <button id="open-assistants" class="side-tab" type="button" role="tab" :class="{ on: showAssistants }" :aria-selected="showAssistants"
               @click="ui.sideView = 'assistants'">
         Assistants
-        <span v-if="assistant.unreadCount && !showAssistants" class="adm-badge" :title="`${assistant.unreadCount} with something new`"
-              :aria-label="`${assistant.unreadCount} new`">{{ assistant.unreadCount }}</span>
+        <span v-if="assistant.unreadCount" class="unread-badge" :title="`${badge(assistant.unreadCount)} unread messages`">{{ badge(assistant.unreadCount) }}</span>
       </button>
     </div>
     <div class="side-scroll">
@@ -435,7 +439,8 @@ function rowKey(e: KeyboardEvent, go: () => void) {
                 <Icon class="folder-icon" :name="chats.expanded.has(g.folder) ? 'folderOpen' : 'folder'" />
                 <span class="chat-folder-name">{{ g.folder }}</span>
                 <span v-if="chats.prompts[g.folder]" class="folder-mark" title="Has its own instructions"><Icon name="instructions" size=".75rem" /></span>
-                <span class="chat-folder-count" :aria-label="`${g.count} chats`">{{ g.count }}</span>
+                <span v-if="g.unread" class="unread-badge" :title="`${badge(g.unread)} unread chats`">{{ badge(g.unread) }}</span>
+                <span v-else class="chat-folder-count" :aria-label="`${g.count} chats`">{{ g.count }}</span>
                 <span class="folder-actions">
                   <button class="folder-action folder-options" type="button" title="Folder options"
                           :aria-label="`Options for folder “${g.folder}”`" aria-haspopup="menu" :aria-expanded="folderMenu === g.folder"

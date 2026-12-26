@@ -100,7 +100,7 @@ test('a fork copies up to its point, is listed under its original, and costs not
   const fork = await load(upToAnswer.data.chat.id);
   assert.deepEqual(fork.messages.map((m) => m.content), (await load(id)).messages.slice(0, 4).map((m) => m.content));
   assert.ok(fork.messages.every((m) => !m.usage), 'a copied round carries no usage');
-  assert.match(fork.title, /\(fork\)$/);
+  assert.match(fork.title, /\(branch\)$/);
 
   const atQuestion = (await call(`/api/chats/${id}/questions/${q[1]}/fork`, { method: 'POST', body: { at: 'question' } })).data;
   assert.deepEqual((await load(atQuestion.chat.id)).messages.map((m) => m.role), ['user', 'assistant', 'user'], 'ends on the question');

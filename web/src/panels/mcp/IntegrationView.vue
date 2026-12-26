@@ -8,6 +8,7 @@
  * Everything here is plain data drawn as text. A server never supplies markup
  * or script, only values, so a hostile one can at worst show odd text.
  */
+import { useConfirmation } from '../../stores/confirmation.ts';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import Icon from '../../ui/Icon.vue';
 import { api } from '../../core/api.ts';
@@ -96,7 +97,9 @@ function startAction(action: ViewAction, row: ViewRow | null) {
 async function run(action: ViewAction, row: ViewRow | null, input: string | null) {
   // The server refuses a destructive action without this; the page's part is
   // making sure a person actually said yes.
-  if (action.destructive && !window.confirm(action.confirm || `${action.label}? This cannot be undone.`)) return;
+  if (action.destructive && !await useConfirmation().ask({
+    title: action.label + '?', detail: action.confirm || "This can't be undone.", label: action.label
+  })) return;
   busyAction.value = action.id;
   try {
     const res = await api.post<ActionReply>(`${props.base}/actions/${enc(action.id)}`, {

@@ -9,12 +9,16 @@ import { useSession } from '../stores/session.ts';
 import { useConfig } from '../stores/config.ts';
 import { useChats } from '../stores/chats.ts';
 import { useChat } from '../stores/chat.ts';
-import { usePanels, PANEL } from '../stores/panels.ts';
+import { useContextMeter } from '../stores/context.ts';
+import ConfirmationDialog from '../ui/ConfirmationDialog.vue';
+import { useConfirmation } from '../stores/confirmation.ts';
+import { usePanels, PANEL, inSettings } from '../stores/panels.ts';
 import { useUi } from '../stores/ui.ts';
 import { useTheme } from '../stores/theme.ts';
 import Icon from '../ui/Icon.vue';
 import Sidebar from '../chat/sidebar/Sidebar.vue';
 import ChatView from '../chat/ChatView.vue';
+import ThreadMedia from '../chat/assistant/ThreadMedia.vue';
 import SettingsDialog from './SettingsDialog.vue';
 import { FileViewer, LAZY, warmUp } from './lazy.ts';
 import { useViewer } from '../stores/viewer.ts';
@@ -23,6 +27,8 @@ const session = useSession();
 const config = useConfig();
 const chat = useChat();
 const panels = usePanels();
+const confirmation = useConfirmation();
+onBeforeUnmount(() => confirmation.finish(false));
 const ui = useUi();
 const viewer = useViewer();
 
@@ -53,6 +59,7 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => {
   ui.init();
   chat.init();
+  useContextMeter().init();
   chat.start();
   useChats().load();
   // The theme the server says, over the one App painted from last visit.
@@ -88,7 +95,11 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey));
       <component :is="LAZY[PANEL.MCP]" v-if="panels.seen.has(PANEL.MCP)" />
       <ChatView />
     </main>
+    <!-- Beside the thread, not over it, so the conversation stays readable. A page in main (Files, MCP) covers the thread, and this with it. -->
+    <ThreadMedia v-if="chat.messenger && ui.threadInfo && (panels.open === null || inSettings(panels.open))" />
     <SettingsDialog />
+    <ConfirmationDialog v-if="confirmation.request" v-bind="confirmation.request" danger
+                        @close="confirmation.finish(false)" @confirm="confirmation.finish(true)" />
     <FileViewer v-if="viewer.current" />
   </div>
 </template>

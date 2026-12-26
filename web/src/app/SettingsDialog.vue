@@ -40,7 +40,8 @@ function onCancel(e: Event) { e.preventDefault(); }
 // between): put the store in step, or reopen if a section kept unsaved edits.
 function onClose() {
   if (!inSettings(panels.open)) return;
-  if (!panels.closeAll()) el.value?.showModal();
+  if (!el.value?.open) el.value?.showModal();
+  void panels.closeAll();
 }
 // A click that lands on the dialog itself is on the backdrop around the frame.
 function onClick(e: MouseEvent) { if (e.target === el.value) panels.closeAll(); }

@@ -1,9 +1,10 @@
-import { json, readJson } from '../http.ts';
+import { ensureSetupCode, matchesSetupCode, removeSetupCode } from '../access/setup_code.ts';
+import { json, readJson, type Body } from '../http.ts';
 import { isClosed, enabledEntries, findEntry, labelFor, thinkingView, takesImages, usesTools } from '../config/models.ts';
 import type { ServerResponse } from 'node:http';
 import { modelsFor, customizeFor, fingerprint, passwordProblem, resolveAccess, DEFAULT_ROLE, MIN_PASSWORD_LENGTH } from '../access/policy.ts';
 import {
-  hashPassword, hashToken, verifyPassword, createSession, destroySession, sessionToken, sessionCookie, clearCookie, isSecureRequest, provisionExternalUser
+  hashPassword, hashToken, verifyPassword, clientAddress, legacyPasswordHash, createSession, destroySession, sessionToken, sessionCookie, clearCookie, isSecureRequest, provisionExternalUser
 } from '../access/auth.ts';
 import { createOidc, OidcError } from '../access/oidc.ts';
 import { groupsAllowed, identityOf, roleFromGroups } from '../access/oidc_config.ts';
@@ -20,7 +21,7 @@ import type { MeReply } from '../../shared/api.ts';
 // Failed logins per client address: 5 misses locks that address out for 15 minutes.
 const LOGIN_MAX = 5;
 const LOGIN_WINDOW_MS = 15 * 60_000;
-const DUMMY_PASSWORD_HASH = hashPassword('tinywebui timing placeholder');
+const DUMMY_PASSWORD_HASH = 'scrypt-v2$' + '0'.repeat(32) + '$' + '0'.repeat(64);
 // Access requests: per address, and how many may wait at once, so an open
 // sign-in page cannot be used to fill the admin's list.
 const REQUEST_MAX = 5;
@@ -41,7 +42,7 @@ const signinFailed = (res: ServerResponse, reason: SigninFailure, cookies: strin
 
 const exactPath = (path: string) => new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`);
 
-function localAccount(body: Record<string, any>): { error: string } | { error?: undefined; email: string; password: string } {
+function localAccount(body: Body): { error: string } | { error?: undefined; email: string; password: string } {
   const email = normalizeEmail(body.email);
   const password = typeof body.password === 'string' ? body.password : '';
   if (!validEmail(email)) return { error: 'enter a valid email address' };
@@ -50,8 +51,33 @@ function localAccount(body: Record<string, any>): { error: string } | { error?: 
   return { email, password };
 }
 
-export function authRoutes({ config, modelFor, multiUser, source, store, version }: Pick<RouteDeps, 'config' | 'modelFor' | 'multiUser' | 'source' | 'store' | 'version'>): Route[] {
-  const loginFailures = new Map();
+export function authRoutes({ config, modelFor, multiUser, source, store, version }: Pick<RouteDeps, 'config' | 'modelFor' | 'multiUser' | 'source' | 'store' | 'version'>, setupCodeRequired = () => false): Route[] {
+  const loginFailures = new Map<string, { first: number; count: number }>();
+  let sweptAt = 0;
+  function reserveLogin(keys: string[]) {
+    const now = Date.now();
+    if (now - sweptAt >= 60_000) {
+      for (const [key, entry] of loginFailures) {
+        if (now - entry.first >= LOGIN_WINDOW_MS) loginFailures.delete(key);
+      }
+      sweptAt = now;
+    }
+    const entries = keys.map((key) => {
+      const current = loginFailures.get(key);
+      return current && now - current.first < LOGIN_WINDOW_MS ? current : { first: now, count: 0 };
+    });
+    if (entries.some((entry) => entry.count >= LOGIN_MAX) || loginFailures.size >= 20_000) return null;
+    keys.forEach((key, index) => {
+      entries[index].count++;
+      loginFailures.set(key, entries[index]);
+    });
+    return () => {
+      keys.forEach((key, index) => {
+        const entry = entries[index];
+        if (loginFailures.get(key) === entry && --entry.count === 0) loginFailures.delete(key);
+      });
+    };
+  }
   const requestCounts = new Map<string, { first: number; count: number }>();
   // Reads the settings at each call, so a reload of the client's settings counts.
   const oidc = createOidc(() => config());
@@ -77,6 +103,7 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       return json(res, 200, {
         authMode: cfg.authMode,
         needsSetup: cfg.authMode === 'multiuser' && store.users.localCount() === 0,
+        setupCodeRequired: cfg.authMode === 'multiuser' && store.users.localCount() === 0 && setupCodeRequired(),
         // The sign-in page offers "Request access".
         canRequest: !auth.user && requestsOpen(cfg),
         logoutUrl: cfg.logoutUrl || '',
@@ -109,27 +136,31 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
     { method: 'POST', path: /^\/api\/auth\/login$/, feature: null, handle: async ({ req, res }) => {
       const cfg = config();
       if (cfg.authMode !== 'multiuser') return json(res, 404, { error: 'not found' });
-      const who = req.socket.remoteAddress || '?';
+      const { email, password: rawPassword } = await readJson(req);
+      const password = typeof rawPassword === 'string' ? rawPassword : '';
+      const normalized = normalizeEmail(email);
       const now = Date.now();
-      const f = loginFailures.get(who);
-      if (f && now - f.first > LOGIN_WINDOW_MS) loginFailures.delete(who);
-      const entry = loginFailures.get(who);
-      if (entry && entry.count >= LOGIN_MAX) {
-        return json(res, 429, { error: 'too many attempts, try again later' });
-      }
-      const body = await readJson(req);
-      const password = typeof body.password === 'string' ? body.password : '';
-      const user = store.users.byEmail(normalizeEmail(body.email));
-      const stored = user?.password_hash || DUMMY_PASSWORD_HASH;
-      if (!verifyPassword(password, stored) || !user) {
-        loginFailures.set(who, { first: entry?.first ?? now, count: (entry?.count ?? 0) + 1 });
+      const release = reserveLogin([`ip:${clientAddress(req, cfg.trustedProxyCidrs)}`, `email:${normalized.slice(0, 320)}`]);
+      if (!release) return json(res, 429, { error: 'too many attempts, try again later' });
+      const user = store.users.byEmail(normalized);
+      const stored = user?.password_hash ?? DUMMY_PASSWORD_HASH;
+      let verified: boolean;
+      try { verified = await verifyPassword(password, stored); }
+      catch (err) { release(); throw err; }
+      if (!verified || !user?.password_hash) {
         audit('auth.rejected', { reason: 'bad_password' });
         return json(res, 401, { error: 'wrong email or password' });
       }
       // A pending account signs in to the waiting room, which opens the app once an admin approves it;
       // its session reaches nothing else (auth_gate.ts).
-      if (user.status === 'disabled') return json(res, 403, { error: 'account disabled' });
-      loginFailures.delete(who);
+      release();
+      if (legacyPasswordHash(stored)) {
+        const upgraded = await hashPassword(password);
+        if (!store.users.replacePassword(user.id, stored, upgraded)) return json(res, 409, { error: 'account changed, sign in again' });
+      } else if (store.users.get(user.id)?.password_hash !== stored) {
+        return json(res, 409, { error: 'account changed, sign in again' });
+      }
+      if (store.users.get(user.id)?.status === 'disabled') return json(res, 403, { error: 'account disabled' });
       store.users.sync(user.id, { last_login_at: now });
       const token = createSession(store, user.id, cfg.sessionTtlDays);
       audit('auth.login', { userId: user.id });
@@ -141,15 +172,27 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       const cfg = config();
       if (cfg.authMode !== 'multiuser') return json(res, 404, { error: 'not found' });
       if (store.users.localCount() !== 0) return json(res, 409, { error: 'this installation already has an administrator' });
-      const account = localAccount(await readJson(req));
+      const body = await readJson(req);
+      const dbPath = source.dbPath(cfg);
+      const allowedToClaim = () => {
+        if (!setupCodeRequired()) return true;
+        ensureSetupCode(dbPath);
+        return matchesSetupCode(dbPath, body.setupCode);
+      };
+      if (store.users.localCount() !== 0) return json(res, 409, { error: 'this installation already has an administrator' });
+      if (!allowedToClaim()) return json(res, 403, { error: 'a valid administrator setup code is required' });
+      const account = localAccount(body);
       if (account.error !== undefined) return json(res, 400, { error: account.error });
-      let user;
-      try {
-        user = store.users.createFirstLocal({ ...account, passwordHash: hashPassword(account.password) });
-      } catch (err) {
-        return json(res, 409, { error: 'that email address is already in use' });
-      }
+      const passwordHash = await hashPassword(account.password);
+      if (store.users.localCount() !== 0) return json(res, 409, { error: 'this installation already has an administrator' });
+      if (!allowedToClaim()) return json(res, 403, { error: 'a valid administrator setup code is required' });
+      if (store.users.byEmail(account.email)) return json(res, 409, { error: 'that email address is already in use' });
+      const user = store.users.createFirstLocal({ ...account, passwordHash });
       if (!user) return json(res, 409, { error: 'this installation already has an administrator' });
+      if (setupCodeRequired()) {
+        try { removeSetupCode(dbPath); }
+        catch { log.warn('The administrator was created, but the used setup code file could not be removed.'); }
+      }
       store.claimUnowned(user.id, { removeUserId: OWNER_ID });
       const token = createSession(store, user.id, cfg.sessionTtlDays);
       audit('user.provisioned', { userId: user.id, role: 'admin', status: 'approved', source: 'first-account' });
@@ -178,7 +221,7 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim() : null;
       requestCounts.set(who, { first: entry.first, count: entry.count + 1 });
       // Hashed either way, so an address that already exists takes as long as one that does not.
-      const outcome = store.users.requestAccess({ email: account.email, note, passwordHash: hashPassword(account.password), maxWaiting: MAX_WAITING });
+      const outcome = store.users.requestAccess({ email: account.email, note, passwordHash: await hashPassword(account.password), maxWaiting: MAX_WAITING });
       if (outcome === 'full') return json(res, 503, { error: 'too many requests are waiting already; try again later' });
       if (outcome === 'created') audit('user.access_requested', { email: account.email });
       else audit('auth.rejected', { reason: 'request_for_existing_email' });
@@ -193,11 +236,12 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       if (account.error !== undefined) return json(res, 400, { error: account.error });
       const inviteToken = typeof body.token === 'string' ? body.token.trim() : '';
       if (!/^[0-9a-f]{64}$/i.test(inviteToken)) return json(res, 400, { error: 'invalid or expired invitation' });
+      const passwordHash = await hashPassword(account.password);
       let result;
       try {
         result = store.users.acceptInvite({
           tokenHash: hashToken(inviteToken), email: account.email,
-          passwordHash: hashPassword(account.password)
+          passwordHash
         });
       } catch (err) {
         return json(res, 409, { error: 'that email address is already in use' });
@@ -284,22 +328,23 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       const cfg = config();
       const user = auth.user;
       if (cfg.authMode !== 'multiuser' || !user?.password_hash) return json(res, 404, { error: 'this account has no password to change' });
-      const key = `password:${user.id}`;
-      const now = Date.now();
-      const f = loginFailures.get(key);
-      if (f && now - f.first > LOGIN_WINDOW_MS) loginFailures.delete(key);
-      const entry = loginFailures.get(key);
-      if (entry && entry.count >= LOGIN_MAX) return json(res, 429, { error: 'too many attempts, try again later' });
       const { current, password } = await readJson(req);
-      if (!verifyPassword(typeof current === 'string' ? current : '', user.password_hash)) {
-        loginFailures.set(key, { first: entry?.first ?? now, count: (entry?.count ?? 0) + 1 });
+      const release = reserveLogin([`email:${user.email}`, `ip:${clientAddress(req, cfg.trustedProxyCidrs)}`]);
+      if (!release) return json(res, 429, { error: 'too many attempts, try again later' });
+      let verified: boolean;
+      try { verified = await verifyPassword(typeof current === 'string' ? current : '', user.password_hash); }
+      catch (err) { release(); throw err; }
+      if (!verified) {
         audit('auth.password_change_rejected', { userId: user.id });
         return json(res, 403, { error: 'your current password is not right' });
       }
+      release();
       const problem = passwordProblem(password);
-      if (problem) return json(res, 400, { error: problem });
-      loginFailures.delete(key);
-      store.users.setPassword(user.id, hashPassword(password));
+      if (problem || typeof password !== 'string') return json(res, 400, { error: problem || 'password must be text' });
+      const passwordHash = await hashPassword(password);
+      if (!store.users.replacePassword(user.id, user.password_hash, passwordHash)) {
+        return json(res, 409, { error: 'account changed, sign in again' });
+      }
       const token = sessionToken(req, cfg);
       if (token) store.users.deleteOtherSessions(user.id, hashToken(token));
       audit('auth.password_changed', { userId: user.id, by: user.id });

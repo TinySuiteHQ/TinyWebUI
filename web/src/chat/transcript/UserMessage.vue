@@ -7,7 +7,7 @@
  * dropped or added there go along only when it is resubmitted.
  */
 import { computed, nextTick, ref } from 'vue';
-import { isUploading, retryPayload, wireImage, type UserItem, type Img } from '../../model/turn_model.ts';
+import { imageSource, isUploading, retryPayload, wireImage, type UserItem, type Img } from '../../model/turn_model.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useViewer, type ViewItem } from '../../stores/viewer.ts';
 import Icon from '../../ui/Icon.vue';
@@ -16,12 +16,14 @@ import AttachmentTray from '../composer/AttachmentTray.vue';
 import ReplyQuote from '../assistant/ReplyQuote.vue';
 import { quoteOf } from '../../../../shared/assistant.ts';
 import { useAssistant } from '../../stores/assistant.ts';
+import { messageLinks } from '../../core/md.ts';
 import { clock, full } from '../../core/when.ts';
 const assistants = useAssistant();
 
 const props = defineProps<{ item: UserItem }>();
 const chat = useChat();
 
+const parts = computed(() => messageLinks(props.item.text));
 const editing = computed(() => chat.editing === props.item.id);
 const messenger = computed(() => chat.messenger);
 function reply() {
@@ -35,7 +37,7 @@ const area = ref<HTMLTextAreaElement>();
 const bar = ref<InstanceType<typeof ComposerBar>>();
 const copied = ref(false);
 
-const src = (img: Img) => `data:${img.mime};base64,${img.dataBase64 ?? img.data}`;
+const src = (img: Img) => imageSource(img, chat.chatId);
 const rows = computed(() => Math.min(12, text.value.split('\n').length + 1));
 // Opens in the app's viewer, stepping through this message's other files.
 const viewer = useViewer();
@@ -73,7 +75,7 @@ async function save() {
       images: images.filter((_, i) => keptImages.value.has(i)).map(wireImage)
     }
   });
-  if (confirmed) chat.beginEdit(null);
+  if (confirmed && chat.editing === props.item.id) chat.beginEdit(null);
 }
 
 // Retry means "this question again", with every attachment it was asked with.
@@ -102,8 +104,7 @@ function onKey(e: KeyboardEvent) {
 <template>
   <div class="msg user" :class="{ editing }" :data-item="item.id" :data-seq="item.seq ?? undefined" data-part="question">
     <ReplyQuote v-if="item.reply && !editing" :reply="item.reply" />
-    <div v-if="!editing" class="body">{{ item.text }}<span v-if="item.reactions.assistant" class="reaction-badge" :title="`${assistants.name} reacted ${item.reactions.assistant}`">{{ item.reactions.assistant }}</span></div>
-    <time v-if="messenger && item.at && !editing" class="msg-time" :datetime="new Date(item.at).toISOString()" :title="full(item.at)">{{ clock(item.at) }}</time>
+    <div v-if="!editing" class="body"><template v-for="(part, index) in parts" :key="index"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer">{{ part.text }}</a><template v-else>{{ part.text }}</template></template><span v-if="item.reactions.assistant" class="reaction-badge" :title="`${assistants.name} reacted ${item.reactions.assistant}`">{{ item.reactions.assistant }}</span></div>
     <div v-if="!editing && item.docs.length" class="msg-attachments">
       <button v-for="(d, i) in item.docs" :key="d.id" type="button" class="attachment-chip" :class="{ uploading: isUploading(d) }"
               :disabled="isUploading(d)" :title="isUploading(d) ? `Uploading ${d.filename}…` : `Open ${d.filename}`" @click="view('doc', i)">
@@ -116,6 +117,7 @@ function onKey(e: KeyboardEvent) {
         <img class="msg-image-thumb" :src="src(img)" :alt="img.filename || 'attached image'">
       </button>
     </div>
+    <time v-if="messenger && item.at && !editing" class="msg-time" :datetime="new Date(item.at).toISOString()" :title="full(item.at)">{{ clock(item.at) }}</time>
     <form v-if="editing" class="composer composer-inline" @submit.prevent="save" @dragover.prevent @dragenter.prevent
           @drop.prevent="bar?.stageAll($event.dataTransfer?.files)">
       <div v-if="item.docs.length || item.images.length" class="edit-artifacts">
@@ -135,18 +137,19 @@ function onKey(e: KeyboardEvent) {
         </button>
       </ComposerBar>
     </form>
-    <!-- One that has not been saved yet (the one being sent right now) gets no controls. -->
-    <div v-if="item.seq != null && !editing" class="msg-tools">
+    <!-- Reserve the row while a new question is being saved so its answer
+         stays put when the question's stored sequence arrives. -->
+    <div v-if="!editing" class="msg-tools" :inert="item.seq == null">
       <button v-if="messenger" type="button" class="icon-btn" title="Reply to this message" aria-label="Reply" @click="reply">
         <Icon name="reply" size="1rem" /></button>
-      <button type="button" class="icon-btn act-main" :title="copied ? 'Copied' : 'Copy question'" aria-label="Copy question" @click="copy">
+      <button type="button" class="icon-btn" :title="copied ? 'Copied' : 'Copy question'" aria-label="Copy question" @click="copy">
         <Icon :name="copied ? 'check' : 'copy'" size="1rem" /></button>
       <template v-if="!messenger">
       <button type="button" class="icon-btn" title="Edit: rewrite this question and answer it again" aria-label="Edit question"
               :disabled="chat.busy" @click="beginEdit"><Icon name="edit" size="1rem" /></button>
       <button type="button" class="icon-btn" title="Retry: answer this question again from scratch" aria-label="Retry question"
               :disabled="chat.busy" @click="retry"><Icon name="retry" size="1rem" /></button>
-      <button type="button" class="icon-btn" title="Fork: a new chat from here, listed under this one" aria-label="Fork from this question"
+      <button type="button" class="icon-btn" title="Branch from here" aria-label="Branch from this message"
               :disabled="chat.busy" @click="fork"><Icon name="fork" size="1rem" /></button>
       <button type="button" class="icon-btn act-danger" title="Delete this question and everything after it" aria-label="Delete question"
               :disabled="chat.busy" @click="remove"><Icon name="trash" size="1rem" /></button>

@@ -6,8 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EVENT } from '../shared/events.ts';
 import {
-  createModel, applyEvent, replay, finishTurn, beginTurn, statusOf, tally, questionSeqs, adoptSeqs,
-  type Model, type StreamEvent, type StoredMessage
+  createModel, applyEvent, replay, finishTurn, beginTurn, statusOf, tally, questionSeqs, adoptSeqs, segments,
+  type Model, type Turn, type Segment, type StreamEvent, type StoredMessage
 } from '../web/src/model/turn_model.ts';
 
 function live(events: StreamEvent[]): Model {
@@ -246,6 +246,8 @@ test('the status line names what a tool does when its name says so', () => {
   assert.equal(statusOf('tinysearch__web_search', { q: 'x' }), 'Searching…');
   assert.equal(statusOf('search_chats', {}), 'Searching your chats…');
   assert.equal(statusOf('read_document', { id: 'report.pdf' }), 'Reading report.pdf…');
+  assert.equal(statusOf('read_pages', { items: [{ url: 'example.org' }] }), statusOf('read_pages', { url: 'example.org' }));
+  assert.equal(statusOf('read_pages', { items: [{ nested: true }] }), statusOf('read_pages'));
   assert.equal(statusOf('ask_user', {}), 'Waiting for your answer');
   assert.equal(statusOf('srv__frobnicate', {}), 'Using frobnicate…');
 });
@@ -297,4 +299,131 @@ test('a live view takes the stored seqs afterwards, unless it disagrees on how m
   assert.deepEqual([...questionSeqs(m).values()], [null, null, null, null], 'nothing changed');
   assert.equal(adoptSeqs(m, [0, 3]), true);
   assert.deepEqual([...questionSeqs(m).values()], [0, 0, 3, 3]);
+});
+
+/* ---------- segments: the work folded between what the model said along the way ---------- */
+
+const ON = { updates: true };
+const turnOf = (m: Model) => m.items.find((i): i is Turn => i.kind === 'turn')!;
+/** A segment as the page shows it: notes by their text, runs by what is in them. */
+const shape = (segs: Segment[]) => segs.map((s) => (s.kind === 'note' ? s.text : s.entries.map((e) => (e.kind === 'tool' ? e.id : e.kind))));
+
+const narrated: StreamEvent[] = [
+  { type: EVENT.USER, content: 'fix it', seq: 1, docs: [], images: [] },
+  { type: EVENT.REASONING, delta: 'hmm' },
+  { type: EVENT.TOOL_CALL, id: 'c1', name: 'read', args: {} },
+  { type: EVENT.TOOL_RESULT, id: 'c1', result: 'x' },
+  { type: EVENT.TEXT, delta: 'Found the loader; checking the tests next.' },
+  { type: EVENT.USAGE, usage },
+  { type: EVENT.TOOL_CALL, id: 'c2', name: 'read', args: {} },
+  { type: EVENT.TOOL_RESULT, id: 'c2', result: 'y' },
+  { type: EVENT.TEXT, delta: 'Fixed.' }
+];
+
+test('a turn\'s work is split where the model spoke, in the order it happened', () => {
+  const m = live(narrated);
+  const turn = turnOf(m);
+  assert.equal(turn.answer, 'Fixed.');
+  // The round's usage landed after its prose: it stays with the work before, not a run of its own.
+  assert.deepEqual(shape(segments(turn, ON)), [['reasoning', 'c1', 'usage'], 'Found the loader; checking the tests next.', ['c2']]);
+});
+
+test('a turn with nothing said along the way is one run, as before', () => {
+  const m = live(CASES[1].events);
+  assert.deepEqual(shape(segments(turnOf(m), ON)), [['reasoning', 'c1', 'usage', 'usage']]);
+});
+
+test('a live run is timed from the turn\'s start, then from what was said before it', () => {
+  // live() steps the clock by 100ms per event, from 1100 (the question); the
+  // turn opens with its first event, as beginTurn opens it on a send.
+  const segs = segments(turnOf(live(narrated)), ON);
+  const [first, , second] = segs;
+  assert.ok(first.kind === 'work' && second.kind === 'work');
+  assert.equal(first.startedAt, 1200, 'the turn');
+  assert.equal(first.endedAt, 1400, 'c1\'s result');
+  assert.equal(second.startedAt, 1700, 'the note, demoted as c2 was called');
+  assert.equal(second.endedAt, 1800, 'c2\'s result');
+});
+
+test('a reopened chat times its runs from the stored messages', () => {
+  const m = replayed([
+    { role: 'user', content: 'fix it', seq: 1, at: 10_000 },
+    { role: 'assistant', content: '', tool_calls: [{ id: 'c1', function: { name: 'read', arguments: '{}' } }], at: 12_000 },
+    { role: 'tool', tool_call_id: 'c1', content: 'x', at: 52_000 },
+    { role: 'assistant', content: 'Found it.', tool_calls: [{ id: 'c2', function: { name: 'read', arguments: '{}' } }], at: 60_000 },
+    { role: 'tool', tool_call_id: 'c2', content: 'y', at: 135_000 },
+    { role: 'assistant', content: 'Fixed.', at: 140_000 }
+  ]);
+  const turn = turnOf(m);
+  assert.equal(turn.answeredAt, 140_000, 'the answer keeps its own time, not the note\'s');
+  const segs = segments(turn, ON);
+  assert.deepEqual(shape(segs), [['c1'], 'Found it.', ['c2']]);
+  assert.deepEqual(segs.filter((s) => s.kind === 'work').map((s) => [s.startedAt, s.endedAt]), [[10_000, 52_000], [60_000, 135_000]]);
+});
+
+test('while working after something was said, a fresh run carries the status line', () => {
+  const m = createModel();
+  let t = 1000;
+  for (const ev of narrated.slice(0, 5)) applyEvent(m, ev, (t += 100));
+  applyEvent(m, { type: EVENT.REASONING, delta: 'next' }, (t += 100));
+  const turn = turnOf(m);
+  assert.deepEqual(shape(segments(turn, ON)), [['reasoning', 'c1'], 'Found the loader; checking the tests next.', ['reasoning']]);
+  // Before anything lands in it (a notice ended the prose), the run is there already, empty.
+  const m2 = createModel();
+  t = 1000;
+  for (const ev of narrated.slice(0, 5)) applyEvent(m2, ev, (t += 100));
+  applyEvent(m2, { type: EVENT.NOTICE, text: 'Context compacted.' }, (t += 100));
+  const segs = segments(turnOf(m2), ON);
+  assert.deepEqual(shape(segs), [['reasoning', 'c1'], 'Found the loader; checking the tests next.', []]);
+  assert.deepEqual(segs.at(-1), { kind: 'work', id: 'live', entries: [], startedAt: 1600, endedAt: null });
+});
+
+test('late usage alone never adds an activity row above a streaming answer', () => {
+  const model = createModel();
+  const turn = beginTurn(model);
+  applyEvent(model, { type: EVENT.TEXT, delta: 'A reply.' });
+  assert.deepEqual(segments(turn), []);
+  applyEvent(model, { type: EVENT.USAGE, usage: {} });
+  assert.deepEqual(segments(turn), []);
+  finishTurn(model);
+  assert.deepEqual(segments(turn), []);
+});
+
+test('with progress updates on, every note stays where it streamed, whatever its length or place', () => {
+  const planning = 'The user wants to know what my system prompt says. I should summarize its key points rather than quoting it verbatim.\n\nLet me pull out the main themes:\n\n- My role\n- Tools';
+  const m = replayed([
+    { role: 'user', content: 'what does your system prompt say', seq: 1 },
+    { role: 'assistant', content: planning, tool_calls: [{ id: 'c1', function: { name: 'read_document', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: 'Error: no document' },
+    { role: 'assistant', content: 'Here is what it tells me.' }
+  ]);
+  assert.deepEqual(shape(segments(turnOf(m), ON)), [planning, ['c1']], 'it streamed as the answer: it does not vanish into the work');
+});
+
+test('with progress updates off, the whole turn\'s work is one run, notes and all', () => {
+  const m = live(narrated);
+  const segs = segments(turnOf(m));
+  assert.deepEqual(shape(segs), [['reasoning', 'c1', 'note', 'usage', 'c2']]);
+  assert.deepEqual(segs.map((s) => s.kind === 'work' && [s.startedAt, s.endedAt]), [[1200, 1800]], 'timed from the turn\'s start to its last step');
+  // An assistant thread folds what it said along the way the same way.
+  const thread = replayed([
+    { role: 'user', content: 'when does it ship?', seq: 1 },
+    { role: 'assistant', content: 'On it, checking the tracker.', tool_calls: [{ id: 'c1', function: { name: 'tracker__search', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: 'due 2026-12-25' },
+    { role: 'assistant', content: 'It ships Friday.' }
+  ]);
+  assert.deepEqual(shape(segments(turnOf(thread))), [['note', 'c1']]);
+});
+
+test('an assistant\'s message along the way stands on its own; the draft its message pass rewrote stays work', () => {
+  const m = replayed([
+    { role: 'user', content: 'when does it ship?', seq: 1 },
+    { role: 'assistant', content: 'On it, checking the tracker.', tool_calls: [{ id: 'c1', function: { name: 'tracker__search', arguments: '{}' } }] },
+    { role: 'tool', tool_call_id: 'c1', content: 'due 2026-12-25' },
+    { role: 'assistant', content: '## Status\n\n- due Friday\n- no blockers' },
+    { role: 'assistant', content: 'It ships Friday.' }
+  ]);
+  const turn = turnOf(m);
+  assert.equal(turn.answer, 'It ships Friday.');
+  assert.deepEqual(shape(segments(turn, ON)), ['On it, checking the tracker.', ['c1', 'note']]);
 });

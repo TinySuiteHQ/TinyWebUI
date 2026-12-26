@@ -13,6 +13,7 @@ import { callAskUser } from '../server/tools/ask_tool.ts';
 let script = [];
 let seen = [];
 const fake = createServer((req, res) => {
+  if (req.method !== 'POST') { res.writeHead(404).end(); return; }
   let body = '';
   req.on('data', (d) => { body += d; });
   req.on('end', () => {

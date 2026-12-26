@@ -13,6 +13,7 @@ const TOY = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures',
 
 let lastBody = null;
 const fake = createServer((req, res) => {
+  if (req.method !== 'POST') { res.writeHead(404).end(); return; }
   let body = '';
   req.on('data', (d) => { body += d; });
   req.on('end', () => {
@@ -39,7 +40,7 @@ writeFileSync(process.env.TINYWEBUI_MCP, JSON.stringify({
 }));
 
 const { start } = await import('../server/server.ts');
-const srv = await start({ port: 0, host: '127.0.0.1', config: { authMode: 'local' } });
+const srv = await start({ port: 0, host: '127.0.0.1', config: { authMode: 'local', autoTitle: false } });
 const base = `http://127.0.0.1:${srv.address().port}`;
 
 const get = async (path) => (await fetch(`${base}${path}`)).json();

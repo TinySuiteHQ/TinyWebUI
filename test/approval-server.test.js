@@ -12,6 +12,7 @@ const TOY = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures',
 
 // First request of a turn calls toy__echo; the one after the result answers.
 const fake = createServer((req, res) => {
+  if (req.method !== 'POST') { res.writeHead(404).end(); return; }
   let body = '';
   req.on('data', (d) => { body += d; });
   req.on('end', () => {
@@ -118,4 +119,13 @@ test('answering a call that is not waiting is refused', async () => {
   const { chatId } = await converse('echo hi', 'allow');
   const r = await post(`/api/chats/${chatId}/approve`, { id: 'nope', decision: 'allow' });
   assert.equal(r.status, 409);
+});
+
+test('a mandatory prompt treats always as consent for this call only', async () => {
+  assert.equal((await post('/api/tools/approval', { name: 'toy__echo', policy: 'ask' })).status, 200);
+  const first = await converse('echo hi', 'always');
+  const prompt = first.events.find((event) => event.type === 'approval');
+  assert.equal(prompt?.allowAlways, false);
+  const next = await converse('echo hi', 'deny');
+  assert.ok(next.events.some((event) => event.type === 'approval'));
 });

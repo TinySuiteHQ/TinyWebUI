@@ -4,6 +4,7 @@
  * disconnects it, why it failed and when it tries again, its instructions,
  * and each tool with its own switch and approval.
  */
+import { useSession } from '../../stores/session.ts';
 import { useConfig } from '../../stores/config.ts';
 import { useToolActions } from './tool_actions.ts';
 import ToolRow from './ToolRow.vue';
@@ -13,6 +14,7 @@ import type { ToolsReply } from '../../../../shared/api.ts';
 defineProps<{ server: ToolsReply['servers'][number] }>();
 
 const config = useConfig();
+const session = useSession();
 const { toggleTool, setApproval, retry, toggleServer, defaultApproval } = useToolActions();
 const STATUS_LABEL: Record<string, string> = { ok: 'Connected', disabled: 'Off', error: 'Failed to connect' };
 const installHref = (url: string) => (/^https:\/\//.test(url) ? url : '#');
@@ -44,7 +46,7 @@ const checked = (e: Event) => (e.target as HTMLInputElement).checked;
     </details>
     <template v-if="server.status === 'ok'">
       <div v-if="!server.tools.length" class="empty">No tools</div>
-      <ToolRow v-for="t in server.tools" :key="t.name" :tool="t" :read-only="config.readOnly" :default-approval="defaultApproval(t)"
+      <ToolRow v-for="t in server.tools" :key="t.name" :tool="t" :read-only="config.readOnly" :approval-locked="!session.me.isAdmin" :default-approval="defaultApproval(t)"
                @toggle="toggleTool(t.name, $event)" @approval="setApproval(t.name, $event)" />
     </template>
   </div>

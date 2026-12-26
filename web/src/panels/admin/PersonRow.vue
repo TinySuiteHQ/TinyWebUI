@@ -1,5 +1,6 @@
 <script setup lang="ts">
 /** One person on the People tab: who they are, and what can be done about them. */
+import { useConfirmation } from '../../stores/confirmation.ts';
 import { computed, ref } from 'vue';
 import { api } from '../../core/api.ts';
 import { useSession } from '../../stores/session.ts';
@@ -39,8 +40,12 @@ async function patch(body: { role?: string, status?: UserStatusView }) {
     emit('changed', out.user);
   } catch (e) { err.value = e.message; } finally { busy.value = false; }
 }
-function disable() {
-  if (confirm(`Turn off access for ${display.value}? They are signed out at once; you can restore it later.`)) patch({ status: 'disabled' });
+async function disable() {
+  if (await useConfirmation().ask({
+    title: 'Turn off access for '+ display.value + '?',
+    detail: 'They will be signed out. You can restore access later.',
+    label: 'Turn off access'
+  })) patch({ status: 'disabled' });
 }
 
 /**
@@ -51,7 +56,7 @@ async function setPassword() {
   pwMsg.value = '';
   if (pw.value !== pwAgain.value) { pwMsg.value = 'The two passwords do not match.'; return; }
   try {
-    await api.post(`/api/admin/users/${enc(props.user.id)}/password`, { password: pw.value });
+    await api.post<void>(`/api/admin/users/${enc(props.user.id)}/password`, { password: pw.value });
     pwDone.value = `Password set. Let ${props.user.name || props.user.email || 'them'} know the new one; they were signed out.`;
     pw.value = pwAgain.value = '';
     setTimeout(() => { pwOpen.value = false; pwDone.value = ''; }, 6000);

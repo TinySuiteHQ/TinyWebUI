@@ -43,6 +43,27 @@ picked while it is open. A pick elsewhere, or a new default, never moves it.
 While the model is still enabled and the person's role still allows it, the
 chat stays on it; otherwise it falls back to the person's default.
 
+### Context estimates and request limits
+
+A turn uses the configured model window or a recent endpoint report. A
+server-side probe runs in the background when a turn starts, so scheduled
+work discovers the window too. The first turn uses configured limits while
+the probe runs. The meter and the turn share the request estimate, including
+tools, retained messages, and the reply allowance. Each outgoing round is
+checked against a known window. The estimate is approximate, and an oversized
+request keeps the original transcript and asks the person to adjust the input,
+tools, reply allowance, or model.
+
+### Unread replies
+
+SQLite records finished replies and automation results as deliveries.
+The browser posts a `through` delivery ID to
+`POST /api/chats/:id/read` when the finished reply has rendered at the bottom
+of a visible conversation. A newer delivery stays unread when an older one
+is acknowledged. Polling reconciles the views across tabs, and sidebar totals
+include chats outside its recent list. Rewinding a chat removes deliveries
+whose messages were removed. The upgrade preserves existing unread counts.
+
 ### Assistants
 
 An assistant is a persona someone talks to in a messenger thread of their own:
@@ -54,14 +75,17 @@ place, `server/assistant/assistant.ts`, from its definition:
 - **Who it is.** Its persona is added to the system prompt.
 - **What it may use.** Only the tools and MCP servers it names, out of what the
   person may use. The harness's own tools always stay.
-- **When it asks.** Its approval preset decides before the workspace's rule.
-  Tiny's, `browse`, reads and moves around pages freely and asks before it
+- **When it asks.** Workspace ask-all, explicit always-ask tools and role requirements apply
+  to every assistant. An assistant's preset sets the other calls. Tiny's preset, `browse`, reads and moves around pages freely and asks before it
   types, chooses or presses keys in one.
 - **What it remembers.** With a memory of its own, per-person MCP servers see it
   as a separate identity of the same person, so its data stays apart.
-- **How it answers.** After the work, one more request without tools turns a
-  report-shaped answer into the short message the person reads. The full
-  answer stays stored, folded into the activity.
+- **How it answers.** With progress updates on (Chat behaviour), what it says
+  beside its tool calls while it works arrives as messages of their own, as a
+  person texts "on it"; off, it folds into the work. After the work,
+  one more request without tools turns a report-shaped answer into the short
+  message the person reads. The full answer stays stored, folded into the
+  activity.
 - **When it speaks first.** A daily check-in is an ordinary automation in the
   thread. When there is nothing worth saying, it answers `NOTHING_TODAY` and
   stays out of sight.
@@ -280,3 +304,18 @@ not part of `npm test`; run it before shipping a change to the page.
 - **One voice:** sentence case, no capitals or monospace for headings, money
   as money (`$0.0012`). A missing value is shown as `—`, with the reason given
   once in a note, not repeated on every tile.
+
+## Transcript history
+
+The page opens the newest 60 stored turns and requests earlier or later pages
+by message sequence. Pages begin at a question so replay can keep tools,
+reasoning, and replies together. While a run is in progress, the server sends
+the history through the run's starting sequence and the page follows its live
+events. The original chat detail response is available to clients that omit
+pagination parameters.
+
+Each page carries image references. The browser requests bytes as needed
+through the owning chat. The outline and artifact rail read separate metadata.
+Conversation-wide search, shared links, and edit confirmation load the stored
+transcript on demand, with image references. Model context, exports, and backups
+continue to use their existing storage paths.

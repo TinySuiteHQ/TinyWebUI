@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { brotliCompress, brotliCompressSync, constants as Z, gzip, gzipSync } from 'node:zlib';
+import { brotliCompress, constants as Z, gzip } from 'node:zlib';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, normalize, sep } from 'node:path';
@@ -45,10 +45,17 @@ export function json(res: ServerResponse, code: number, payload: unknown): void 
     return void res.end(body);
   }
   const packed = encoding === 'br'
-    ? brotliCompressSync(body, { params: { [Z.BROTLI_PARAM_QUALITY]: 4, [Z.BROTLI_PARAM_SIZE_HINT]: size } })
-    : gzipSync(body, { level: 6 });
-  res.writeHead(code, { 'content-type': 'application/json', 'content-encoding': encoding, vary: 'accept-encoding', 'content-length': packed.length });
-  res.end(packed);
+    ? brotliAsync(body, { params: { [Z.BROTLI_PARAM_QUALITY]: 4, [Z.BROTLI_PARAM_SIZE_HINT]: size } })
+    : gzipAsync(body, { level: 6 });
+  void packed.then((data) => {
+    if (res.destroyed || res.writableEnded) return;
+    res.writeHead(code, { 'content-type': 'application/json', 'content-encoding': encoding, vary: 'accept-encoding', 'content-length': data.length });
+    res.end(data);
+  }, () => {
+    if (res.destroyed || res.writableEnded) return;
+    res.writeHead(code, { 'content-type': 'application/json', vary: 'accept-encoding', 'content-length': size });
+    res.end(body);
+  });
 }
 
 /** An error that carries its own HTTP status to the handler's catch. */

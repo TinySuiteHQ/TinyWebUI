@@ -14,11 +14,38 @@
  * day chips, and a tick per message there is noise rather than a map.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { revealThreadItem, revealStoredItem } from '../assistant/thread_navigation.ts';
+import { api } from '../../core/api.ts';
+import { splitAttachmentNotes } from '../../../../shared/attachment_note.ts';
+import type { ChatOutlineReply } from '../../../../shared/api.ts';
 import { useChat } from '../../stores/chat.ts';
 
 const chat = useChat();
-const questions = computed(() => chat.model.items.flatMap((i) => (i.kind === 'user'
-  ? [{ id: i.id, text: (i.text || '(attached document)').replace(/\s+/g, ' ').trim() }] : [])));
+const stored = ref<ChatOutlineReply['questions']>([]);
+watch(() => [chat.chatId, chat.busy, chat.historyPage?.hasEarlier, chat.historyPage?.hasLater, chat.messenger] as const,
+  async ([id, busy, earlier, later, messenger], _, cleanup) => {
+    if (!id || messenger || (!earlier && !later)) { stored.value = []; return; }
+    if (busy) return;
+    const ctrl = new AbortController();
+    cleanup(() => ctrl.abort());
+    try {
+      const out = await api.get<ChatOutlineReply>(`/api/chats/${encodeURIComponent(id)}/outline`, { signal: ctrl.signal });
+      if (!ctrl.signal.aborted) stored.value = out.questions;
+    } catch { /* The current page still has its own outline. */ }
+  }, { immediate: true });
+watch(() => chat.chatId, () => { stored.value = []; });
+
+const label = (text: string) => (text || '(attached document)').replace(/\s+/g, ' ').trim();
+const questions = computed(() => {
+  const visible = chat.model.items.flatMap((item) => item.kind === 'user'
+    ? [{ id: item.id, seq: item.seq, text: label(item.text), key: item.seq === null ? item.id : String(item.seq) }] : []);
+  if (!stored.value.length) return visible;
+  const bySeq = new Map(visible.map((q) => [q.seq, q]));
+  const rows = stored.value.map(({ seq, text }) => bySeq.get(seq) ?? {
+    id: '', seq, text: label(splitAttachmentNotes(text).text), key: String(seq)
+  });
+  return [...rows, ...visible.filter((q) => q.seq === null)];
+});
 const shown = computed(() => !chat.messenger && questions.value.length > 1);
 
 const rail = ref<HTMLElement>();
@@ -32,7 +59,10 @@ const tip = ref<{ text: string, y: number } | null>(null);
 const logEl = () => document.getElementById('log');
 const itemEl = (id: string) => logEl()?.querySelector<HTMLElement>(`[data-item="${id}"]`) ?? null;
 
-function jump(id: string) {
+async function jump(q: (typeof questions.value)[number]) {
+  const id = q.seq === null ? q.id : await revealStoredItem(q.seq, false);
+  if (!id) return;
+  if (q.seq === null) await revealThreadItem(id);
   const el = itemEl(id);
   if (!el) return;
   el.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -48,7 +78,8 @@ function jump(id: string) {
 // halving: a scroll frame reads a handful of positions, not every question's.
 function locate() {
   const log = logEl();
-  const list = questions.value;
+  const mounted = new Set(Array.from(log?.querySelectorAll<HTMLElement>('.msg.user[data-item]') ?? [], (el) => el.dataset.item));
+  const list = questions.value.filter((q) => mounted.has(q.id));
   if (!log || !list.length) return;
   const line = log.getBoundingClientRect().top + log.clientHeight / 3;
   let lo = 0;
@@ -59,7 +90,7 @@ function locate() {
     const top = itemEl(list[mid]!.id)?.getBoundingClientRect().top;
     if (top !== undefined && top <= line) { found = mid; lo = mid + 1; } else hi = mid - 1;
   }
-  here.value = list[found]?.id ?? null;
+  here.value = list[found]?.key ?? null;
 }
 
 function measure() {
@@ -107,9 +138,9 @@ const hideTip = () => { tip.value = null; };
 <template>
   <aside v-if="shown" id="chatOutline" ref="rail" class="outline-rail">
     <div ref="strip" class="outline-strip" :class="{ 'more-above': more.above, 'more-below': more.below }" @scroll="measure(); hideTip()">
-      <button v-for="q in questions" :key="q.id" type="button" class="outline-tick" :class="{ here: q.id === here }" :data-q="q.id"
-              :aria-label="q.text" :aria-current="q.id === here ? 'location' : undefined"
-              @click="jump(q.id)" @mouseenter="showTip($event, q.text)" @mouseleave="hideTip" @focus="showTip($event, q.text)" @blur="hideTip">
+      <button v-for="q in questions" :key="q.key" type="button" class="outline-tick" :class="{ here: q.key === here }" :data-q="q.key"
+              :aria-label="q.text" :aria-current="q.key === here ? 'location' : undefined"
+              @click="jump(q)" @mouseenter="showTip($event, q.text)" @mouseleave="hideTip" @focus="showTip($event, q.text)" @blur="hideTip">
         <span class="bar" />
       </button>
     </div>

@@ -30,8 +30,7 @@ export function imageRoutes({ store }: Pick<RouteDeps, 'store'>): Route[] {
     { method: 'GET', path: /^\/api\/images\/(\d+)\/(\d+)$/, feature: FEATURE.IMAGES, handle: ({ res, auth, params: [messageId, index] }) => {
       const img = store.messages.image(Number(messageId), Number(index), auth.userId);
       if (!img || !isWireMime(img.mime)) return json(res, 404, { error: 'no such image' });
-      // A stored image never changes, so the browser may keep it.
-      res.writeHead(200, { 'content-type': img.mime, 'content-length': img.data.length, 'cache-control': 'private, max-age=86400' });
+      res.writeHead(200, { 'content-type': img.mime, 'content-length': img.data.length, 'cache-control': 'no-store' });
       res.end(img.data);
     } }
   ];

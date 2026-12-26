@@ -1,7 +1,11 @@
+import { isNothingToday } from '../../shared/assistant.ts';
 import { randomUUID } from 'node:crypto';
 import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
-import { effectiveConfig, findEntry, takesImages, thinkingFor, usesTools } from '../config/models.ts';
+import { previewContext } from './context.ts';
+import { fitToWindow, remainingContext, replyReservation } from './compact.ts';
+import { detectContextWindow, knownContextWindow } from '../harness/model_info.ts';
+import { effectiveConfig, findEntry, takesImages, thinkingFor, usesTools, type ModelEntry } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
 import { logger } from '../log.ts';
 import { EVENT, ERROR_KIND } from '../../shared/events.ts';
@@ -44,8 +48,9 @@ export interface Run {
   subs: Set<ServerResponse>;
   ac: AbortController;
   done: boolean;
-  baseCount: number;
-  approvals: Map<string, { name: string; resolve: (decision: ApprovalDecision) => void }>;
+  baseBefore: number;
+  firstSeq: number;
+  approvals: Map<string, { name: string; allowAlways: boolean; resolve: (decision: ApprovalDecision) => void }>;
   question: PendingQuestion | null;
   unattended: boolean;
   emit: Emit;
@@ -64,7 +69,7 @@ export interface RunOptions {
   role?: UserRole | null;
   /** The thinking level the person asked for; the model's own settings decide whether it applies. */
   thinking?: string | null;
-  /** A new chat's first message: a title is asked for from it beside the turn (autoTitle). */
+  /** A new chat's first message, used with its reply to generate a title (autoTitle). */
   titleFrom?: string | null;
 }
 
@@ -125,7 +130,81 @@ export function createRuns(app: RunsApp) {
   }
 
   /**
-   * `lead` is a queued follow-up that starts this run: stored after baseCount
+   * How many tokens a request to the model may hold: its own setting, else
+   * what its endpoint says (harness/model_info.ts), else unknown.
+   */
+  async function windowFor(cfg: Config, entry: ModelEntry | null | undefined): Promise<{ window: number | null; from: 'setting' | 'endpoint' | null }> {
+    if (entry?.contextWindow) return { window: entry.contextWindow, from: 'setting' };
+    if (!cfg.baseUrl) return { window: null, from: null };
+    const n = await detectContextWindow({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }, cfg.model);
+    return { window: n, from: n ? 'endpoint' : null };
+  }
+
+  /**
+   * What a turn on a chat runs with: the model's settings under the person's
+   * role, the system prompt with the assistant's, the person's and the
+   * folder's instructions added, and the tools it is offered. Read when the
+   * turn starts, not when it was asked for, so an edit saved meanwhile counts.
+   * The context meter reads it the same way, so it weighs what a turn sends.
+   */
+  function turnSetup({ chatId, tools, model, instructions, thinking, role }:
+    { chatId: string | null; tools: ToolDef[]; model: string | null; instructions: string | null; thinking: string | null; role: UserRole | null }) {
+    // Always sent when the model has a level. An endpoint that ignores it
+    // answers as usual; one that rejects it has the field dropped for the
+    // rest of this turn (post() in provider.ts). Nothing is remembered.
+    const think = thinkingFor(app.cfg, model, thinking);
+    // The role's settings for this model are looked up by its catalog id, which is how the role editor names it.
+    const entry = findEntry(app.cfg, model ?? app.cfg.model);
+    const modelId = entry?.id ?? model ?? app.cfg.model;
+    const roleSettings = roleSettingsFor(app.cfg, role, modelId);
+    const base = { ...effectiveConfig(app.cfg, model, roleSettings), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
+      // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
+      images: takesImages(entry) };
+    // A chat moved into a folder, or a folder's prompt edited, counts from the
+    // next turn on. The folder's comes last, as the most specific of the three.
+    const row = chatId ? store.chats.byId(chatId) : null;
+    const folderPrompt = row ? store.chats.folderPromptFor(row) : '';
+    const assistant = chatId ? assistantOf(chatId) : null;
+    const cfg = { ...base, systemPrompt: [
+      base.systemPrompt,
+      assistant?.prompt ?? '',
+      instructions ? `The user's own instructions:\n${instructions}` : '',
+      folderPrompt ? `This chat is in the user's folder "${row?.folder}". Instructions for the chats in it:\n${folderPrompt}` : ''
+    ].filter(Boolean).join('\n\n') };
+    // A model its admin set to no tools gets none, whatever the person's role allows.
+    // react is an assistant thread's alone; an assistant gets only the tools it names.
+    const serverOf = (name: string) => app.hub.serverOf(name);
+    const offered = usesTools(entry)
+      ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT)) : [];
+    return { base, cfg, entry, offered, assistant, roleApproval: roleSettings.toolApproval };
+  }
+
+  /**
+   * How full a chat's context is: the request its next turn would send,
+   * weighed (chat/context.ts), with the turn's config and catalog entry, which
+   * say where the model is served and any window set for it. A chat not
+   * started yet (null) is weighed as the new chat it would be.
+   */
+  async function context({ chat, tools, model = null, instructions = null, thinking = null, role = null }:
+    { chat: ChatRow | null; tools: ToolDef[]; model?: string | null; instructions?: string | null; thinking?: string | null; role?: UserRole | null }) {
+    // As start() does: an assistant answers with the model its definition names.
+    const persona = chat ? assistantOf(chat.id) : null;
+    const { cfg, entry, offered } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions, thinking, role });
+    const { parts, calibrated, overhead, reply, estimated } = previewContext({
+      cfg, chatId: chat?.id ?? null, store, tools: offered, hub: app.hub, entryId: entry?.id ?? null
+    });
+    const { window, from } = await windowFor(cfg, entry);
+    // The limit a turn would trim at, fitted under the window as runChat fits it.
+    const { maxHistory } = fitToWindow({ threshold: cfg.compactThreshold || 0, maxHistory: cfg.maxHistoryTokens || 0, maxTokens: reply }, { window, overhead });
+    const remaining = window ? remainingContext(window, reply, estimated) : null;
+    return { parts, calibrated, window, windowFrom: from, historyLimit: maxHistory, reply: cfg.maxTokens ?? null,
+      replyReserved: window ? replyReservation(window, reply) : reply, remaining,
+      capacityWarning: remaining != null && remaining <= 0 ? 'This conversation is near or beyond the estimated input budget.' : null };
+
+  }
+
+  /**
+   * `lead` is a queued follow-up that starts this run: stored after baseBefore
    * and sent as an event, so a live view and a reload each show it once.
    */
   function start({ chat, tools, onFinish, historyFromSeq = null, unattended = false, model = null, lead = null, instructions = null, thinking = null, role = null, titleFrom = null }: RunOptions): Run {
@@ -141,7 +220,8 @@ export function createRuns(app: RunsApp) {
       // Where the store stood when the turn began, including the user message
       // that started it. A client reopening mid-turn replays up to here and
       // plays the events over the top.
-      baseCount: store.messages.list(chat.id).length,
+      baseBefore: store.messages.nextSeq(chat.id),
+      firstSeq: historyFromSeq ?? store.messages.nextSeq(chat.id),
       // Tool calls waiting on the user, by call id -> { name, resolve }.
       approvals: new Map(),
       // The ask_user question waiting on the user: { id, settle }, or null.
@@ -159,8 +239,8 @@ export function createRuns(app: RunsApp) {
       run.question?.settle('cancelled');
     }, { once: true });
     // Unattended runs get no asker: the loop refuses gated calls itself.
-    const approve: Approve | null = unattended ? null : ({ id, name }) =>
-      new Promise((resolve) => run.approvals.set(id, { name, resolve }));
+    const approve: Approve | null = unattended ? null : ({ id, name, allowAlways }) =>
+      new Promise((resolve) => run.approvals.set(id, { name, allowAlways, resolve }));
 
     /**
      * Puts one ask_user question to the user and waits: for an answer, a
@@ -220,75 +300,48 @@ export function createRuns(app: RunsApp) {
     };
 
     /**
-     * A title from the first message, asked beside the turn so the answer never
-     * waits on it. It replaces the stand-in title only if that is still the
-     * title (a rename meanwhile wins), and reaches the page as a chat event.
-     * Its notices are dropped: a title is not worth a line in the transcript.
+     * The opening exchange names the chat. A rename made during the reply or
+     * the title request wins over the stand-in title captured at the start.
      */
-    function nameChat(cfg: Config, message: string): Promise<void> {
-      const from = store.chats.byId(chat.id)?.title ?? chat.title;
-      return writeTitle({
-        cfg, message, emit: () => {}, signal: AbortSignal.timeout(60_000),
+    async function nameChat(cfg: Config, message: string, reply: string) {
+      if (store.chats.byId(chat.id)?.title !== chat.title) return;
+      const request = writeTitle({
+        cfg, message, reply, emit: () => {}, signal: AbortSignal.any([run.ac.signal, AbortSignal.timeout(60_000)]),
         onUsage: (usage) => { if (usage) store.usage.addAuxiliary(chat.id, { kind: AUX_KIND.TITLE, model: cfg.model, usage }); }
       }).then((title) => {
-        if (title && store.chats.retitle(chat.id, from, title)) emit({ type: EVENT.CHAT, id: chat.id, title });
-      }).catch((err) => titleLog.warn(`naming chat ${chat.id} failed: ${err.message}`));
+        if (title && !run.ac.signal.aborted && store.chats.retitle(chat.id, chat.title, title)) emit({ type: EVENT.CHAT, id: chat.id, title });
+      }).catch((err) => { if (!run.ac.signal.aborted) titleLog.warn(`naming chat ${chat.id} failed: ${err.message}`); });
+      // The title can reach the same stream until the wait expires. The sidebar polls for later updates.
+      let wait: NodeJS.Timeout | undefined;
+      await Promise.race([request, new Promise<void>((resolve) => { wait = setTimeout(resolve, TITLE_WAIT_MS); })]);
+      clearTimeout(wait);
     }
-    let titling: Promise<void> | null = null;
 
     // Not awaited: the run outlives the request that started it.
     void (async () => {
       try {
-        // Always sent when the model has a level. An endpoint that ignores it
-        // answers as usual; one that rejects it has the field dropped for the
-        // rest of this turn (post() in provider.ts). Nothing is remembered.
-        const think = thinkingFor(app.cfg, model, thinking);
-        // The role's settings for this model are looked up by its catalog id, which is how the role editor names it.
-        const entry = findEntry(app.cfg, model ?? app.cfg.model);
-        const modelId = entry?.id ?? model ?? app.cfg.model;
-        const base = { ...effectiveConfig(app.cfg, model, roleSettingsFor(app.cfg, role, modelId)), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
-          // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
-          images: takesImages(entry) };
-        if (titleFrom?.trim() && base.autoTitle !== false) titling = nameChat(base, titleFrom);
-        // Read now, not from the row the run started with: a chat moved into a
-        // folder, or a folder's prompt edited, counts from the next turn on.
-        // The folder's comes last, as the most specific of the three.
-        const row = store.chats.byId(chat.id);
-        const folderPrompt = row ? store.chats.folderPromptFor(row) : '';
-        // Read again, not from when the run was asked for: an edit saved meanwhile counts.
-        const assistant = assistantOf(chat.id);
+        const { base, cfg, entry, offered, assistant, roleApproval } = turnSetup({ chatId: chat.id, tools, model, instructions, thinking, role });
         // Turned off in settings: its threads stay, but nothing new runs in them.
         if (assistant && app.cfg.assistantEnabled === false) throw new Error('Assistants are turned off in settings.');
-        const cfg = { ...base, systemPrompt: [
-          base.systemPrompt,
-          assistant?.prompt ?? '',
-          instructions ? `The user's own instructions:\n${instructions}` : '',
-          folderPrompt ? `This chat is in the user's folder "${row?.folder}". Instructions for the chats in it:\n${folderPrompt}` : ''
-        ].filter(Boolean).join('\n\n') };
-        // A model its admin set to no tools gets none, whatever the person's role allows.
-        // react is an assistant thread's alone; an assistant gets only the tools it names.
-        const serverOf = (name: string) => app.hub.serverOf(name);
-        const offered = usesTools(entry)
-          ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT)) : [];
-        await runChat({
-          cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
+        // Snapshot discovery before kicking off the probe. This turn never waits for it.
+        const contextWindow = entry?.contextWindow ?? (cfg.baseUrl ? knownContextWindow({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }, cfg.model) : null);
+        if (!entry?.contextWindow && cfg.baseUrl) void windowFor(cfg, entry);
+        const reply = await runChat({
+          contextWindow, cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
+          workspaceAll: app.cfg.toolApproval === 'all', roleApproval,
           assistant: assistant && {
             policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
             replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null
           }
         });
+        if (titleFrom?.trim() && base.autoTitle !== false && reply && !isNothingToday(reply) && !run.ac.signal.aborted) {
+          await nameChat(base, titleFrom, reply);
+        }
       } catch (err) {
         emit(run.ac.signal.aborted ? { type: EVENT.ERROR, error: 'Stopped.', kind: ERROR_KIND.STOPPED }
           : err instanceof ConnectionError ? { type: EVENT.ERROR, error: err.message, detail: err.detail, kind: ERROR_KIND.CONNECTION }
             : { type: EVENT.ERROR, error: err.message });
       } finally {
-        // A title still on its way gets a moment, so it lands in this stream;
-        // never after a stop, which should end at once. Later, the sidebar's poll picks it up.
-        if (titling && !run.ac.signal.aborted) {
-          let wait: NodeJS.Timeout | undefined;
-          await Promise.race([titling, new Promise<void>((r) => { wait = setTimeout(r, TITLE_WAIT_MS); })]);
-          clearTimeout(wait);
-        }
         store.chats.touch(chat.id);
         run.done = true;
         app.retrieval.ingest(CORPUS.CHATS, chat.id).catch((err) => log.error(`embedding chat ${chat.id} failed: ${err.message}`));
@@ -298,11 +351,23 @@ export function createRuns(app: RunsApp) {
         // the queue stays put and the client hands it back to the composer.
         const ok = !run.events.some((event) => event.type === EVENT.ERROR) && !run.ac.signal.aborted;
         const next = ok && !unattended ? store.chats.takeQueued(chat.id, { first: true })[0] : null;
+        const rows = store.messages.list(chat.id, run.firstSeq);
+        const answer = rows.findLast((m) => m.role === 'assistant' && !m.tool_calls_json);
+        const result = answer?.content ?? '';
+        const shouldDeliver = unattended ? !ok || !isNothingToday(result) : ok && Boolean(result.trim()) && !isNothingToday(result);
+        const delivery = shouldDeliver && !run.ac.signal.aborted
+          ? answer ?? rows.find((m) => m.role === 'user')
+          : undefined;
+        if (delivery) {
+          const through = store.chats.deliver(chat.id, delivery.seq);
+          if (through != null) emit({ type: EVENT.DELIVERY, through });
+        }
         if (next) {
           emit({ type: EVENT.NEXT_RUN });
           // The chat's model as it is now: one picked while this turn ran
           // (already checked by its route) is the one the follow-up was sent under.
-          start({ chat, tools, model: store.chats.byId(chat.id)?.model ?? model, lead: next.content, instructions, thinking, role });
+          const current = store.chats.byId(chat.id) ?? chat;
+          start({ chat: current, tools, model: current.model ?? model, lead: next.content, instructions, thinking, role });
         }
         // What an automation's record keeps: the error with what lay under it, as nobody watched it happen.
         const failed = run.events.find((event) => event.type === EVENT.ERROR);
@@ -310,7 +375,7 @@ export function createRuns(app: RunsApp) {
         try { onFinish?.({
           ok,
           error: (why as string | undefined) || (run.ac.signal.aborted ? 'Stopped.' : null),
-          result: store.messages.list(chat.id).slice(run.baseCount).filter((m) => m.role === 'assistant').at(-1)?.content || ''
+          result
         }); } catch { /* a run observer cannot disrupt chat teardown */ }
         for (const sub of run.subs) { try { sub.end(); } catch { /* already gone */ } }
         run.subs.clear();
@@ -328,7 +393,7 @@ export function createRuns(app: RunsApp) {
   function attach(run: Run, res: ServerResponse, from: number) {
     res.writeHead(200, {
       'content-type': 'text/event-stream',
-      'cache-control': 'no-cache',
+      'cache-control': 'no-store',
       connection: 'keep-alive'
     });
     for (const ev of run.events.slice(from)) res.write(`data: ${JSON.stringify(ev)}\n\n`);
@@ -341,5 +406,5 @@ export function createRuns(app: RunsApp) {
     return undefined;
   }
 
-  return { get, isRunning, start, attach, announceQueue };
+  return { get, isRunning, start, attach, announceQueue, context };
 }

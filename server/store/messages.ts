@@ -101,6 +101,11 @@ export class MessageStore {
     return (row?.m ?? -1) + 1;
   }
 
+  idAt(chatId: string, seq: number): number | undefined {
+    const row = this.db.prepare('SELECT id FROM messages WHERE chat_id = ? AND seq = ?').get(chatId, seq);
+    return row ? Number(row.id) : undefined;
+  }
+
   /** Drops a chat's messages from `seq` on (a rewind). Returns how many went. */
   deleteFrom(chatId: string, seq: number): number {
     return this.db.prepare('DELETE FROM messages WHERE chat_id = ? AND seq >= ?').run(chatId, seq).changes as number;
@@ -145,10 +150,51 @@ export class MessageStore {
       .run(JSON.stringify(usage), chatId, seq);
   }
 
-  list(chatId: string): MessageRow[] {
+  list(chatId: string, from = 0, before = Number.MAX_SAFE_INTEGER): MessageRow[] {
     return this.db.prepare(
-      'SELECT * FROM messages WHERE chat_id = ? ORDER BY seq ASC'
-    ).all(chatId) as unknown as MessageRow[];
+      'SELECT * FROM messages WHERE chat_id = ? AND seq >= ? AND seq < ? ORDER BY seq ASC'
+    ).all(chatId, from, before) as unknown as MessageRow[];
+  }
+
+  /** Pages start on a stored question so replay receives complete turns. */
+  page(chatId: string, limit: number, settledBefore: number, cursor: { before?: number; around?: number; after?: number }) {
+    const questionAt = (seq: number) => this.db.prepare(
+      "SELECT MAX(seq) AS seq FROM messages WHERE chat_id = ? AND role = 'user' AND seq <= ? AND seq < ?"
+    ).get(chatId, seq, settledBefore)?.seq as number | null;
+    const boundary = (seq: number, offset = 0) => this.db.prepare(
+      "SELECT seq FROM messages WHERE chat_id = ? AND role = 'user' AND seq >= ? AND seq < ? ORDER BY seq LIMIT 1 OFFSET ?"
+    ).get(chatId, seq, settledBefore, offset)?.seq as number | undefined;
+    let start: number;
+    let end: number;
+    if (cursor.after !== undefined) {
+      start = boundary(cursor.after) ?? settledBefore;
+      end = boundary(start, limit) ?? settledBefore;
+    } else {
+      end = cursor.before !== undefined ? questionAt(cursor.before) ?? 0
+        : cursor.around === undefined ? settledBefore
+        : boundary((questionAt(cursor.around) ?? -1) + 1) ?? settledBefore;
+      const questions = this.db.prepare(
+        "SELECT seq FROM messages WHERE chat_id = ? AND role = 'user' AND seq < ? ORDER BY seq DESC LIMIT ?"
+      ).all(chatId, end, limit) as { seq: number }[];
+      start = questions.length === limit ? questions[questions.length - 1].seq : 0;
+    }
+    const messages = this.list(chatId, start, end);
+    const exists = (from: number, before: number) => Boolean(this.db.prepare(
+      'SELECT 1 FROM messages WHERE chat_id = ? AND seq >= ? AND seq < ? LIMIT 1'
+    ).get(chatId, from, before));
+    return { messages, page: { start, end, hasEarlier: exists(0, start), hasLater: exists(end, settledBefore) } };
+  }
+
+  outline(chatId: string) {
+    return this.db.prepare(
+      "SELECT seq, SUBSTR(content, 1, 600) AS text FROM messages WHERE chat_id = ? AND role = 'user' ORDER BY seq"
+    ).all(chatId) as { seq: number; text: string | null }[];
+  }
+
+  count(chatId: string, from = 0, before = Number.MAX_SAFE_INTEGER): number {
+    return Number(this.db.prepare(
+      'SELECT COUNT(*) AS n FROM messages WHERE chat_id = ? AND seq >= ? AND seq < ?'
+    ).get(chatId, from, before)?.n);
   }
 
   /** The seq of every question in a chat (automation runs included), in order: no content, so it is cheap. */
@@ -298,16 +344,16 @@ export class MessageStore {
    * Every image the user attached, newest first, for the Files page. json_each
    * reads the metadata inside SQLite, so the base64 bytes never leave it here.
    */
-  imageLibrary(userId: Scope, limit = 300): ImageSummary[] {
+  imageLibrary(userId: Scope, limit = 300, chatId?: string): ImageSummary[] {
     const s = scope(userId, 'c.user_id');
     return this.db.prepare(`
       SELECT m.id AS messageId, CAST(j.key AS INTEGER) AS "index", m.chat_id AS chatId, c.title AS chatTitle,
              json_extract(j.value, '$.filename') AS filename, json_extract(j.value, '$.mime') AS mime, m.created_at
-      FROM messages m JOIN chats c ON c.id = m.chat_id, json_each(m.images_json) j
-      WHERE m.images_json IS NOT NULL AND m.role = 'user' AND ${s.sql}
+      FROM messages m JOIN chats c ON c.id = m.chat_id, json_each(CASE WHEN json_valid(m.images_json) THEN m.images_json END) j
+      WHERE m.images_json IS NOT NULL AND m.role = 'user' AND ${s.sql} ${chatId === undefined ? '' : 'AND c.id = ?'}
       ORDER BY m.created_at DESC, m.id DESC, j.key ASC
       LIMIT ?
-    `).all(...s.params, limit) as unknown as ImageSummary[];
+    `).all(...s.params, ...(chatId === undefined ? [] : [chatId]), limit) as unknown as ImageSummary[];
   }
 
   /**
@@ -341,7 +387,7 @@ export class MessageStore {
   }
 
   /** One attached image's bytes, or null (no such image, or not the user's). */
-  image(messageId: number, index: number, userId: Scope): { mime: string; data: Buffer } | null {
+  image(messageId: number, index: number, userId: Scope, chatId?: string): { mime: string; data: Buffer } | null {
     if (!Number.isSafeInteger(index) || index < 0) return null;
     const s = scope(userId, 'c.user_id');
     // The path is built here, not in SQL: node:sqlite binds a JS number as a
@@ -350,8 +396,8 @@ export class MessageStore {
     const row = this.db.prepare(`
       SELECT json_extract(m.images_json, ? || '.mime') AS mime, json_extract(m.images_json, ? || '.data') AS data
       FROM messages m JOIN chats c ON c.id = m.chat_id
-      WHERE m.id = ? AND m.images_json IS NOT NULL AND ${s.sql}
-    `).get(at, at, messageId, ...s.params) as { mime: unknown; data: unknown } | undefined;
+      WHERE m.id = ? AND json_valid(m.images_json) AND ${s.sql} ${chatId === undefined ? '' : 'AND c.id = ?'}
+    `).get(at, at, messageId, ...s.params, ...(chatId === undefined ? [] : [chatId])) as { mime: unknown; data: unknown } | undefined;
     if (!row || typeof row.mime !== 'string' || typeof row.data !== 'string') return null;
     return { mime: row.mime, data: Buffer.from(row.data, 'base64') };
   }

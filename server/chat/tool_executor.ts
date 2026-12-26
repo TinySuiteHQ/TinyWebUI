@@ -1,6 +1,6 @@
 import { toWire, type Store } from '../store/index.ts';
 import type { NewMessage } from '../store/messages.ts';
-import { approvalFor } from '../config/approval.ts';
+import { approvalFor, mandatoryApproval } from '../config/approval.ts';
 import type { Config } from '../config/config.ts';
 import { runHooks, type Delivered, type Hook } from '../harness/agent.ts';
 import type { ChatMessage, Emit, ToolCall } from '../harness/types.ts';
@@ -21,7 +21,7 @@ export interface Hooks {
 }
 
 export type ApprovalDecision = 'allow' | 'always' | 'deny';
-export type Approve = (call: { id: string; name: string; args: ToolArgs }) => Promise<ApprovalDecision>;
+export type Approve = (call: { id: string; name: string; args: ToolArgs; allowAlways: boolean }) => Promise<ApprovalDecision>;
 
 /** A tool result as stored and handed back: `compacted` when only its stub goes to the model. */
 export type StoredToolMessage = NewMessage & { compacted?: true };
@@ -52,7 +52,7 @@ function stableKey(value: unknown): string {
  * stubbing. State that spans the turn (seen calls, "always allow") lives in
  * the closure, so one executor serves exactly one turn.
  */
-export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered = null, policy = null, screenshots = false, persona = null, emit, unattended, approve, askUser, footer: roundFooter, hooks, signal }: {
+export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered = null, policy = null, workspaceAll = cfg.toolApproval === 'all', roleApproval, screenshots = false, persona = null, emit, unattended, approve, askUser, footer: roundFooter, hooks, signal }: {
   // Pictures tools make for the person (browser screenshots) stream to the page: the assistant chat's, when on.
   screenshots?: boolean;
   // An assistant with memory of its own: per-person servers see it as this identity, not the person's (McpHub.clientFor).
@@ -61,6 +61,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
   // The names of the tools this turn offered the model; a bare name resolves only among them (null: all).
   offered?: string[] | null;
   // A chat's own approval rule, over the deployment's: 'ask' or 'auto' decides, null defers (the assistant's, assistant.ts).
+  workspaceAll?: boolean; roleApproval?: string;
   policy?: ((name: string, args: ToolArgs) => 'ask' | 'auto' | null) | null;
   approve: Approve | null; askUser: ((request: AskRequest) => Promise<AskOutcome>) | null;
   footer: (round: number) => string; hooks: Hooks; signal?: AbortSignal;
@@ -81,11 +82,13 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
 
   /** Resolves one call against the approval policy: 'allow', 'deny' or 'unattended'. */
   const gate = async (name: string, args: ToolArgs, id: string) => {
-    if (allowedNow.has(name) || (policy?.(name, args) ?? approvalFor(cfg, hub, name, args)) === 'auto') return 'allow';
+    const allowAlways = !mandatoryApproval(cfg, hub, name, args, workspaceAll, roleApproval);
+    if (allowAlways && (allowedNow.has(name) || (policy?.(name, args) ?? approvalFor(cfg, hub, name, args)) === 'auto')) return 'allow';
     if (unattended) return 'unattended';
     if (!approve) return 'deny';
-    emit({ type: EVENT.APPROVAL, id, name, args });
-    const decision = await approve({ id, name, args });
+    emit({ type: EVENT.APPROVAL, id, name, args, allowAlways });
+    const picked = await approve({ id, name, args, allowAlways });
+    const decision = !allowAlways && picked === 'always' ? 'allow' : picked;
     emit({ type: EVENT.APPROVAL_DONE, id, name, decision });
     if (decision === 'always') allowedNow.add(name);
     return decision === 'always' || decision === 'allow' ? 'allow' : 'deny';

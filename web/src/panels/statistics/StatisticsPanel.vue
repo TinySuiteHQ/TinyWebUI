@@ -1,32 +1,9 @@
 <script setup lang="ts">
-/**
- * Token usage and cost. The server hands back one row per calendar day;
- * everything coarser (years, months) is folded here, since a year of daily
- * rows is cheap to carry but expensive to re-derive per click.
- *
- * Read top-down: the totals, then usage over time (the one part that drills
- * down by period), then the breakdowns, then the diagnostics (where the
- * tokens went, why the cache missed), folded away until asked for.
- */
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
 import { PANEL } from '../../stores/panels.ts';
 import { usePanel } from '../usePanel.ts';
-import type { AttributionTotal, DayUsage, UsageReply, UsageStatistics } from '../../../../shared/api.ts';
-
-type ModelTotal = { model: string, in: number, out: number, cached: number, requests: number };
-type Day = DayUsage;
-
-const days = ref<Day[]>([]);
-const stats = ref<UsageStatistics | null>(null);
-const targets = ref<UsageStatistics['targets']>([]);
-const error = ref('');
-const loaded = ref(false);
-// Drill-down: [] is every year, ['2026'] its months, ['2026', '2026-03'] its days.
-const path = ref<string[]>([]);
-// '' is everything, else JSON of { model, provider? }.
-const selected = ref('');
-let request = 0;
+import { USAGE_GROUPS, type AttributionTotal, type DayUsage, type UsageReply, type UsageStatistics, type UsageReport, type UsageGroup, type UsageBreakdown } from '../../../../shared/api.ts';
 
 const fmt = (n: number | null | undefined) => (n == null ? '—' : Math.round(n).toLocaleString());
 const pct = (share: number | null | undefined) => (share == null ? '—' : `${(share * 100).toFixed(1)}%`);
@@ -39,97 +16,174 @@ function money(v: number | null | undefined) {
   return `$${v.toFixed(Math.min(8, Math.max(2, 1 - Math.floor(Math.log10(a)))))}`;
 }
 
-// A model keeps its colour for the whole session, at every drill-down level
-// and whatever the filter, in the chart palette's fixed order.
-const SERIES = 8;
-const colors = new Map<string, number>();
-function colorFor(model: string) {
-  if (!colors.has(model)) colors.set(model, colors.size % SERIES + 1);
-  return `var(--chart-${colors.get(model)})`;
-}
 
-function sumModels(rows: Day[]): ModelTotal[] {
-  const totals = new Map<string, ModelTotal>();
-  for (const row of rows) for (const m of row.models) {
-    const t = totals.get(m.model) || { model: m.model, in: 0, out: 0, cached: 0, requests: 0 };
-    t.in += m.in; t.out += m.out; t.cached += m.cached; t.requests += m.requests || 0;
-    totals.set(m.model, t);
-  }
-  return [...totals.values()].sort((a, b) => b.in + b.out - (a.in + a.out));
-}
-const sumTotals = (list: ModelTotal[]) => list.reduce((t, m) => ({ in: t.in + m.in, out: t.out + m.out, cached: t.cached + m.cached }), { in: 0, out: 0, cached: 0 });
-
-/* ---------- totals (all time, for the model filter) ---------- */
-
+const days = ref<DayUsage[]>([]);
+const stats = ref<UsageStatistics | null>(null);
+const report = ref<UsageReport>();
+const error = ref('');
+const loading = ref(false);
+const period = ref('Last 30 days');
+const periods = ['Today', 'Yesterday', 'Last 7 days', 'Last 30 days', 'This month', 'Previous month', 'All time', 'Custom'];
+const start = ref('');
+const moreFilters = ref(false);
+const activeExtras = computed(() => Object.entries(filters.value).filter(([key, value]) => key !== 'activity' && (key === 'provider' ? value !== '*' : Boolean(value))).length);
+const end = ref('');
+const filters = ref({ activity: '', conversation: '', assistant: '', model: '', provider: '*', request: '' });
+const filterHistory: { period: string; start: string; end: string; filters: typeof filters.value }[] = [];
+const canGoBack = ref(false);
+const group = ref<UsageGroup>('conversation');
+const page = ref(0);
+const metric = ref<'cost' | 'tokens' | 'requests'>('cost');
+const sort = ref<'requests' | 'input' | 'output' | 'cost'>('requests');
+const ascending = ref(false);
+const findConversation = ref('');
 const cache = computed<Partial<UsageStatistics['cache']>>(() => stats.value?.cache || {});
-const allModels = computed(() => sumModels(days.value));
-const allTotals = computed(() => sumTotals(allModels.value));
-const priced = computed(() => Boolean(stats.value?.pricedRounds));
+let request = 0;
+const groupNames: Record<UsageGroup, string> = {
+  conversation: 'Conversation', assistant: 'Assistant', activity: 'Activity', model: 'Model', provider: 'Provider', request: 'Request type', date: 'Date'
+};
 
-const kpis = computed(() => {
-  const s = stats.value;
-  if (!s?.rounds) return [];
-  const t = allTotals.value;
-  const c = cache.value;
-  return [
-    { label: 'Requests', value: fmt(s.rounds), sub: s.completedAnswers ? `${fmt(s.completedAnswers)} answers` : '' },
-    { label: 'Input tokens', value: fmt(t.in), sub: t.cached ? `${fmt(t.cached)} from cache` : '' },
-    { label: 'Output tokens', value: fmt(t.out), sub: '' },
-    { label: 'Cache hit rate', value: pct(c.hitShare), sub: c.reportedRounds ? 'of input, where reported' : 'not reported' },
-    { label: 'Cost', value: priced.value ? money(s.reportedCost) : '—',
-      sub: !priced.value ? 'not reported by provider' : c.saved ? `${money(c.saved)} saved by cache` : '' }
-  ];
-});
+function localKey(date: Date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
 
-// Only what is off: full coverage needs no sentence.
-const coverage = computed(() => {
-  const s = stats.value;
-  if (!s?.rounds) return '';
-  const notes: string[] = [];
-  if (s.pricedRounds < s.rounds) notes.push(`${fmt(s.pricedRounds)} of ${fmt(s.rounds)} requests reported a cost`);
-  if (s.pricedAnswers < s.completedAnswers) notes.push(`${fmt(s.pricedAnswers)} of ${fmt(s.completedAnswers)} answers fully priced`);
-  if (!cache.value.reportedRounds) notes.push('no provider has reported cache figures yet');
-  if (s.auxiliary?.requests) notes.push(`conversation summaries (${fmt(s.auxiliary.requests)} requests, ${money(s.auxiliary.cost)}) are not counted above`);
-  return notes.length ? `${notes.join('; ')}.` : '';
-});
+function localDate(key: string) {
+  const [year, month, day] = key.split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
 
-/* ---------- over time (drills down by period) ---------- */
-
-const level = computed(() => (path.value.length === 0 ? 'year' : path.value.length === 1 ? 'month' : 'day'));
-const scoped = computed(() => (path.value.length ? days.value.filter((d) => d.day.startsWith(path.value[path.value.length - 1] as string)) : days.value));
-const scopedTotals = computed(() => sumTotals(sumModels(scoped.value)));
-const canDrill = computed(() => path.value.length < 2);
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-const crumbLabel = (key: string) => (key.length === 7 ? `${MONTHS[Number(key.slice(5)) - 1]} ${key.slice(0, 4)}` : key);
-
-/** Bars: years, months in a year, or days. The one place length compares one bar with another. */
-const buckets = computed(() => {
-  const rows = scoped.value;
-  const groups = new Map<string, Day[]>();
-  for (const row of rows) {
-    const key = level.value === 'year' ? row.day.slice(0, 4) : level.value === 'month' ? row.day.slice(0, 7) : row.day;
-    groups.set(key, [...(groups.get(key) || []), row]);
+function range() {
+  const now = new Date();
+  const day = (delta: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + delta);
+  const month = (delta: number) => new Date(now.getFullYear(), now.getMonth() + delta, 1);
+  switch (period.value) {
+    case 'Today': return [day(0), day(1)];
+    case 'Yesterday': return [day(-1), day(0)];
+    case 'Last 7 days': return [day(-6), day(1)];
+    case 'Last 30 days': return [day(-29), day(1)];
+    case 'This month': return [month(0), month(1)];
+    case 'Previous month': return [month(-1), month(0)];
+    case 'Custom': {
+      const last = localDate(end.value);
+      last.setDate(last.getDate() + 1);
+      return [localDate(start.value), last];
+    }
+    default: return [];
   }
-  return [...groups.entries()].map(([key, list]) => {
-    const m = sumModels(list);
-    const label = level.value === 'year' ? key : level.value === 'month' ? MONTHS[Number(key.slice(5)) - 1] as string : String(Number(key.slice(8)));
-    const total = m.reduce((n, x) => n + x.in + x.out, 0);
-    const title = [`${crumbLabel(key)}: ${fmt(total)} tokens`, ...m.map((x) => `${x.model}: ${fmt(x.in)} in, ${fmt(x.out)} out`)].join('\n');
-    return { key, label, models: m, total, title };
-  }).sort((a, b) => a.key.localeCompare(b.key));
-});
-const maxBucket = computed(() => Math.max(...buckets.value.map((b) => b.total), 1));
-const rangeName = computed(() => (path.value.length ? crumbLabel(path.value[path.value.length - 1] as string) : 'all time'));
+}
 
-/* ---------- by model, tools, averages ---------- */
-
-const byModel = computed(() => {
-  const costs = new Map((stats.value?.models || []).map((m) => [m.model, m]));
-  return allModels.value.map((m) => {
-    const c = costs.get(m.model);
-    return { ...m, cost: c?.pricedRounds ? c.cost : null, partial: Boolean(c && c.pricedRounds && c.pricedRounds < c.rounds) };
-  });
+const conversations = computed(() => {
+  const term = findConversation.value.trim().toLocaleLowerCase();
+  return report.value?.choices.conversation.filter((item) => item.key === filters.value.conversation || item.label.toLocaleLowerCase().includes(term)).slice(0, 100) ?? [];
 });
+
+const bars = computed(() => {
+  const rows = report.value?.timeline ?? [];
+  const dated = rows.filter((row) => row.key !== 'unknown');
+  const first = dated.at(0)?.key;
+  const last = dated.at(-1)?.key;
+  const span = first && last ? (localDate(last).getTime() - localDate(first).getTime()) / 86400000 : 0;
+  const buckets = new Map<string, { first: string; last: string; amount: number; priced: number }>();
+  for (const row of rows) {
+    const date = localDate(row.key);
+    if (row.key !== 'unknown' && span > 120) date.setDate(1);
+    else if (row.key !== 'unknown' && span > 35) date.setDate(date.getDate() - (date.getDay() + 6) % 7);
+    const key = row.key === 'unknown' ? row.key : localKey(date);
+    const bucket = buckets.get(key) ?? { first: row.key, last: row.key, amount: 0, priced: 0 };
+    bucket.last = row.key;
+    bucket.amount += metric.value === 'tokens' ? row.input + row.output : metric.value === 'cost' ? row.cost ?? 0 : row.requests;
+    bucket.priced += row.priced;
+    buckets.set(key, bucket);
+  }
+  return [...buckets.entries()].map(([key, bucket]) => ({ key, ...bucket }));
+});
+const maximum = computed(() => Math.max(1e-12, ...bars.value.map((bar) => bar.amount)));
+
+function remember() {
+  filterHistory.push({ period: period.value, start: start.value, end: end.value, filters: { ...filters.value } });
+  canGoBack.value = true;
+}
+function back() {
+  const previous = filterHistory.pop();
+  if (!previous) return;
+  period.value = previous.period;
+  start.value = previous.start;
+  end.value = previous.end;
+  filters.value = previous.filters;
+  canGoBack.value = Boolean(filterHistory.length);
+}
+function dates(first: string, last: string) {
+  remember();
+  period.value = 'Custom';
+  start.value = first;
+  end.value = last;
+}
+function selectRow(row: UsageBreakdown) {
+  if (group.value === 'date') {
+    if (row.key !== 'unknown') dates(row.key, row.key);
+    return;
+  }
+  if (group.value === 'assistant' && row.label === 'Ordinary chats') {
+    remember();
+    filters.value.activity = 'chat';
+    filters.value.assistant = '';
+    return;
+  }
+  remember();
+  filters.value[group.value] = row.key;
+}
+function reset() {
+  period.value = 'Last 30 days';
+  start.value = '';
+  end.value = '';
+  filters.value = { activity: '', conversation: '', assistant: '', model: '', provider: '*', request: '' };
+  findConversation.value = '';
+  filterHistory.length = 0;
+  canGoBack.value = false;
+}
+function sortBy(key: typeof sort.value) {
+  ascending.value = sort.value === key && !ascending.value;
+  sort.value = key;
+}
+
+async function load() {
+  const mine = ++request;
+  const bounds = range();
+  if (period.value === 'Custom' && (!start.value || !end.value || start.value > end.value)) {
+    loading.value = false;
+    error.value = 'Choose a start and end date in order.';
+    return;
+  }
+  loading.value = true;
+  error.value = '';
+  const params = new URLSearchParams({ report: '1', group: group.value, sort: sort.value,
+    order: ascending.value ? 'asc' : 'desc', page: String(page.value), zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  for (const [field, value] of Object.entries(filters.value)) {
+    if (field === 'provider' ? value !== '*' : Boolean(value)) params.set(field, value);
+  }
+  if (bounds[0] && bounds[1]) {
+    params.set('start', String(bounds[0].getTime()));
+    params.set('end', String(bounds[1].getTime()));
+  }
+  try {
+    const data = await api.get<UsageReply>('/api/usage?' + params);
+    if (mine !== request) return;
+    report.value = data.report;
+    days.value = data.days;
+    stats.value = data.statistics;
+  } catch (err) {
+    if (mine === request) error.value = 'Could not load usage. ' + (err instanceof Error ? err.message : '');
+  } finally {
+    if (mine === request) loading.value = false;
+  }
+}
+
+const { isOpen } = usePanel(PANEL.STATISTICS, { onOpen: load });
+watch([period, start, end, filters, group, sort, ascending], () => {
+  if (page.value) page.value = 0;
+  else if (isOpen.value) void load();
+}, { deep: true });
+watch(page, () => { if (isOpen.value) void load(); });
 const tools = computed(() => stats.value?.tools || []);
 const maxCalls = computed(() => Math.max(1, ...tools.value.map((t) => t.calls)));
 
@@ -175,7 +229,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 const label = (c: string) => CATEGORY_LABELS[c] || c;
 
 const attribution = computed(() => {
-  const all = scoped.value.flatMap((d) => d.models);
+  const all = days.value.flatMap((d) => d.models);
   const snapshots = all.map((m) => m.attribution).filter((a): a is AttributionTotal => Boolean(a));
   const requests = snapshots.reduce((n, s) => n + s.requests, 0);
   const totalRequests = all.reduce((n, m) => n + (m.requests || 0), 0);
@@ -209,120 +263,79 @@ const attribution = computed(() => {
   return { requests, totalRequests, sides, overhead: [...overhead.entries()].sort((a, b) => b[1] - a[1]) };
 });
 
-/* ---------- loading ---------- */
 
-const filterOptions = computed(() => {
-  const out: { value: string, text: string }[] = [{ value: '', text: 'All models' }];
-  // A model served by several upstreams also gets one entry per upstream:
-  // each has its own prices and its own cache.
-  for (const t of targets.value) {
-    out.push({ value: JSON.stringify({ model: t.model }), text: t.providers.length > 1 ? `${t.model} (all providers)` : t.model });
-    if (t.providers.length > 1) for (const p of t.providers) out.push({ value: JSON.stringify({ model: t.model, provider: p }), text: `${t.model} @ ${p}` });
-  }
-  return out;
-});
-
-async function load() {
-  const mine = ++request;
-  try {
-    const f = selected.value ? JSON.parse(selected.value) : {};
-    const q = new URLSearchParams();
-    if (f.model) q.set('model', f.model);
-    if (f.provider != null) q.set('provider', f.provider);
-    const data = await api.get<UsageReply>(`/api/usage${q.size ? `?${q}` : ''}`);
-    if (mine !== request) return;
-    days.value = data.days || [];
-    stats.value = data.statistics || null;
-    targets.value = data.statistics?.targets || [];
-    path.value = [];
-    error.value = '';
-    loaded.value = true;
-    // A choice that no longer exists (the data changed underneath) would show blank.
-    if (!filterOptions.value.some((o) => o.value === selected.value)) selected.value = '';
-  } catch (err) {
-    if (mine === request) error.value = `Couldn't load usage (${err.message}).`;
-  }
-}
-
-const { isOpen } = usePanel(PANEL.STATISTICS, { onOpen: load });
 </script>
 
 <template>
   <section id="statistics" :class="{ open: isOpen }" aria-label="Usage">
     <div class="panel-head"><h2>Usage</h2></div>
     <div class="page-body">
-      <div v-if="filterOptions.length > 1" class="page-toolbar">
-        <label for="statisticsFilter">Show usage for</label>
-        <select id="statisticsFilter" v-model="selected" @change="load">
-          <option v-for="o in filterOptions" :key="o.value" :value="o.value">{{ o.text }}</option>
-        </select>
+      <div class="page-toolbar usage-filters">
+        <label>Period<select v-model="period"><option v-for="name in periods" :key="name">{{ name }}</option></select></label>
+        <template v-if="period === 'Custom'">
+          <label>From<input v-model="start" type="date"></label>
+          <label>Through<input v-model="end" type="date"></label>
+        </template>
+        <label>Activity<select id="usageActivity" v-model="filters.activity"><option value="">All activity</option><option value="chat">Ordinary chats</option><option value="assistant">Assistants</option></select></label>
+        <button type="button" :aria-expanded="moreFilters" aria-controls="usageSecondaryFilters" @click="moreFilters = !moreFilters">Filters{{ activeExtras ? ' (' + activeExtras + ')' : '' }}</button>
+        <div v-show="moreFilters" id="usageSecondaryFilters" class="usage-secondary-filters">
+        <label>Model<select v-model="filters.model"><option value="">All models</option><option v-for="item in report?.choices.model" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
+        <label>Provider<select v-model="filters.provider"><option value="*">All providers</option><option v-for="item in report?.choices.provider" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
+        <label>Request type<select v-model="filters.request"><option value="">All requests</option><option value="reply">Conversation replies</option><option value="title">Titles</option><option value="checkpoint">Conversation summaries</option></select></label>
+        <label>Assistant<select v-model="filters.assistant"><option value="">All assistants</option><option v-for="item in report?.choices.assistant" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
+        <label>Find conversation<input v-model="findConversation" type="search" placeholder="Search titles"></label>
+        <label>Conversation<select v-model="filters.conversation"><option value="">All conversations</option><option v-for="item in conversations" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
+        </div>
+        <button type="button" @click="reset">Reset</button><button v-if="canGoBack" type="button" @click="back">Back to previous filters</button>
       </div>
       <p v-if="error" class="page-error" role="alert">{{ error }}</p>
-      <p v-else-if="loaded && !kpis.length && !days.length" class="page-empty">No model usage recorded yet.</p>
-
-      <template v-if="kpis.length">
+      <p v-else-if="loading" class="page-note" role="status">Loading usage&hellip;</p>
+      <p v-else-if="report && !report.total.requests" class="page-empty">No usage matches these filters.</p>
+      <template v-else-if="report">
         <div class="kpis">
-          <div v-for="k in kpis" :key="k.label" class="kpi">
-            <div class="kpi-label">{{ k.label }}</div>
-            <div class="kpi-value">{{ k.value }}</div>
-            <div class="kpi-sub">{{ k.sub }}</div>
+          <div class="kpi"><div class="kpi-label">Reported cost</div><div class="kpi-value">{{ money(report.total.cost) }}</div><div v-if="report.total.priced < report.total.requests" class="kpi-sub">{{ fmt(report.total.priced) }} of {{ fmt(report.total.requests) }} priced</div></div>
+          <div class="kpi"><div class="kpi-label">Requests</div><div class="kpi-value">{{ fmt(report.total.requests) }}</div></div>
+          <div class="kpi"><div class="kpi-label">Input tokens</div><div class="kpi-value">{{ fmt(report.total.input) }}</div><div class="kpi-sub">{{ fmt(report.total.cached) }} cached</div></div>
+          <div class="kpi"><div class="kpi-label">Output tokens</div><div class="kpi-value">{{ fmt(report.total.output) }}</div></div>
+        </div>
+        <p class="page-note">Based on retained conversations and provider reports. A dash means cost was unavailable.</p>
+        <section class="page-section">
+          <div class="page-section-h"><h3>Usage over time</h3><label>Metric <select v-model="metric"><option value="cost">Cost</option><option value="tokens">Tokens</option><option value="requests">Requests</option></select></label></div>
+          <div class="usage-bars">
+            <button v-for="bar in bars" :key="bar.key" type="button" class="usage-bar-row clickable" :disabled="bar.key === 'unknown'" @click="dates(bar.first, bar.last)">
+              <span class="usage-bar-label">{{ bar.key === 'unknown' ? 'Unknown date' : bar.key }}</span>
+              <span class="usage-bar-track"><span class="usage-bar-fill" :style="{ width: (bar.amount / maximum * 100) + '%', background: 'var(--chart-1)' }" /></span>
+              <span class="usage-bar-count">{{ metric === 'cost' ? money(bar.priced ? bar.amount : null) : fmt(bar.amount) }}</span>
+            </button>
           </div>
-        </div>
-        <p v-if="coverage" id="statisticsCoverage" class="page-note">{{ coverage }}</p>
-      </template>
+        </section>
 
-      <section v-if="days.length" class="page-section">
-        <div class="page-section-h">
-          <h3>Tokens over time</h3>
-          <nav class="crumbs" aria-label="Period">
-            <template v-for="(crumb, i) in ['All time', ...path]" :key="i">
-              <span v-if="i" aria-hidden="true">/</span>
-              <button v-if="i < path.length" type="button" class="crumb" @click="path = path.slice(0, i)">{{ i ? crumbLabel(crumb) : crumb }}</button>
-              <span v-else class="crumb-current" aria-current="page">{{ i ? crumbLabel(crumb) : crumb }}</span>
-            </template>
-          </nav>
-        </div>
-        <p class="page-note">
-          {{ fmt(scopedTotals.in) }} in · {{ fmt(scopedTotals.out) }} out · {{ fmt(scopedTotals.cached) }} cached{{ canDrill ? ' · select a bar to see its breakdown' : '' }}
-        </p>
-        <div class="usage-bars">
-          <component :is="canDrill ? 'button' : 'div'" v-for="b in buckets" :key="b.key" class="usage-bar-row"
-                     :class="{ clickable: canDrill }" :type="canDrill ? 'button' : undefined" :title="b.title"
-                     :aria-label="canDrill ? `Show ${crumbLabel(b.key)}` : undefined" @click="canDrill && (path = [...path, b.key])">
-            <span class="usage-bar-label">{{ b.label }}</span>
-            <span class="usage-bar-track"><span class="usage-bar-fill" :style="{ width: `${Math.max((b.total / maxBucket) * 100, 1)}%` }">
-              <span v-for="m in b.models.filter((x) => x.in || x.out)" :key="m.model" class="usage-bar-seg"
-                    :style="{ flexGrow: m.in + m.out, background: colorFor(m.model) }" />
-            </span></span>
-            <span class="usage-bar-count">{{ fmt(b.total) }}</span>
-          </component>
-        </div>
-        <div v-if="allModels.length > 1" class="legend">
-          <span v-for="m in allModels" :key="m.model" class="legend-item"><span class="legend-swatch" :style="{ background: colorFor(m.model) }" />{{ m.model }}</span>
-        </div>
-      </section>
-
-      <section v-if="byModel.length" class="page-section">
-        <div class="page-section-h"><h3>By model</h3><span class="meta">all time</span></div>
-        <div class="table-scroll">
-          <table class="data-table">
-            <thead><tr><th>Model</th><th class="num">Requests</th><th class="num">Input</th><th class="num">Cached</th><th class="num">Output</th><th class="num">Cost</th></tr></thead>
-            <tbody>
-              <tr v-for="m in byModel" :key="m.model">
-                <td class="name"><span v-if="byModel.length > 1" class="legend-swatch" :style="{ background: colorFor(m.model) }" />{{ m.model }}</td>
-                <td class="num">{{ fmt(m.requests) }}</td>
-                <td class="num">{{ fmt(m.in) }}</td>
-                <td class="num">{{ fmt(m.cached) }}</td>
-                <td class="num">{{ fmt(m.out) }}</td>
-                <td class="num" :title="m.partial ? 'Some requests reported no cost' : undefined">{{ money(m.cost) }}{{ m.partial ? '*' : '' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section v-if="stats?.rounds" class="page-section">
-        <div class="page-section-h"><h3>Tool calls</h3><span class="meta">all rounds</span></div>
+        <section class="page-section">
+          <div class="page-section-h"><h3>Breakdown</h3><label>Group by <select v-model="group"><option v-for="key in USAGE_GROUPS" :key="key" :value="key">{{ groupNames[key] }}</option></select></label></div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead><tr><th>{{ groupNames[group] }}</th>
+                <th v-for="key in (['requests', 'input', 'output', 'cost'] as const)" :key="key" class="num" :aria-sort="sort === key ? (ascending ? 'ascending' : 'descending') : undefined"><button type="button" @click="sortBy(key)">{{ key === 'cost' ? 'Cost' : key === 'input' ? 'Input' : key === 'output' ? 'Output' : 'Requests' }}</button></th>
+              </tr></thead>
+              <tbody><tr v-for="row in report.breakdown" :key="row.key">
+                <td><button type="button" class="crumb" :disabled="group === 'date' && row.key === 'unknown'" @click="selectRow(row)">{{ row.label }}</button></td>
+                <td class="num">{{ fmt(row.requests) }}</td><td class="num">{{ fmt(row.input) }}</td><td class="num">{{ fmt(row.output) }}</td>
+                <td class="num" :title="row.priced < row.requests ? row.priced + ' of ' + row.requests + ' priced' : undefined">{{ money(row.cost) }}{{ row.priced && row.priced < row.requests ? '*' : '' }}</td>
+              </tr></tbody>
+            </table>
+          </div>
+          <div v-if="report.breakdownCount > 25" class="page-toolbar">
+            <button type="button" :disabled="!page" @click="page--">Previous</button>
+            <span>{{ page * 25 + 1 }}?{{ Math.min((page + 1) * 25, report.breakdownCount) }} of {{ report.breakdownCount }}</span>
+            <button type="button" :disabled="(page + 1) * 25 >= report.breakdownCount" @click="page++">Next</button>
+          </div>
+        </section>
+        <details v-if="report.background.requests" class="page-section page-details">
+          <summary><h3>Background requests</h3></summary>
+          <p>{{ fmt(report.background.requests) }} requests for titles and conversation summaries ? {{ money(report.background.cost) }} reported</p>
+        </details>
+      <details v-if="stats?.rounds" class="page-section page-details">
+        <summary><h3>Tool calls</h3></summary>
         <p v-if="!tools.length" class="page-note">No tool calls recorded yet.</p>
         <table v-else class="data-table">
           <thead><tr><th>Tool</th><th class="bar-col" aria-hidden="true" /><th class="num">Calls</th></tr></thead>
@@ -334,19 +347,20 @@ const { isOpen } = usePanel(PANEL.STATISTICS, { onOpen: load });
             </tr>
           </tbody>
         </table>
-      </section>
+      </details>
 
-      <section v-if="averages.length" class="page-section">
-        <div class="page-section-h"><h3>Averages</h3></div>
+      <details v-if="averages.length || cache.hitShare != null" class="page-section page-details">
+        <summary><h3>Efficiency</h3></summary>
+        <p v-if="cache.hitShare != null" class="page-note">Cache hit rate {{ pct(cache.hitShare) }} where reported.</p>
         <dl class="kv">
           <template v-for="a in averages" :key="a.label">
             <dt :title="a.hint || undefined">{{ a.label }}</dt><dd>{{ a.value }}</dd>
           </template>
         </dl>
-      </section>
+      </details>
 
       <details v-if="days.length" class="page-section page-details">
-        <summary><h3>Where the tokens went</h3><span class="meta">{{ rangeName }}</span></summary>
+        <summary><h3>Token breakdown</h3><span class="meta">{{ period }}</span></summary>
         <p class="page-note">
           {{ attribution.requests
             ? `${fmt(attribution.requests)} of ${fmt(attribution.totalRequests)} requests have saved attribution. Provider totals are authoritative; ~ marks character-based estimates. Cache reads are a subset of input and cannot be assigned to components.`
@@ -376,7 +390,7 @@ const { isOpen } = usePanel(PANEL.STATISTICS, { onOpen: load });
         </template>
       </details>
 
-      <details v-if="stats?.rounds" class="page-section page-details" :open="(misses.prefix || 0) > 0">
+      <details v-if="stats?.rounds" class="page-section page-details">
         <summary><h3>Cache misses</h3><span class="meta">{{ judged ? `${fmt(missTotal)} of ${fmt(judged)} comparable requests` : 'nothing to compare yet' }}</span></summary>
         <p v-if="!judged" class="page-note">A chat needs two rounds from a provider that reports cache figures.</p>
         <table v-else class="data-table">
@@ -388,6 +402,7 @@ const { isOpen } = usePanel(PANEL.STATISTICS, { onOpen: load });
           </tbody>
         </table>
       </details>
+      </template>
     </div>
   </section>
 </template>

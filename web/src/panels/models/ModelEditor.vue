@@ -90,6 +90,11 @@ function togglePick(v: string, on: boolean) {
           <select :id="fid('conn')" v-model="model.connector" :disabled="locked"><option v-for="c in choices" :key="c.value" :value="c.value">{{ c.label }}</option></select>
           <small>Where its requests go.</small>
         </div>
+        <div>
+          <label :for="fid('window')">Context window (tokens)</label>
+          <input :id="fid('window')" v-model="model.contextWindow" inputmode="numeric" placeholder="From the endpoint" spellcheck="false" :disabled="locked">
+          <small>How much one request may hold, for the composer's context meter. Blank: what the endpoint reports, where it does.</small>
+        </div>
       </div>
     </section>
 
@@ -133,14 +138,14 @@ function togglePick(v: string, on: boolean) {
       <!-- Thinking sits with the other knobs on how the model answers. -->
       <template v-if="section === 'Tools'">
         <section class="set-group">
-          <header><h3>Thinking</h3><p>How hard this model thinks before it answers.</p></header>
+          <header><h3>Reasoning effort</h3></header>
           <div class="set-grid">
             <div>
-              <label :for="fid('level')">Level</label>
+              <label :for="fid('level')">Default level</label>
               <select :id="fid('level')" v-model="model.thinking.level" :disabled="locked">
                 <option v-for="[v, label] in LEVELS" :key="v" :value="v">{{ v === 'provider' ? 'Provider default (send nothing)' : label }}</option>
               </select>
-              <small>What every turn uses unless the person picks another.</small>
+              <small>Used unless someone chooses another level.</small>
             </div>
             <div>
               <label :for="fid('send')">Send it as</label>
@@ -150,7 +155,7 @@ function togglePick(v: string, on: boolean) {
           </div>
         </section>
         <section class="set-group">
-          <header><h3>Levels people may pick</h3><p>Switch on more than one to let people choose from the model menu. With only the default on, the level is fixed.</p></header>
+          <header><h3>Available reasoning levels</h3><p>Offer more than one level to let people choose in the composer.</p></header>
           <div class="set-grid">
             <!-- The default is always one of the choices. -->
             <div v-for="[v, label] in LEVELS" :key="v">
@@ -164,8 +169,9 @@ function togglePick(v: string, on: boolean) {
             </div>
           </div>
         </section>
-        <section v-if="worded.length" class="set-group">
-          <header><h3>What each level sends</h3><p>For an API whose words differ, such as DeepSeek's "disabled" for off. Sent exactly as written.</p></header>
+        <details v-if="worded.length" class="set-group settings-disclosure">
+        <summary><h3>Advanced API mapping</h3></summary>
+          <p>Override the values sent to the provider.</p>
           <div class="set-grid">
             <div v-for="v in worded" :key="v">
               <label :for="fid(`word-${v}`)">{{ levelLabel(v) }}</label>
@@ -174,7 +180,7 @@ function togglePick(v: string, on: boolean) {
               <small>Blank sends "{{ ownWord(v) }}".</small>
             </div>
           </div>
-        </section>
+        </details>
       </template>
       <section class="set-group">
         <header><h3>{{ section }}</h3><p v-if="section === 'Prompt'">Blank fields inherit the defaults for all models.</p></header>

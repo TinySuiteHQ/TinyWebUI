@@ -6,6 +6,7 @@
  * those. Laid out as a settings page, one setting per row. The admin role
  * always has everything, so only its settings are shown.
  */
+import { useConfirmation } from '../../stores/confirmation.ts';
 import { computed, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
 import { FEATURE } from '../../../../shared/features.ts';
@@ -138,7 +139,7 @@ async function save() {
 
 async function remove() {
   const moving = props.role.users ? ` ${plural(props.role.users, 'person', 'people')} with it will move to User.` : '';
-  if (!confirm(`Delete the ${roleLabel(props.role.name)} role?${moving}`)) return;
+  if (!await useConfirmation().ask({ title: 'Delete the ' + roleLabel(props.role.name) + ' role?', detail: moving.trim(), label: 'Delete role' })) return;
   try {
     const out = await api.del<{ roles: RoleView[], moved: number }>(`/api/admin/roles/${enc(props.role.name)}`);
     emit('deleted', out.roles);
@@ -186,7 +187,7 @@ async function remove() {
       </section>
 
       <section class="set-group">
-        <header><h3>They may personalise</h3></header>
+        <header><h3>Personalisation</h3></header>
         <div class="set-grid">
           <div v-for="c in policy.customizable" :key="c">
             <label :for="fid('c', c)">{{ info(CUSTOMIZE_INFO, c)[0] }}</label>
@@ -201,7 +202,7 @@ async function remove() {
     </template>
 
     <section class="set-group">
-      <header><h3>Their chats run with</h3><p>Blank keeps the global value. A value here wins over the global one and over any model's own.</p></header>
+      <header><h3>Chat overrides</h3><p>Leave a field blank to inherit its default.</p></header>
       <div class="set-grid">
         <div class="span-2">
           <label :for="fid('prompt')">{{ ROLE_SETTING_INFO.systemPrompt[0] }}</label>
@@ -234,14 +235,14 @@ async function remove() {
     </section>
 
     <section v-if="policy.models.length && allowed.length" class="set-group">
-      <header><h3>Per model</h3><p>For one model, over the settings above. Blank keeps the value above.</p></header>
+      <header><h3>Per-model overrides</h3><p>Leave a field blank to use the role?s setting.</p></header>
       <div class="set-grid">
         <div>
           <label :for="fid('pm')">Model</label>
           <select :id="fid('pm')" v-model="pickedModel">
             <option v-for="m in allowed" :key="m" :value="m">{{ m }}{{ filledCount(m) ? ` (${plural(filledCount(m), 'setting')})` : '' }}</option>
           </select>
-          <small>The model the settings below apply to. Models with settings show how many.</small>
+
         </div>
         <div class="span-2">
           <label :for="fid('pm-prompt')">{{ ROLE_SETTING_INFO.systemPrompt[0] }}</label>

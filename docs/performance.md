@@ -2,6 +2,125 @@
 
 What the page costs a browser. The latest measurement comes first; the one below it is the baseline from the move to Vue 3 + Vite. A change to how the transcript renders or streams is worth measuring again the same way.
 
+## In-conversation matches
+
+On macOS with Chrome 159, `node layout/performance.js` measured the assistant
+transcript before and after the search change. With the search bar closed,
+initial JavaScript and CSS transfer rose from 133 kB to about 134 kB.
+
+| Stored messages | Median open before | Median open after | JS heap before | JS heap after |
+| --- | ---: | ---: | ---: | ---: |
+| 100 | 73 ms | 78 ms | 10.70 MB | 10.71 MB |
+| 1,000 | 80 ms | 74 ms | 11.87 MB | 11.89 MB |
+| 10,000 | 76 ms | 77 ms | 11.87 MB | 11.89 MB |
+
+The 10,000-message fixture showed its live reply indicator in 18 ms on both
+builds, with zero browser tasks over 50 ms. Search uses browser text ranges
+to paint matches, so opening search adds no wrappers to message text.
+
+## Server-side history pages
+
+The browser opens the newest 60 stored turns. Older pages load on navigation,
+and image bytes travel separately from history JSON. In local headless Chrome
+159 on macOS, the standard benchmark measured the following. First open is
+the first trial in a fresh browser context. Reopen is the midpoint of the
+two warm trials. The initial entry files can also be cold on the server for
+the first fixture.
+
+| Stored messages | First open | Reopen | Median of all three | JS heap |
+| --- | ---: | ---: | ---: | ---: |
+| 100 | 435 ms | 73 ms | 80 ms | 10.7 MB |
+| 1,000 | 104 ms | 72 ms | 78 ms | 11.9 MB |
+| 10,000 | 106 ms | 71 ms | 77 ms | 11.9 MB |
+
+The initial JavaScript and CSS transferred 133 kB, including all JavaScript
+preloads in the entry HTML. The 10,000-message thread showed its live reply
+indicator 17 ms after Send, with zero browser tasks over 50 ms.
+
+With `TINYWEBUI_BENCH_LONG=1 TINYWEBUI_BENCH_IMAGES=1 TINYWEBUI_BENCH_CONCURRENT=1`,
+the 10,000-message fixture opened in 93 ms across three trials and used
+13.5 MB of JS heap. The live indicator still appeared in 17 ms and there were
+zero long tasks. The 95th percentile for eight simultaneous readers of the
+latest history page was 24 ms over three batches. These runs used a local
+fixture provider and disposable databases. Conversation-wide media, search,
+and history confirmations are outside the opening measurement.
+
+## Bounded transcript rendering
+
+The local Windows Chrome 160 run of `node layout/performance.js` measured the
+following initial opening times on disposable assistant threads.
+
+| Messages in thread | Median opening time | Browser nodes | JS heap |
+| --- | ---: | ---: | ---: |
+| 100 | 285 ms | 6,600 | 10.9 MB |
+| 1,000 | 342 ms | 7,796 | 16.8 MB |
+| 10,000 | 1,180 ms | 7,812 | 65.0 MB |
+
+The transcript renders at most 120 items at a time. The server still returns
+the full history and the client replays it into memory. Initial entry assets
+transferred about 101 kB.
+
+## Assistant polish and Usage report
+
+The local Windows Chrome 160 run of `node layout/performance.js` used disposable assistant
+threads and a local model fixture. The Usage request selected one conversation and grouped its
+requests by model. Times include reading the HTTP response and parsing its JSON. Usage shows
+the median of five requests, and transcript reopening shows the median of three attempts.
+
+| Messages in thread | Transcript reopening | Filtered Usage |
+| --- | ---: | ---: |
+| 100 | 317 ms | 69 ms |
+| 1,000 | 1,189 ms | 71 ms |
+| 10,000 | Timed out at 30 s | 238 ms |
+
+The initial entry assets transferred 99.8 kB. For 1,000 messages, Chrome reported
+60,597 nodes and 78.9 MB of JavaScript heap. The layout suite was running at the
+same time, so use these timings as a local reference. Search and shared-media
+navigation depend on the loaded transcript, so the existing 10,000-message reopening
+limit applies to both.
+
+## Chat hardening
+
+`node layout/performance.js <main checkout> <pre-hardening checkout> .`
+compares builds with the same local provider and disposable databases. Each
+fixture has alternating user and assistant messages with Markdown. The
+1,000- and 10,000-message threads retain the newest 100 messages in the
+model's window. Chrome 160 on Windows measured three trials per build.
+Times are medians, except for the context endpoint after the 10,000-message
+browser timeout, which is a single sample.
+
+| Metric | origin/main | Before hardening | Hardened |
+| --- | ---: | ---: | ---: |
+| Initial JS and CSS transfer | 92.6 kB | 96.8 kB | 97.4 kB |
+| Initial JS and CSS decoded | 379 kB | 399 kB | 401 kB |
+| Open 100 messages | 548 ms | 411 ms | 633 ms |
+| Open 1,000 messages | 1,384 ms | 1,427 ms | 2,210 ms |
+| 1,000 messages, DOM nodes | 55,580 | 56,099 | 56,100 |
+| 1,000 messages, JS heap | 77.41 MB | 77.53 MB | 77.54 MB |
+| Streaming JS | 10 ms | 11 ms | 11 ms |
+| Streaming layout | 11 ms | 10 ms | 13 ms |
+| Streaming style recalculation | 59 ms | 38 ms | 44 ms |
+| Streaming renderer tasks | 318 ms | 275 ms | 278 ms |
+| Streaming long tasks | 0 | 0 | 0 |
+| Context preview, 100 messages | — | 6 ms | 9 ms |
+| Context preview, 1,000 messages | — | 9 ms | 8 ms |
+| Context preview, 10,000 messages | — | 147 ms | 9 ms |
+
+The context improvement comes from reading the retained range from SQLite and
+counting the omitted rows separately. The layout suite checks answer
+position on each frame through late usage, completion and the saved
+question's sequence update. It exercises light and dark appearance, reduced
+motion, and a reader who scrolls away while the reply grows.
+
+The 10,000-message browser case timed out after 30 seconds in all three
+builds. Opening a transcript still loads and replays its full history. The
+smaller threads also reopened more slowly on the hardened build in these runs,
+with nearly identical node counts and heap sizes. Reversing the run order
+still showed a difference at 1,000 messages, with medians of 1,670 ms on the
+hardened build and 1,401 ms before hardening. The measured difference varies
+with system load. Reopen timings include navigation, data loading and Vue
+mounting, so this measurement does not isolate a cause.
+
 ## 2026-11-12: marked, chat titles, the queue
 
 Measured `ef50921` (the "after" of the entry below) against `post-update-optimizations` after `1617979` (with the change below), the same way as below. The browser was Playwright's headless Chromium 158, driven from WSL Ubuntu with Node 22.23, so the absolute figures are not comparable with the table below (headless Edge on Windows); the two columns here are. Both builds used the current `node_modules`. Three runs per build, alternating.

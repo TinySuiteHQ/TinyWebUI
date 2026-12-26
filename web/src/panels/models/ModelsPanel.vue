@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { ConnectorTestReply } from '../../../../shared/api.ts';
 /**
  * Models: the connections and the models each serves, with a page per thing
  * opened from them. All of it edits the shared settings draft, so moving to
@@ -96,7 +97,7 @@ watch(() => store.draft, (d) => {
 async function testDefault() {
   testMsg.value = 'testing…';
   try {
-    const out = await api.post('/api/connectors/test', { id: 'default', baseUrl: draft.value?.form.baseUrl.trim(), apiKey: draft.value?.form.apiKey });
+    const out = await api.post<ConnectorTestReply>('/api/connectors/test', { id: 'default', baseUrl: draft.value?.form.baseUrl.trim(), apiKey: draft.value?.form.apiKey });
     testMsg.value = out.ok ? `reachable${out.models != null ? ` · ${out.models} models` : ''}` : out.error || `status ${out.status}`;
   } catch (err) { testMsg.value = err.message; }
 }

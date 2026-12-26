@@ -9,7 +9,7 @@
 // same-site links become anchors; images become links (the CSP would block an
 // outside image anyway). Text and code are escaped by marked and by the
 // renderers below. test/markdown.test.js is the injection suite that keeps it so.
-import { Marked, type Token, type Tokens, type TokensList } from 'marked';
+import { Lexer, Marked, type Token, type Tokens, type TokensList } from 'marked';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => (
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as Record<string, string>)[c]
@@ -38,6 +38,35 @@ const marked = new Marked({
     }
   }
 });
+
+/** Link web addresses in a user's message while keeping the original text. */
+export function messageLinks(text: string): { text: string; href?: string }[] {
+  if (!/https?:\/\/|www\./i.test(text)) return [{ text }];
+  const tokens = Lexer.lexInline(text, { gfm: true });
+  if (tokens.map((token) => token.raw).join('') !== text) return [{ text }];
+  return tokens.map((token) => {
+    if (token.type === 'link') {
+      const href = (token as Tokens.Link).href;
+      if (/^https?:\/\//i.test(href) && URL.canParse(href)) return { text: token.raw, href };
+    }
+    return { text: token.raw };
+  });
+}
+
+/** The same Markdown links the transcript renders, excluding examples in code. */
+export function markdownLinks(text: string) {
+  const links: { url: string; title: string; host: string }[] = [];
+  marked.walkTokens(marked.lexer(text), (token) => {
+    if (token.type !== 'link') return;
+    const link = token as Tokens.Link;
+    if (!/^https?:\/\//i.test(link.href)) return;
+    try {
+      const url = new URL(link.href);
+      links.push({ url: url.href, title: link.text || url.href, host: url.hostname.replace(/^www\./, '') });
+    } catch { /* malformed destinations stay out of the thread's link list */ }
+  });
+  return links;
+}
 
 type Links = TokensList['links'];
 type Lexed = { text: string, tokens: Token[], links: Links };

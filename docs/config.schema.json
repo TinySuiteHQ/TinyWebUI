@@ -69,6 +69,11 @@
             "uniqueItems": true,
             "description": "Older form of images/tools: listed tags without vision mean images off."
           },
+          "contextWindow": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Tokens one request may hold, for the composer's context meter. Unset: read from the endpoint where it says."
+          },
           "systemPrompt": {
             "type": "string",
             "description": "Replaces the top-level systemPrompt for this model."
@@ -271,6 +276,11 @@
                   },
                   "uniqueItems": true,
                   "description": "Older form of images/tools: listed tags without vision mean images off."
+                },
+                "contextWindow": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "description": "Tokens one request may hold, for the composer's context meter. Unset: read from the endpoint where it says."
                 },
                 "systemPrompt": {
                   "type": "string",
@@ -486,6 +496,10 @@
       "x-change": "editable (UI writes it back here)"
     },
     "autoTitle": {
+      "type": "boolean",
+      "x-change": "editable (UI writes it back here)"
+    },
+    "progressUpdates": {
       "type": "boolean",
       "x-change": "editable (UI writes it back here)"
     },

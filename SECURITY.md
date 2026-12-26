@@ -23,3 +23,18 @@ enforced checks.
 Please report security issues privately through
 [GitHub Security Advisories](https://github.com/TinySuiteHQ/TinyWebUI/security/advisories/new)
 rather than filing a public issue.
+
+## First administrator setup
+
+A fresh local-account installation that listens beyond loopback or has
+configured trusted proxies requires an administrator setup code. This includes
+Docker, where the process listens on all container interfaces. Retrieve the
+code from the server with `tinywebui users setup-code`, or run
+`docker compose exec tinywebui node bin/tinywebui.ts users setup-code` in the
+bundled Compose deployment. Enter it on the setup screen. The server stores
+the code beside the database with owner-only permissions and removes it
+after setup. Keep access to that file and the container console private.
+
+When configuring trusted proxies, ensure the edge proxy supplies accurate
+client addresses in `X-Forwarded-For`. TinyWebUI ignores forwarded addresses
+from direct connections outside the trusted proxy ranges.

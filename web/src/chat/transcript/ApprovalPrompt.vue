@@ -7,10 +7,13 @@
  */
 import { ref } from 'vue';
 import type { Approval, ToolStep } from '../../model/turn_model.ts';
+import { FEATURE } from '../../../../shared/features.ts';
+import { useSession } from '../../stores/session.ts';
 import { useChat } from '../../stores/chat.ts';
 
 const props = defineProps<{ pending: Approval, step?: ToolStep }>();
 const chat = useChat();
+const session = useSession();
 const locked = ref(false);
 
 async function decide(decision: 'allow' | 'always' | 'deny') {
@@ -35,7 +38,7 @@ const short = (name: string) => name.replace(/^[^_]+__/, '');
     </details>
     <div class="prompt-actions">
       <button type="button" class="primary" :disabled="locked" @click="decide('allow')">Allow</button>
-      <button type="button" :disabled="locked" @click="decide('always')">Always allow this tool</button>
+      <button v-if="pending.allowAlways !== false && session.me?.isAdmin && session.can(FEATURE.TOOLS)" type="button" :disabled="locked" @click="decide('always')">Always allow this tool</button>
       <button type="button" class="quiet" :disabled="locked" @click="decide('deny')">Deny</button>
     </div>
   </div>

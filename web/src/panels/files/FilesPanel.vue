@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DocumentLibraryReply } from '../../../../shared/api.ts';
 /**
  * Files: everything the person has attached, and every file the model made
  * for them (outputs), across every chat, in one list, newest first, with its
@@ -44,7 +45,7 @@ const filter = ref('');
 async function load() {
   error.value = '';
   const [d, i, o] = await Promise.allSettled([
-    canDocs.value ? api.get('/api/documents') : Promise.resolve({ documents: [] }),
+    canDocs.value ? api.get<DocumentLibraryReply>('/api/documents') : Promise.resolve({ documents: [] }),
     canImages.value ? api.get<ImagesReply>('/api/images') : Promise.resolve<ImagesReply>({ images: [] }),
     api.get<OutputsReply>('/api/outputs')
   ]);
@@ -96,35 +97,39 @@ const viewer = useViewer();
 function openDoc(d: DocRow) { viewer.show([{ kind: 'document', name: d.filename, id: d.id }]); }
 function openImage(i: ImageSummary) { viewer.show([{ kind: 'image', name: imageName(i), src: imageUrl(i) }]); }
 function openOutput(o: OutputSummary) { viewer.show([{ kind: 'output', name: o.filename, id: o.id, mime: o.mime }]); }
-function goToChat(chatId: string) { if (panels.closeAll()) chat.openChat(chatId); }
+async function goToChat(chatId: string) { if (await panels.closeAll()) chat.openChat(chatId); }
 // The page's ×: back to where a chat starts, as New chat in the sidebar does.
-function toNewChat() { if (panels.closeAll()) chat.newChat(); }
+async function toNewChat() { if (await panels.closeAll()) chat.newChat(); }
 
 // Reusing puts the file on the composer of the chat that is open, the same
 // as picking it there; nothing is sent until the message is.
-function useDoc(d: DocRow) {
+async function useDoc(d: DocRow) {
   attachments.stageExisting(d);
-  if (panels.closeAll()) chat.focusTick++;
+  if (await panels.closeAll()) chat.focusTick++;
 }
 // A file the model made goes back in like one the person picked: staged as a
 // document or an image, by its type.
 async function useOutput(o: OutputSummary) {
   try {
+    const origin = chat.navigationVersion;
     const blob = await api.blob(outputUrl(o.id, true));
+    if (origin !== chat.navigationVersion || !isOpen.value) return;
     const problem = attachments.stage(new File([blob], o.filename, { type: o.mime }));
     if (problem) { error.value = problem; return; }
-    if (panels.closeAll()) chat.focusTick++;
+    if (await panels.closeAll()) chat.focusTick++;
   } catch (err) {
     error.value = `Could not use that file: ${err.message}`;
   }
 }
 async function useImage(i: ImageSummary) {
   try {
+    const origin = chat.navigationVersion;
     const blob = await api.blob(imageUrl(i));
+    if (origin !== chat.navigationVersion || !isOpen.value) return;
     const ext = i.mime.split('/')[1] || 'png';
     const problem = attachments.stage(new File([blob], i.filename || `image.${ext}`, { type: i.mime }));
     if (problem) { error.value = problem; return; }
-    if (panels.closeAll()) chat.focusTick++;
+    if (await panels.closeAll()) chat.focusTick++;
   } catch (err) {
     error.value = `Could not use that image: ${err.message}`;
   }

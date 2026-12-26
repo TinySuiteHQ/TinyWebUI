@@ -1,3 +1,4 @@
+import type { DocumentLibraryReply, DocumentTextReply, DocumentUploadReply } from '../../shared/api.ts';
 import { json, readJson, UPLOAD_LIMIT, FRAMEABLE_HEADERS } from '../http.ts';
 import { extractText, servingFor } from '../files/documents.ts';
 import { logger } from '../log.ts';
@@ -53,16 +54,16 @@ export function documentRoutes({ retrieval, store }: Pick<RouteDeps, 'retrieval'
       if (!chat) return json(res, 404, { error: 'no such chat' });
       // The same file dropped in twice is one document in the chat.
       const already = store.documents.findInChat(chat.id, buf);
-      if (already) return json(res, 200, { chatId: chat.id, document: already });
+      if (already) return json(res, 200, { chatId: chat.id, document: already } satisfies DocumentUploadReply);
       const doc = store.documents.add(chat.id, { filename: String(filename), mime: typeof mime === 'string' && mime ? mime : null, content: text, original: buf }, retrieval.passageSettings());
       ingest(doc);
-      return json(res, 200, { chatId: chat.id, document: doc });
+      return json(res, 200, { chatId: chat.id, document: doc! } satisfies DocumentUploadReply);
     } },
 
     // What the user has attached in earlier chats, one line per distinct file,
     // for the "attach from earlier chats" picker.
     { method: 'GET', path: /^\/api\/documents$/, feature: FEATURE.ATTACHMENTS, handle: ({ res, auth }) => {
-      return json(res, 200, { documents: store.documents.library(auth.userId) });
+      return json(res, 200, { documents: store.documents.library(auth.userId) } satisfies DocumentLibraryReply);
     } },
 
     // Attaches a file the user already uploaded elsewhere, without uploading
@@ -77,7 +78,7 @@ export function documentRoutes({ retrieval, store }: Pick<RouteDeps, 'retrieval'
       if (!chat) return json(res, 404, { error: 'no such chat' });
       const doc = store.documents.copyToChat(documentId, chat.id, auth.userId, retrieval.passageSettings());
       if (!doc!.existing) ingest(doc!);
-      return json(res, 200, { chatId: chat.id, document: doc });
+      return json(res, 200, { chatId: chat.id, document: doc! } satisfies DocumentUploadReply);
     } },
 
     // Lets the "files" rail open a document's full extracted text -- the
@@ -87,7 +88,7 @@ export function documentRoutes({ retrieval, store }: Pick<RouteDeps, 'retrieval'
     { method: 'GET', path: /^\/api\/documents\/([\w.-]+)$/, feature: FEATURE.ATTACHMENTS, handle: ({ res, auth, params: [id] }) => {
       const doc = store.documents.get(id, auth.userId);
       if (!doc) return json(res, 404, { error: 'no such document' });
-      return json(res, 200, { filename: doc.filename, mime: doc.mime, content: doc.content });
+      return json(res, 200, { filename: doc.filename, mime: doc.mime, content: doc.content } satisfies DocumentTextReply);
     } },
 
     // What the file viewer opens: the file as uploaded. Documents stored

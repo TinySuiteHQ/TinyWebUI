@@ -9,13 +9,13 @@ import { isBrowserStep } from './browser_view.ts';
 export type TinyMood = 'idle' | 'thinking' | 'browsing' | 'working' | 'writing' | 'waiting' | 'happy';
 
 export const MOOD_STATUS: Record<TinyMood, string> = {
-  idle: 'online',
+  idle: 'Ready',
   thinking: 'thinking…',
   browsing: 'looking around the web…',
   working: 'on it…',
   writing: 'typing…',
   waiting: 'waiting for you',
-  happy: 'online'
+  happy: 'Ready'
 };
 
 /** The mood while `turn` runs (busy), or idle. Happy is the page's: a moment after a reply lands. */

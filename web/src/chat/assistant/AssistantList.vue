@@ -21,7 +21,8 @@ const active = (a: AssistantListing) => Boolean(a.chatId) && a.chatId === chat.c
 /** Today a clock time, otherwise the day, as a messenger lists them. */
 const when = (at: number | null) => (at == null ? '' : dayKey(at) === dayKey(Date.now()) ? clock(at) : dayLabel(at));
 const preview = (a: AssistantListing) => {
-  if (a.running) return 'typing…';
+  if (!active(a) && a.chatId && chat.hasDraft(a.chatId)) return 'Draft';
+  if (a.running && !active(a)) return 'typing…';
   if (a.last) return a.last.from === 'you' ? `You: ${a.last.text}` : a.last.text;
   return a.description || (a.chatId ? 'No messages yet' : 'Say hi');
 };
@@ -50,7 +51,7 @@ function onKey(e: KeyboardEvent, id: string) {
         <span v-if="a.shared && !a.builtin" class="persona-row-tag" title="Shared with everyone in this workspace">shared</span>
         <time v-if="a.last?.at" class="persona-row-when" :datetime="new Date(a.last.at).toISOString()">{{ when(a.last.at) }}</time>
       </div>
-      <div class="persona-row-preview" :class="{ typing: a.running }">{{ preview(a) }}</div>
+      <div class="persona-row-preview" :class="{ typing: a.running && !active(a) }">{{ preview(a) }}</div>
     </div>
     <span v-if="a.unread" class="unread persona-row-unread" aria-hidden="true" />
   </div>

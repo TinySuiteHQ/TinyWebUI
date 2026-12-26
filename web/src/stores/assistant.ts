@@ -32,7 +32,7 @@ export const useAssistant = defineStore('assistant', () => {
   const name = computed(() => current.value?.name ?? ASSISTANT_NAME);
   /** The model the open thread always answers with, or null: then the composer's pick answers. */
   const model = computed(() => current.value?.model ?? null);
-  const unreadCount = computed(() => list.value.filter((a) => a.unread).length);
+  const unreadCount = computed(() => list.value.reduce((sum, a) => sum + a.unreadCount, 0));
 
   /**
    * In a messenger's order: threads by their newest activity, then the ones
@@ -43,19 +43,15 @@ export const useAssistant = defineStore('assistant', () => {
     return at(b) - at(a) || Number(b.builtin) - Number(a.builtin);
   }));
 
+  let refreshSeq = 0;
   async function refresh() {
+    const request = ++refreshSeq;
     try {
       const out = await api.get<AssistantsReply>('/api/assistants');
+      if (request !== refreshSeq) return;
       enabled.value = out.enabled;
       canShare.value = out.canShare;
       list.value = out.assistants;
-      const open = out.assistants.find((a) => a.chatId && a.chatId === chat.chatId);
-      if (open?.unread) {
-        // A check-in landed while its thread is open: it is read, and shown.
-        open.unread = false;
-        await api.post(`/api/chats/${encodeURIComponent(open.chatId!)}/read`).catch(() => {});
-        if (!chat.busy) await chat.openChat(open.chatId!, { url: false, resume: true });
-      }
     } catch { /* offline or no access: the list stays as it was */ }
   }
 
@@ -65,7 +61,10 @@ export const useAssistant = defineStore('assistant', () => {
   }
 
   /** Opens the person's thread with an assistant, making it (and its check-in, in this browser's timezone) the first time. */
+  let openRequest = 0;
   async function open(id: string) {
+    const request = ++openRequest;
+    const origin = chat.navigationVersion;
     let row = list.value.find((a) => a.id === id);
     if (!row?.chatId) {
       try {
@@ -73,9 +72,8 @@ export const useAssistant = defineStore('assistant', () => {
         put(row);
       } catch (err) { chat.addError(`Could not open the assistant (${err.message})`); return; }
     }
+    if (request !== openRequest || origin !== chat.navigationVersion) return;
     const chatId = row.chatId!;
-    if (row.unread) await api.post(`/api/chats/${encodeURIComponent(chatId)}/read`).catch(() => {});
-    row.unread = false;
     await chat.openChat(chatId);
   }
 
@@ -97,7 +95,7 @@ export const useAssistant = defineStore('assistant', () => {
 
   /** Its thread stays, as an ordinary chat: the chat list picks it up. */
   async function remove(id: string) {
-    await api.del(`/api/assistants/${encodeURIComponent(id)}`);
+    await api.del<void>(`/api/assistants/${encodeURIComponent(id)}`);
     list.value = list.value.filter((a) => a.id !== id);
   }
 

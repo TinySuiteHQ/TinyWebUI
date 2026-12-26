@@ -104,6 +104,7 @@ const ICONS: Record<string, Glyph> = {
   trash: { solid: [p('M5 8h14l-.95 11a2.5 2.5 0 0 1-2.5 2.3h-7.1a2.5 2.5 0 0 1-2.5-2.3Z')], cut: [p('M10 11.5v6M14 11.5v6')], line: [p('M3.5 5h17M9.5 5V3.5h5V5')] },
   check: { line: [p('m4.5 12.5 5 5 10-11')] },
   x: { line: [p('M6 6l12 12M18 6 6 18')] },
+  chevronUp: { line: [p('m6 14.5 6-6 6 6')] },
   chevronDown: { line: [p('m6 9.5 6 6 6-6')] },
   chevronRight: { line: [p('m9.5 6 6 6-6 6')] },
   chevronLeft: { line: [p('m14.5 6-6 6 6 6')] },

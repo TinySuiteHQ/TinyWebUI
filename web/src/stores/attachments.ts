@@ -1,3 +1,4 @@
+import type { DocumentUploadReply } from '../../../shared/api.ts';
 /**
  * Attachments: files picked, dropped or pasted are only staged in the page --
  * nothing is uploaded, extracted or written to the store until the message is
@@ -6,7 +7,7 @@
  * file added to one never rides along with the other.
  */
 import { defineStore } from 'pinia';
-import { reactive, ref } from 'vue';
+import { computed, reactive, ref, shallowRef } from 'vue';
 import { api } from '../core/api.ts';
 import { newId } from '../core/id.ts';
 import { blobToBase64, prepareImage, type PreparedImage } from '../core/image_prep.ts';
@@ -81,23 +82,33 @@ export const isLongPaste = (text: string) =>
   text.length >= PASTE_AS_FILE_CHARS || text.split('\n').length >= PASTE_AS_FILE_LINES;
 
 export const useAttachments = defineStore('attachments', () => {
-  const pending = ref<Staged[]>([]);
+  function composeState() { return { pending: ref<Staged[]>([]), carried: { docs: [] as Doc[], images: [] as Img[] } }; }
+  const byChat = new Map<string, ReturnType<typeof composeState>>();
+  const active = shallowRef(composeState());
+  const pending = computed(() => active.value.pending.value);
+
+  function identify(id: string) { byChat.set(id, active.value); }
+
+  function restore(id: string, entries: Staged[]) {
+    const state = byChat.get(id);
+    if (state) state.pending.value = [...entries, ...state.pending.value];
+  }
   const editing = ref<Staged[]>([]);
-  const lane = (l: Lane) => (l === 'edit' ? editing : pending);
+  const lane = (l: Lane) => (l === 'edit' ? editing : active.value.pending);
   /** Every document ever attached to the open chat, for the artifacts rail. */
   const chatDocuments = ref<Doc[]>([]);
   /** Every image ever attached to the open chat, derived from its history. */
   const chatImages = ref<Img[]>([]);
   // Uploads that succeeded during a send that was then aborted because a
   // sibling failed. Already in the store, so the retry reuses them.
-  let carried: { docs: Doc[], images: Img[] } = { docs: [], images: [] };
 
-  /** A chat switch: nothing staged or carried belongs to the next one. */
-  function reset(docs: Doc[] = [], images: Img[] = []) {
-    pending.value = [];
+
+  /** Each composer has its own staged files and partial uploads. */
+  function reset(docs: Doc[] = [], images: Img[] = [], id?: string) {
+    active.value = (id && byChat.get(id)) || composeState();
+    if (id) identify(id);
     editing.value = [];
     setChatFiles(docs, images);
-    carried = { docs: [], images: [] };
   }
 
   /** What the chat holds, refreshed without touching what is staged. */
@@ -166,21 +177,24 @@ export const useAttachments = defineStore('attachments', () => {
    * straight into the message as base64 instead of going through the
    * documents endpoint first.
    */
-  async function commit(chatId: string, onError: (text: string) => void, l: Lane = 'compose') {
-    const staged = lane(l).value;
-    lane(l).value = [];
+  async function commit(chatId: string, onError: (text: string) => void, l: Lane = 'compose', signal?: AbortSignal) {
+    const state = active.value;
+    const target = lane(l);
+    const staged = target.value;
+    target.value = [];
     // Only the composer carries uploads over a failed send; an edit that
     // fails is redone whole, from the files still staged on it.
     const compose = l === 'compose';
-    const docs = compose ? [...carried.docs] : [];
-    const images = compose ? [...carried.images] : [];
-    if (compose) carried = { docs: [], images: [] };
+    const docs = compose ? [...state.carried.docs] : [];
+    const images = compose ? [...state.carried.images] : [];
+    if (compose) state.carried = { docs: [], images: [] };
     const failed: Staged[] = [];
     for (const entry of staged) {
+      if (signal?.aborted) break;
       const name = stagedName(entry);
       try {
         if (entry.existing) {
-          const data = await api.post(`/api/chats/${chatId}/documents/attach`, { documentId: entry.existing.id });
+          const data = await api.post<DocumentUploadReply>(`/api/chats/${chatId}/documents/attach`, { documentId: entry.existing.id }, { signal });
           docs.push(data.document);
           continue;
         }
@@ -193,24 +207,28 @@ export const useAttachments = defineStore('attachments', () => {
         }
         const dataBase64 = await blobToBase64(file);
         // The chat may not exist yet: the upload route creates it, as /api/chat would.
-        const data = await api.post(`/api/chats/${chatId}/documents`, { filename: file.name, mime: file.type, dataBase64 });
+        const data = await api.post<DocumentUploadReply>(`/api/chats/${chatId}/documents`, { filename: file.name, mime: file.type, dataBase64 }, { signal });
         docs.push(data.document);
       } catch (err) {
+        if (signal?.aborted) break;
         entry.error = err.message;
         failed.push(entry);
         onError(`attach "${name}": ${err.message}`);
       }
     }
+    if (signal?.aborted) return { docs, images, failed: [] as Staged[] };
     if (failed.length) {
-      if (compose) carried = { docs, images };
-      lane(l).value = failed;
+      if (compose) state.carried = { docs, images };
+      if (compose || active.value === state) target.value = [...failed, ...target.value];
       return { docs: [] as Doc[], images: [] as Img[], failed };
     }
     // A file the chat already had comes back as its existing document.
-    chatDocuments.value.push(...docs.filter((d) => !chatDocuments.value.some((x) => x.id === d.id)));
-    chatImages.value.push(...images.map((i) => ({ filename: i.filename, mime: i.mime, data: i.dataBase64 })));
+    if (active.value === state) {
+      chatDocuments.value.push(...docs.filter((d) => !chatDocuments.value.some((x) => x.id === d.id)));
+      chatImages.value.push(...images.map((i) => ({ filename: i.filename, mime: i.mime, data: i.dataBase64 })));
+    }
     return { docs, images, failed };
   }
 
-  return { pending, editing, chatDocuments, chatImages, reset, setChatFiles, remove, clearEdit, stage, pastedFile, stageExisting, invalid, commit };
+  return { pending, identify, restore, editing, chatDocuments, chatImages, reset, setChatFiles, remove, clearEdit, stage, pastedFile, stageExisting, invalid, commit };
 });

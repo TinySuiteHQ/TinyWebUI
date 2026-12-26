@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { MeReply } from '../../../shared/api.ts';
 /**
  * Signed in, not let in (yet): a page that says so and nothing else, instead
  * of an app whose every request would be refused. Re-checks on its own and
@@ -23,7 +24,7 @@ async function check() {
   clearTimeout(timer);
   note.value = 'Checking…';
   let now = null;
-  try { now = await api.get('/api/auth/me'); } catch { /* offline for a moment: try again later */ }
+  try { now = await api.get<MeReply>('/api/auth/me'); } catch { /* offline for a moment: try again later */ }
   if (now?.user && now.user.status !== me.user?.status) { location.reload(); return; }
   note.value = `Last checked ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
   if (!disabled) timer = setTimeout(check, POLL_MS);

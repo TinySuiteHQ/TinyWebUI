@@ -14,7 +14,7 @@
  *  - With its own memory it reaches per-person servers as an identity of its
  *    own (the hub's principal, suffixed with the assistant's id).
  *  - After the work, one more request without tools turns the full answer
- *    into the short message the person reads (REPLY_INSTRUCTION, llm.ts).
+ *    into the short message the person reads (replyInstruction, llm.ts).
  *  - A daily check-in, an ordinary automation in the thread, brings the person
  *    something only when there is something worth bringing; otherwise it
  *    answers NOTHING_TODAY and stays out of sight.
@@ -66,10 +66,14 @@ export const DAILY_PROMPT = dailyPrompt(ASSISTANT_NAME);
 
 /**
  * The last request of an assistant turn, without tools: the work is done and
- * above it, and this asks for the message the person will actually read.
+ * above it, and this asks for the message the person will actually read. With
+ * progress updates on, what it said while working was shown too, as messages
+ * of their own, so it is told not to say them again.
  */
-export const REPLY_INSTRUCTION = [
-  '[Now write the message the user will read. They see only this, not your work above.',
+export const replyInstruction = (progress: boolean) => [
+  progress
+    ? '[Now write the message the user will read. They see only this and any short messages you sent while working, not your work above; do not repeat those messages.'
+    : '[Now write the message the user will read. They see only this, not your work above.',
   'Text it like a message to a friend: usually one to three short sentences, plain words, no',
   'headings, no bullet lists unless they asked for a list, no em dashes (—). Keep links, key facts and numbers, and',
   'name any file you made. Do not describe your process or repeat their question.]'

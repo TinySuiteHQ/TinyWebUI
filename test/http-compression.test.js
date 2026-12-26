@@ -79,3 +79,19 @@ test("the page's files go out compressed, each encoding with its own ETag", { sk
 });
 
 test.after(() => srv.close());
+
+test('a disconnect while compressing does not affect the next response', async () => {
+  const dropped = new Promise((resolve) => {
+    srv.once('request', (req, res) => {
+      res.once('close', resolve);
+      req.destroy();
+    });
+    const req = request({ host: '127.0.0.1', port, path: '/big', headers: { 'accept-encoding': 'br' } });
+    req.on('error', () => { /* The server closed this fixture connection. */ });
+    req.end();
+  });
+  await dropped;
+  const next = await get('/big', { 'accept-encoding': 'br' });
+  assert.equal(next.status, 200);
+  assert.deepEqual(JSON.parse(brotliDecompressSync(next.body)), big);
+});

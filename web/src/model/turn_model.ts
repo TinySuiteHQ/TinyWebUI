@@ -8,9 +8,11 @@
  *
  * The design it draws: the answer is what streams; everything the agent did to
  * get there (reasoning, tool calls, narration between them, per-round usage)
- * is the turn's activity, shown as one quiet status line while it runs and
- * folded behind a row once there is an answer. What needs the person -- an
- * approval, a question -- is pending, and never hidden.
+ * is the turn's activity, in the order it happened. The page splits it at the
+ * narration (segments()): what the model said to the person along the way
+ * stays readable between folded runs of work ("Worked for 1m 12s"), the newest
+ * run being the live status line. What needs the person -- an approval, a
+ * question -- is pending, and never hidden.
  */
 import { EVENT, type EventType, type ErrorKind, type RetryInfo } from '../../../shared/events.ts';
 import { ORIGIN } from '../../../shared/origins.ts';
@@ -20,14 +22,21 @@ import { isDeclined } from '../../../shared/declined.ts';
 import { parseOutputNotes, type OutputRef } from '../../../shared/output_note.ts';
 import { splitReplyNote, type ReplyRef } from '../../../shared/assistant.ts';
 
-export type Doc = { id: string, filename: string, char_len: number };
-/** Freshly staged images carry `dataBase64`; replayed ones the stored `data`. */
-export type Img = { filename?: string, mime: string, data?: string, dataBase64?: string };
+import type { ChatDocument, ChatImage, ChatOrigin, ChatQueueItem, ChatTask, StoredChatMessage } from '../../../shared/api.ts';
+
+export type Doc = ChatDocument;
+export type Img = ChatImage;
 /** An image as a request carries it. */
-export const wireImage = (img: Img) => ({ mime: img.mime, data: img.data ?? img.dataBase64 });
-export type QueueItem = { id: string, kind: string, content: string };
-export type Task = { id?: string, title: string, status: string };
-export type AutomationOrigin = { type: string, name?: string, trigger?: string, cron?: string, timezone?: string, prompt?: string };
+export const wireImage = (img: Img) => img.messageId === undefined
+  ? { mime: img.mime, data: img.data ?? img.dataBase64 }
+  : { messageId: img.messageId, index: img.index };
+export function imageSource(img: Img, chatId: string | null): string {
+  if (img.messageId !== undefined && chatId) return `/api/chats/${encodeURIComponent(chatId)}/image/${img.messageId}/${img.index}`;
+  return `data:${img.mime};base64,${img.data ?? img.dataBase64 ?? ''}`;
+}
+export type QueueItem = ChatQueueItem;
+export type Task = ChatTask;
+export type AutomationOrigin = ChatOrigin;
 
 export type ToolStep = {
   kind: 'tool', id: string, name: string,
@@ -44,10 +53,15 @@ export type ToolStep = {
 export type Entry =
   | { kind: 'reasoning', id: string, text: string, startedAt: number | null, endedAt: number | null }
   | ToolStep
-  | { kind: 'note', id: string, text: string }
+  /**
+   * Prose the model wrote between rounds of work; `at`: when it was said (ms),
+   * if known. A draft is an assistant's full answer that its message pass
+   * rewrote: work, never shown as something said to the person.
+   */
+  | { kind: 'note', id: string, text: string, at: number | null, draft: boolean }
   | { kind: 'usage', id: string, raw: RawUsage };
 
-export type Approval = { kind: 'approval', callId: string, name: string };
+export type Approval = { kind: 'approval', callId: string, name: string, allowAlways?: boolean };
 export type Question = {
   kind: 'question', callId: string | null, qid: string, question: string,
   choices: string[], allowFreeText: boolean, deadline: number | null
@@ -72,6 +86,7 @@ export type Turn = {
   shot: { id: string, src: string } | null,
   /** When its answer was written (ms): stored for a replayed one, the end of the run for a live one. */
   answeredAt: number | null,
+  answerSeq?: number,
   pending: Pending[],
   /** Files the turn's tools made (create_file, generate_image), shown under the answer. */
   outputs: OutputRef[],
@@ -109,11 +124,16 @@ export type TurnError = { text: string, detail?: string, kind?: ErrorKind };
 export type Model = {
   items: Item[],
   chat: { id: string | null, title: string },
+  unreadThrough: number,
+  firstUnreadSeq: number | null,
   queue: QueueItem[],
   tasks: Task[] | null,
   /** Set by next_run: a queued follow-up started a run of its own. */
   nextRun: boolean,
-  /** A replayed history has no timings worth showing. */
+  /**
+   * A replayed history is not timed by the clock: its events land together.
+   * What timings it has come from the stored messages' own times (`at`).
+   */
   replaying: boolean,
   // Where the stream is: the turn being drawn and its open thought.
   cur: Turn | null,
@@ -125,7 +145,7 @@ export type Model = {
 export type StreamEvent = { type: string, [field: string]: any };
 
 export function createModel(chat: { id: string | null, title: string } = { id: null, title: 'New chat' }): Model {
-  return { items: [], chat: { ...chat }, queue: [], tasks: null, nextRun: false, replaying: false, cur: null, thought: null, seq: 0 };
+  return { items: [], chat: { ...chat }, unreadThrough: 0, firstUnreadSeq: null, queue: [], tasks: null, nextRun: false, replaying: false, cur: null, thought: null, seq: 0 };
 }
 
 const nextId = (m: Model, prefix: string) => `${prefix}${++m.seq}`;
@@ -134,7 +154,14 @@ const short = (name: string) => name.replace(/^[^_]+__/, '');
 function firstArg(args: unknown): string {
   const first = args && typeof args === 'object' ? Object.values(args)[0] : undefined;
   if (first == null) return '';
-  return String(typeof first === 'object' ? JSON.stringify(first) : first);
+  // A batched search or read has a human-readable subject inside its first item.
+  const item = Array.isArray(first) ? first[0] : first;
+  if (typeof item === 'object' && item !== null) {
+    if ('query' in item && typeof item.query === 'string') return item.query;
+    if ('url' in item && typeof item.url === 'string') return item.url;
+    return '';
+  }
+  return String(item ?? '');
 }
 
 /**
@@ -155,10 +182,16 @@ export function statusOf(name: string, args?: unknown): string {
   return `Using ${n}…`;
 }
 
+/** When the question above was asked: where a replayed turn's time starts. */
+function askedAt(m: Model): number | null {
+  const prev = m.items.at(-1);
+  return prev && (prev.kind === 'user' || prev.kind === 'automation') ? prev.at : null;
+}
+
 function startTurn(m: Model, now: number): Turn {
   const turn: Turn = {
     kind: 'turn', id: nextId(m, 't'), status: 'Thinking…', activity: [], answer: '', answerAt: 0, replied: false, shot: null, answeredAt: null, pending: [], outputs: [],
-    notices: [], errors: [], retrying: null, usage: [], startedAt: m.replaying ? null : now, finishedAt: null, done: false
+    notices: [], errors: [], retrying: null, usage: [], startedAt: m.replaying ? askedAt(m) : now, finishedAt: null, done: false
   };
   m.items.push(turn);
   m.cur = turn;
@@ -181,11 +214,14 @@ function endThought(m: Model, now: number) {
  * Something followed the candidate answer, so it was narration, not the
  * answer: it joins the activity in the order it was spoken.
  */
-function demote(m: Model, turn: Turn) {
+function demote(m: Model, turn: Turn, now: number, draft = false) {
+  // A replayed one was stamped with its stored message's time (TEXT's `at`).
+  const at = turn.answeredAt ?? (m.replaying ? null : now);
+  turn.answeredAt = null;
   if (!turn.answer.trim()) { turn.answer = ''; return; }
   // Usage for the round that spoke it can land after the prose; the note goes
   // back to where the prose began, not after it.
-  turn.activity.splice(turn.answerAt, 0, { kind: 'note', id: nextId(m, 'n'), text: turn.answer });
+  turn.activity.splice(turn.answerAt, 0, { kind: 'note', id: nextId(m, 'n'), text: turn.answer, at, draft });
   turn.answer = '';
 }
 
@@ -214,6 +250,57 @@ export function finishTurn(m: Model, now = Date.now()) {
   m.cur = null;
 }
 
+/**
+ * A turn's activity as the page lays it out: runs of work, folded. With
+ * progress updates on (`updates`), what the model said to the person between
+ * them stays readable (in a messenger thread, a message of its own; a draft
+ * its message pass rewrote stays work); off, it all folds into one run, as the
+ * person watched it stream and then fold. A run's times are from the moment it
+ * began (the question, or the note before it) to the end of its last timed
+ * step; null where that is not known.
+ */
+export type Segment =
+  | { kind: 'work', id: string, entries: Entry[], startedAt: number | null, endedAt: number | null }
+  | { kind: 'note', id: string, text: string };
+
+export function segments(turn: Turn, { updates = false }: { updates?: boolean } = {}): Segment[] {
+  const out: Segment[] = [];
+  let work: Extract<Segment, { kind: 'work' }> | null = null;
+  let from = turn.startedAt;
+  for (const e of turn.activity) {
+    // Every note, whatever its length or place: the person watched it stream
+    // as the answer, and taking it away once a tool call follows reads as the
+    // reply vanishing. Planning prose an endpoint sends as text shows too.
+    if (updates && e.kind === 'note' && !e.draft) {
+      out.push({ kind: 'note', id: e.id, text: e.text });
+      work = null;
+      if (e.at != null) from = e.at;
+      continue;
+    }
+    // A round's usage can land after the note it spoke: it stays with the work
+    // before, rather than opening a run of its own that holds nothing to show.
+    const last = out.at(-1);
+    if (!work && e.kind === 'usage' && last?.kind === 'note') {
+      const prev = out.findLast((s) => s.kind === 'work');
+      if (prev?.kind === 'work') { prev.entries.push(e); continue; }
+    }
+    if (!work) {
+      work = { kind: 'work', id: e.id, entries: [], startedAt: from, endedAt: null };
+      out.push(work);
+    }
+    work.entries.push(e);
+    if ((e.kind === 'tool' || e.kind === 'reasoning') && e.endedAt != null) work.endedAt = Math.max(work.endedAt ?? 0, e.endedAt);
+  }
+  // Usage can arrive in a separate frame just before completion. With no
+  // work to disclose, it belongs to the footer and must not move the answer.
+  if (turn.answer.trim()) return out.filter((s) => s.kind !== 'work' || s.entries.some((e) => e.kind !== 'usage'));
+  // Working with nothing yet to show after what was said: a fresh run, to carry the status line.
+  if (!turn.done && !turn.answer.trim() && out.at(-1)?.kind !== 'work') {
+    out.push({ kind: 'work', id: 'live', entries: [], startedAt: from, endedAt: null });
+  }
+  return out;
+}
+
 /** Opens the turn the next events land in, so the status line shows before the first one does. */
 export function beginTurn(m: Model, now = Date.now()): Turn {
   finishTurn(m, now);
@@ -239,6 +326,8 @@ export function addUser(m: Model, text: string, seq: number | null = null, docs:
 }
 
 type Handler = (m: Model, ev: StreamEvent, now: number) => void;
+/** A stored time an event carries (replay), or null. */
+const atOf = (ev: StreamEvent): number | null => (typeof ev.at === 'number' ? ev.at : null);
 
 // Typed against every event name, so a new EVENT does not compile until it is handled here.
 const HANDLERS: Record<EventType, Handler> = {
@@ -259,7 +348,7 @@ const HANDLERS: Record<EventType, Handler> = {
     const turn = turnOf(m, now);
     // A fresh thought starts the next round: whatever prose stood was narration.
     if (!m.thought) {
-      demote(m, turn);
+      demote(m, turn, now);
       m.thought = { kind: 'reasoning', id: nextId(m, 'r'), text: '', startedAt: m.replaying ? null : now, endedAt: null };
       turn.activity.push(m.thought);
     }
@@ -272,13 +361,14 @@ const HANDLERS: Record<EventType, Handler> = {
     if (!turn.answer) turn.answerAt = turn.activity.length;
     turn.answer += ev.delta ?? '';
     if (typeof ev.at === 'number') turn.answeredAt = ev.at;
+    if (typeof ev.seq === 'number') turn.answerSeq = ev.seq;
     if (turn.answer.trim()) turn.status = 'Writing…';
   },
   // The assistant's message starts: everything it wrote before was its work.
   [EVENT.REPLY]: (m, _ev, now) => {
     const turn = turnOf(m, now);
     endThought(m, now);
-    demote(m, turn);
+    demote(m, turn, now, true);
     turn.replied = true;
   },
   // On the message at `seq`, or while it has none yet (just sent), the newest one.
@@ -291,10 +381,10 @@ const HANDLERS: Record<EventType, Handler> = {
   [EVENT.TOOL_CALL]: (m, ev, now) => {
     const turn = turnOf(m, now);
     endThought(m, now);
-    demote(m, turn);
+    demote(m, turn, now);
     turn.activity.push({
       kind: 'tool', id: ev.id, name: ev.name, args: JSON.stringify(ev.args ?? {}, null, 2), arg: firstArg(ev.args),
-      result: null, error: false, compacted: false, state: 'running', startedAt: m.replaying ? null : now, endedAt: null
+      result: null, error: false, compacted: false, state: 'running', startedAt: m.replaying ? atOf(ev) : now, endedAt: null
     });
     turn.status = statusOf(ev.name, ev.args);
   },
@@ -314,7 +404,7 @@ const HANDLERS: Record<EventType, Handler> = {
     // a reopened chat (which keeps no approval events) says so too.
     if (isDeclined(s.result)) s.state = 'denied';
     else if (s.state === 'running' || s.state === 'waiting' || s.state === 'denied') s.state = 'done';
-    if (!m.replaying) s.endedAt = now;
+    s.endedAt = m.replaying ? atOf(ev) : now;
     if (m.cur && !m.cur.answer) m.cur.status = 'Thinking…';
   },
   [EVENT.SCREENSHOT]: (m, ev) => {
@@ -328,7 +418,7 @@ const HANDLERS: Record<EventType, Handler> = {
     const s = step(turn, ev.id);
     if (s) s.state = 'waiting';
     if (!turn.pending.some((p) => p.kind === 'approval' && p.callId === ev.id)) {
-      turn.pending.push({ kind: 'approval', callId: ev.id, name: ev.name || s?.name || '' });
+      turn.pending.push({ kind: 'approval', callId: ev.id, name: ev.name || s?.name || '', ...(ev.allowAlways === false ? { allowAlways: false } : {}) });
     }
     turn.status = 'Waiting for your approval';
   },
@@ -378,7 +468,7 @@ const HANDLERS: Record<EventType, Handler> = {
   [EVENT.NOTICE]: (m, ev, now) => {
     const turn = turnOf(m, now);
     endThought(m, now);
-    demote(m, turn);
+    demote(m, turn, now);
     const retry = ev.retry as RetryInfo | undefined;
     if (retry) {
       turn.retrying = { text: String(ev.text ?? ''), attempt: Number(retry.attempt) || 1, of: Number(retry.of) || 1 };
@@ -396,6 +486,9 @@ const HANDLERS: Record<EventType, Handler> = {
     });
   },
   // The server already has the messages; the stream's end settles the turn.
+  [EVENT.DELIVERY]: (m, ev) => {
+    if (Number.isSafeInteger(ev.through)) m.unreadThrough = Math.max(m.unreadThrough, ev.through);
+  },
   [EVENT.DONE]: () => {}
 };
 
@@ -414,12 +507,7 @@ export function applyEvent(m: Model, ev: StreamEvent, now = Date.now()) {
 }
 
 /** A stored message, as /api/chats/:id returns it. */
-export type StoredMessage = {
-  role: string, content?: string | null, seq?: number, reasoning?: string | null,
-  tool_calls?: { id: string, function: { name: string, arguments?: string } }[],
-  tool_call_id?: string, usage?: RawUsage | null, compacted?: boolean,
-  images?: Img[], origin?: AutomationOrigin | null, reactions?: Reactions, at?: number
-};
+export type StoredMessage = StoredChatMessage;
 
 /**
  * A stored history, as the events a live stream would have sent for it. User
@@ -445,21 +533,22 @@ export function historyToEvents(messages: StoredMessage[], documents: Doc[] = []
       // A whitespace-only content string rides alongside tool_calls on some
       // backends (DeepSeek/CoreWeave); it is not prose.
       const prose = msg.content?.trim() ? msg.content : '';
-      if (prose && msg.tool_calls?.length) out.push({ type: EVENT.TEXT, delta: prose });
+      // Stored times ride along, so a reopened chat can still say how long its work took.
+      if (prose && msg.tool_calls?.length) out.push({ type: EVENT.TEXT, delta: prose, at: msg.at });
       for (const tc of msg.tool_calls || []) {
         let args = {};
         try { args = JSON.parse(tc.function.arguments || '{}'); } catch { /* keep {} */ }
-        out.push({ type: EVENT.TOOL_CALL, id: tc.id, name: tc.function.name, args });
+        out.push({ type: EVENT.TOOL_CALL, id: tc.id, name: tc.function.name, args, at: msg.at });
       }
       // An answer right after another answer is the assistant's message to the
       // person (the reply pass, llm.ts): the one before it was its work.
       if (prose && !msg.tool_calls?.length && before) out.push({ type: EVENT.REPLY });
-      if (prose && !msg.tool_calls?.length) out.push({ type: EVENT.TEXT, delta: prose, at: msg.at });
+      if (prose && !msg.tool_calls?.length) out.push({ type: EVENT.TEXT, delta: prose, at: msg.at, seq: msg.seq });
       // Per-round usage is stored on the message, so a reopened chat still
       // shows what each round cost.
       if (msg.usage) out.push({ type: EVENT.USAGE, usage: msg.usage });
     } else if (msg.role === 'tool') {
-      out.push({ type: EVENT.TOOL_RESULT, id: msg.tool_call_id, result: msg.content ?? '', compacted: Boolean(msg.compacted) });
+      out.push({ type: EVENT.TOOL_RESULT, id: msg.tool_call_id, result: msg.content ?? '', compacted: Boolean(msg.compacted), at: msg.at });
     }
   }
   return out;
@@ -501,7 +590,7 @@ export function tally(items: readonly Item[]): Tally {
  * is its own, a turn answers the question above it. Null where it is not yet
  * known (drawn from a live stream, before adoptSeqs).
  */
-export function questionSeqs(m: Model): Map<string, number | null> {
+export function questionSeqs(m: Pick<Model, 'items'>): Map<string, number | null> {
   const out = new Map<string, number | null>();
   let current: number | null = null;
   for (const it of m.items) {

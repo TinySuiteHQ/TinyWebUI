@@ -82,13 +82,13 @@ export class OutputStore {
   }
 
   /** Everything the user's chats made, newest first, for the Files page. */
-  library(userId: Scope, limit = 300): OutputSummary[] {
+  library(userId: Scope, limit = 300, chatId?: string): OutputSummary[] {
     const s = scope(userId, 'c.user_id');
     return this.db.prepare(`
       SELECT ${COLUMNS} FROM outputs o JOIN chats c ON c.id = o.chat_id
-      WHERE ${s.sql}
+      WHERE ${s.sql} ${chatId === undefined ? '' : 'AND c.id = ?'}
       ORDER BY o.created_at DESC, o.id
       LIMIT ?
-    `).all(...s.params, limit) as unknown as OutputSummary[];
+    `).all(...s.params, ...(chatId === undefined ? [] : [chatId]), limit) as unknown as OutputSummary[];
   }
 }
