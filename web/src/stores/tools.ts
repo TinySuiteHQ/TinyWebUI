@@ -14,66 +14,99 @@ import { useConfig } from './config.ts';
 import { useSession } from './session.ts';
 import type { ChatToolsReply } from '../../../shared/api.ts';
 
+const SAVE_LIMIT_MS = 10_000;
+
 export const useChatTools = defineStore('chatTools', () => {
   const report = ref<ChatToolsReply | null>(null);
   const prefs = ref<ToolPrefs>(noToolPrefs());
-  const error = ref('');
+  const loadError = ref('');
+  const saveError = ref('');
+  const error = computed(() => saveError.value || loadError.value);
   /** Bumped once a change counts for the next turn, for whoever weighs that turn (stores/context.ts). */
   const applied = ref(0);
 
   let chatId: string | null = null;
   // The chat is not on the server yet: its choices are only here.
   let unsent = true;
-  let edits = 0;
   let asked = 0;
-  let chain: Promise<void> = Promise.resolve();
+  let landed = 0;
+  // Choices the server has not confirmed, by chat: they outlive a failed save
+  // and a visit to another chat, and no message goes out over them (forSend).
+  const unsaved = new Map<string, ToolPrefs>();
+  const saving = new Map<string, Promise<void>>();
 
   const path = (id: string) => `/api/chats/${encodeURIComponent(id)}/tools`;
   const allowed = () => useSession().can(FEATURE.TOOLS);
+  const onScreen = (id: string) => id === chatId && !unsent;
+  // A server that never answers must not hold a message back for good.
+  const limit = () => ({ signal: AbortSignal.timeout(SAVE_LIMIT_MS) });
+  const why = (err: Error) => (err.name === 'TimeoutError' ? 'the server did not answer' : err.message);
 
   async function load() {
     if (!allowed()) return;
-    const n = ++asked, before = edits, id = chatId, local = unsent;
+    const n = ++asked, before = landed, id = chatId, local = unsent;
     try {
-      const out = await api.get<ChatToolsReply>(id && !local ? path(id) : '/api/chat/tools');
+      const out = await api.get<ChatToolsReply>(id && !local ? path(id) : '/api/chat/tools', limit());
       if (n !== asked) return;
       report.value = out;
-      error.value = '';
-      // What was switched while this was on its way is newer than what it says.
-      if (!local && edits === before) prefs.value = out.prefs;
+      loadError.value = '';
+      // What was switched here, saved since or not yet, is newer than what this says.
+      if (id && !local && !unsaved.has(id) && landed === before) prefs.value = out.prefs;
     } catch (err) {
-      if (n === asked) error.value = `Could not load the tools (${err.message}).`;
+      if (n !== asked) return;
+      // The old list may be another model's: none is better than a wrong one.
+      report.value = null;
+      loadError.value = `Could not load the tools (${why(err)}).`;
     }
   }
 
   /** Another chat is on screen (null: a new one, which starts with everything its model has). */
   function open(id: string | null) {
-    if (id && id === chatId && !unsent) return;
+    if (id && onScreen(id)) return;
     chatId = id;
     unsent = !id;
-    edits++;
-    prefs.value = noToolPrefs();
+    report.value = null;
+    loadError.value = saveError.value = '';
+    const waiting = id ? unsaved.get(id) : undefined;
+    prefs.value = waiting ?? noToolPrefs();
+    if (id && waiting) void push(id).catch(() => {});
     void load();
   }
 
-  function save() {
-    const id = chatId, want = prefs.value;
-    if (!id || unsent) { applied.value++; return; }
-    // One at a time, so the last click is the one that stays; those it overtook are not sent.
-    chain = chain.then(async () => {
-      if (chatId === id && prefs.value !== want) return;
-      try {
-        const out = await api.patch<ChatToolsReply>(path(id), want);
-        if (chatId === id && prefs.value === want) { report.value = out; error.value = ''; }
-      } catch (err) {
-        if (chatId !== id || prefs.value !== want) return;
-        await load();
-        error.value = `That was not saved (${err.message}).`;
+  /** Saves a chat's unsaved choices, one request at a time until the last click is the one stored. Throws when it could not. */
+  function push(id: string): Promise<void> {
+    const running = saving.get(id);
+    if (running) return running;
+    const run = (async () => {
+      for (let want = unsaved.get(id); want; want = unsaved.get(id)) {
+        const n = asked;
+        try {
+          const out = await api.patch<ChatToolsReply>(path(id), want, limit());
+          if (unsaved.get(id) !== want) continue;
+          unsaved.delete(id);
+          if (!onScreen(id)) continue;
+          landed++;
+          applied.value++;
+          saveError.value = '';
+          // A list asked for meanwhile is the newer one.
+          if (n === asked) { report.value = out; loadError.value = ''; }
+        } catch (err) {
+          if (unsaved.get(id) !== want) continue;
+          if (onScreen(id)) saveError.value = `Not saved yet (${why(err)}). It is tried again before your next message.`;
+          throw new Error(why(err));
+        }
       }
-      if (chatId === id) applied.value++;
-    });
+    })().finally(() => saving.delete(id));
+    saving.set(id, run);
+    return run;
   }
-  function change(next: ToolPrefs) { edits++; prefs.value = next; save(); }
+
+  function change(next: ToolPrefs) {
+    prefs.value = next;
+    if (!chatId || unsent) { applied.value++; return; }
+    unsaved.set(chatId, next);
+    void push(chatId).catch(() => {});
+  }
   const without = (list: string[], name: string, out: boolean) => (out ? [...new Set([...list, name])] : list.filter((n) => n !== name));
   const setServer = (name: string, on: boolean) => change({ ...prefs.value, disabledServers: without(prefs.value.disabledServers, name, !on) });
   const setTool = (name: string, on: boolean) => change({ ...prefs.value, disabledTools: without(prefs.value.disabledTools, name, !on) });
@@ -81,18 +114,24 @@ export const useChatTools = defineStore('chatTools', () => {
 
   /**
    * What a message to chat `id` takes along: a new chat's choices, once every
-   * change to an existing one has landed, so the turn is the one on screen.
+   * change to an existing one is stored, so the turn is the one on screen.
+   * Throws when a change could not be stored: the message must then not go
+   * out, since its turn would have tools the person switched off.
    */
   async function forSend(id: string): Promise<ToolPrefs | undefined> {
-    if (unsent) { chatId = id; return hasToolPrefs(prefs.value) ? prefs.value : undefined; }
-    await chain;
+    if (unsent && (chatId === null || chatId === id)) { chatId = id; return hasToolPrefs(prefs.value) ? prefs.value : undefined; }
+    while (unsaved.has(id)) {
+      try { await push(id); } catch (err) {
+        throw new Error(`Not sent: your change in the Tools menu could not be saved (${err.message}). Send again to retry.`);
+      }
+    }
     return undefined;
   }
   /** The first message of chat `id` was taken, with the choices it carried: the chat exists now. */
   function sent(id: string, carried: ToolPrefs | undefined) {
     if (id !== chatId || !unsent) return;
     unsent = false;
-    if (JSON.stringify(carried ?? noToolPrefs()) !== JSON.stringify(prefs.value)) save();
+    if (JSON.stringify(carried ?? noToolPrefs()) !== JSON.stringify(prefs.value)) change(prefs.value);
   }
 
   const isServerOn = (name: string) => !prefs.value.disabledServers.includes(name);

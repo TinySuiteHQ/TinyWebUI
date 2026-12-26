@@ -67,7 +67,9 @@ from the start, a server that is down keeps its choices for when it is back,
 and a server switched off remembers which of its tools were off. A fork starts
 with a copy; a backup carries it. A chat with no message yet keeps its choices
 in the page and sends them with the first one. A change counts from the next
-turn.
+turn, and nothing is sent, queued, asked again or forked in that chat until it
+is stored: if the save fails, the message goes back into the box and says why,
+rather than run with a tool the person switched off.
 
 ### Changing MCP servers
 
