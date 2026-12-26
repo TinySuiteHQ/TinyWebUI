@@ -450,7 +450,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         content += attachmentNote(doc);
       }
 
-      // The chat's first message names it (autoTitle). Not `content`: the attachment notes say nothing of what it is about.
+      // The title uses what the user wrote and the reply, with attachment and quote notes left out of the prompt.
       const titleFrom = store.messages.nextSeq(chat.id) === 0 ? String(message) : null;
       store.messages.add(chat.id, { role: 'user', content, ...(imgs.length ? { images: imgs } : {}) });
 

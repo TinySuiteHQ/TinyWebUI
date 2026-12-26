@@ -298,8 +298,7 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // When that window drops turns, summarise them with the chat's model first
   // and give the model the summary in their place. Off: they are just dropped.
   llmCompaction: true,
-  // Name a new chat with the chat's model from its first message, beside the
-  // first turn. Off: a chat keeps its first message as its title.
+  // Name a new chat with the chat's model after its opening exchange.
   autoTitle: true,
   // What the model says between its tool calls, shown as the turn runs: the
   // prose stays in the chat between folded runs of work (a message of its own

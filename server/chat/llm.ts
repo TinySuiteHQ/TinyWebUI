@@ -88,6 +88,7 @@ export function wireHistory(rows: MessageRow[], boundarySeq: number): { working:
 
 /** An assistant round as stored: what the model sent, what it cost, and which model (and catalog entry) served it. */
 export interface AssistantMessage extends ChatMessage { content: string | null; usage: StoredUsage; model: string; entry_id: string | null }
+type SavedRound = { assistant: AssistantMessage; seq: number; hasReply: boolean };
 
 function historyTokens(rows: MessageRow[], cfg: Config, tools: ToolDef[]) {
   const last = rows.findLastIndex((r) => r.usage_json);
@@ -137,7 +138,7 @@ export interface AssistantRun {
  * One chat turn: decides compaction and the hard window up front, then drives
  * the generic loop in agent.js with TinyWebUI's runtime -- the provider stream,
  * the tool policy, and persistence. `emit(event)` is called for every UI event.
- * Returns the messages appended to the conversation.
+ * Returns the model's final reply, if it gave one.
  */
 export async function runChat({
   cfg, chatId, store, tools, hub, emit, signal, historyFromSeq = null, unattended = false,
@@ -160,14 +161,14 @@ export async function runChat({
   assistant = null, workspaceAll, roleApproval,
   // How many tokens a request to this model may hold, when known (its setting
   // or its endpoint): compaction and the hard window fit under it.
-  contextWindow = null, onReady
+  contextWindow = null
 }: {
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
   workspaceAll?: boolean; roleApproval?: string;
-  assistant?: AssistantRun | null; contextWindow?: number | null; onReady?: () => void;
-}): Promise<(AssistantMessage | NewMessage)[]> {
+  assistant?: AssistantRun | null; contextWindow?: number | null;
+}): Promise<string | null> {
   const maxRounds = roundsOf(cfg);
   const owner = toolOwner(hub);
 
@@ -273,7 +274,6 @@ export async function runChat({
 
   const first = assess(rows, checkpoint()?.summary ?? null);
   checkCapacity(first.body, first.input.estimatedTotal);
-  onReady?.();
 
   // Built once per turn, after the window, so every round of it sends the same
   // system bytes and a checkpoint only changes them when the window moves --
@@ -289,7 +289,8 @@ export async function runChat({
   // anything the caller, the browser or the model could name.
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
   const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, workspaceAll, roleApproval, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
-  const saved: { assistant: AssistantMessage; seq: number }[] = [];
+  const saved: SavedRound[] = [];
+  const remember = (round: SavedRound) => { saved.push(round); };
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({
     messages: working,
     maxRounds,
@@ -299,7 +300,7 @@ export async function runChat({
       streamTurn: ({ messages, lastCall, pictures }) => streamTurn({
         cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, plain: Boolean(assistant?.plain),
         attributionContext: { systemParts, owner }, checkCapacity,
-        onSaved: (assistant, seq) => saved.push({ assistant, seq })
+        onSaved: remember
       }),
       executeToolBatch: tools_.execute,
       pendingInput: takeInput && (async () => (await takeInput()).map((content) => {
@@ -338,7 +339,7 @@ export async function runChat({
         checkCapacity(body, estimated);
         if (!announced) { announced = true; emit({ type: EVENT.REPLY }); }
       },
-      onSaved: (a, seq) => saved.push({ assistant: a, seq })
+      onSaved: remember
     });
     appended.push(reply);
   }
@@ -352,7 +353,10 @@ export async function runChat({
     store.messages.updateUsage(chatId, final.seq, final.assistant.usage);
   }
   emit({ type: EVENT.DONE, messages: appended });
-  return appended;
+  if (final?.hasReply && appended.at(-1) === final.assistant && !final.assistant.tool_calls?.length && !signal?.aborted) {
+    return final.assistant.content;
+  }
+  return null;
 }
 
 /**
@@ -427,7 +431,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   // The newest pictures tools made this run; the reply pass sends none, since it only writes text.
   pictures?: Picture[];
   checkCapacity: (body: RequestBody, estimated: number) => void;
-  attributionContext: Parameters<typeof attributeRequest>[1]; onSaved?: (assistant: AssistantMessage, seq: number) => void;
+  attributionContext: Parameters<typeof attributeRequest>[1]; onSaved?: (round: SavedRound) => void;
 }): Promise<AssistantMessage> {
   let input: InputEstimate | undefined;
   let prefix: PrefixFingerprint | undefined;
@@ -539,7 +543,8 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   // only tried to call more tools. Say so in the transcript rather than
   // leaving a blank bubble; stored like any answer, so the next turn's model
   // sees it too and knows the question went unanswered.
-  if (!content.trim() && !toolCalls.some(Boolean)) {
+  const hasReply = Boolean(content.trim());
+  if (!hasReply && !toolCalls.some(Boolean)) {
     content = lastCall
       ? '(No answer: the tool budget ran out and the model replied without text. Ask again'
         + ' to have it answer from what it gathered, or raise maxToolRounds.)'
@@ -579,7 +584,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
   // The provider id alone cannot tell apart entries built on the same model.
   assistant.entry_id = entryId;
   const seq = store.messages.add(chatId, assistant);
-  onSaved?.(assistant, seq);
+  onSaved?.({ assistant, seq, hasReply });
   if (usage) emit({ type: EVENT.USAGE, usage: assistant.usage });
   return assistant;
 }

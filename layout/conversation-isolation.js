@@ -27,7 +27,9 @@ try {
     store.messages.add(thread.id, { role: 'user', content: 'Assistant question ' + turn,
       ...(turn === 0 ? { images: [{ filename: 'old.png', mime: 'image/png', data: oldImage }] } : {}) });
     store.messages.add(thread.id, { role: 'assistant', content: turn === 0
-      ? 'An archived phrase and a [saved link](https://example.org/archived).' : 'Assistant answer ' + turn });
+      ? 'An archived **phrase** and an archived phrase with a [saved link](https://example.org/archived).\n\n```\n' +
+        'padding '.repeat(120) + 'horizontal needle\n```'
+      : 'Assistant answer ' + turn + (turn === 68 ? ' contains an ARCHIVED PHRASE.' : '') });
   }
   store.close();
 
@@ -192,16 +194,63 @@ try {
 
   await page.goto(base + '/?chat=' + thread.id);
   await page.locator('#log').getByText('Assistant answer 69', { exact: true }).waitFor();
-  assert.equal(await page.getByText('An archived phrase', { exact: false }).count(), 0);
+  assert.equal(await page.locator('#log strong').getByText('phrase', { exact: true }).count(), 0);
   await page.click('#threadMediaBtn');
   await page.locator('#threadMedia img[src*="/image/"]').waitFor();
   await page.locator('#threadMedia .side-tab', { hasText: 'Links' }).click();
   await page.locator('#threadMedia').getByText('saved link', { exact: true }).waitFor();
   await page.locator('#threadMedia').getByRole('button', { name: 'Close', exact: true }).click();
   await page.click('#threadSearchBtn');
-  await page.getByRole('searchbox', { name: 'Find in conversation' }).fill('archived phrase');
-  await page.locator('#threadSearch li button').first().click();
-  await page.locator('#log').getByText('An archived phrase', { exact: false }).waitFor();
+  const search = page.getByRole('searchbox', { name: 'Find in conversation' });
+  const counter = page.locator('.thread-search-count');
+  async function checkMatch(count, text, prefix) {
+    await counter.getByText(count, { exact: true }).waitFor();
+    await page.waitForFunction(({ text, prefix }) => {
+      const current = CSS.highlights.get('thread-current-match');
+      const range = current && [...current][0];
+      if (range?.toString() !== text || !range.startContainer.textContent.startsWith(prefix)) return false;
+      const { top, bottom } = document.querySelector('#log').getBoundingClientRect();
+      const rect = range.getClientRects()[0];
+      return rect?.top >= top && rect.bottom <= bottom;
+    }, { text, prefix });
+  }
+  await search.fill('archived phrase');
+  await checkMatch('3/3', 'ARCHIVED PHRASE', 'Assistant answer 68');
+  const isMatchPage = (url) => url.pathname === `/api/chats/${thread.id}` && url.searchParams.has('around');
+  const pageGate = Promise.withResolvers();
+  await page.route(isMatchPage, async (route) => {
+    await pageGate.promise;
+    await route.continue().catch(() => {});
+  });
+  const pendingMatch = page.waitForRequest((request) => isMatchPage(new URL(request.url())));
+  await search.press('ArrowUp');
+  await pendingMatch;
+  await search.fill('answer 69');
+  await checkMatch('1/1', 'answer 69', 'Assistant answer 69');
+  pageGate.resolve();
+  await page.unroute(isMatchPage);
+  await search.fill('archived phrase');
+  await checkMatch('3/3', 'ARCHIVED PHRASE', 'Assistant answer 68');
+  await search.press('ArrowUp');
+  await checkMatch('2/3', 'archived phrase', ' and an archived phrase');
+  assert.equal(await page.evaluate(() => CSS.highlights.get('thread-matches').size), 1);
+  await page.getByRole('button', { name: 'Previous match' }).click();
+  await checkMatch('1/3', 'archived phrase', 'An archived');
+  await page.getByRole('button', { name: 'Next match' }).click();
+  await checkMatch('2/3', 'archived phrase', ' and an archived phrase');
+  await search.fill('https://example.org/archived');
+  await counter.getByText('0/0', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => CSS.highlights.has('thread-current-match')), false);
+  await search.fill('archived phrase');
+  await checkMatch('3/3', 'ARCHIVED PHRASE', 'Assistant answer 68');
+  await search.press('ArrowDown');
+  await checkMatch('1/3', 'archived phrase', 'An archived');
+  await search.fill('horizontal needle');
+  await checkMatch('1/1', 'horizontal needle', 'padding');
+  assert.ok(await page.locator('#log pre').evaluate((block) => block.scrollLeft) > 0);
+  await search.press('Escape');
+  assert.equal(await page.locator('#threadSearchBtn').evaluate((button) => button === document.activeElement), true);
+  assert.equal(await page.evaluate(() => CSS.highlights.has('thread-current-match') || CSS.highlights.has('thread-matches')), false);
   await page.getByRole('button', { name: 'Newer messages', exact: true }).click();
   await page.locator('#log').getByText('Assistant answer 60', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Newer messages', exact: true }).click();

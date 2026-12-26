@@ -82,6 +82,7 @@ export const useChat = defineStore('chat', () => {
   // A slower earlier click must never replace the chat selected most recently.
   let loadCtrl: AbortController | null = null;
   const historyPage = ref<ChatHistoryPage>();
+  const historyRefresh = ref(0);
   const historyCache = new Map<string, ChatDetailReply>();
   const latestLimit = 'limit=60';
   const chatPath = (id: string) => `/api/chats/${encodeURIComponent(id)}`;
@@ -93,17 +94,17 @@ export const useChat = defineStore('chat', () => {
     return m.items;
   }
 
-  function showHistory(cursor?: { before: number } | { around: number } | { after: number }) {
+  function showHistory(cursor?: { before: number } | { around: number } | { after: number }, signal?: AbortSignal) {
     const id = chatId.value;
     if (!id || busy.value || action.value || editing.value || actionPreview) return Promise.resolve(false);
     const query = cursor ? `${latestLimit}&${new URLSearchParams(Object.entries(cursor).map(([k, v]) => [k, String(v)]))}` : latestLimit;
-    return openChat(id, { url: false, resume: true, query, browsing: true });
+    return openChat(id, { url: false, resume: true, query, browsing: true, signal });
   }
 
-  async function ensureHistorySeq(seq: number) {
+  async function ensureHistorySeq(seq: number, signal?: AbortSignal) {
     const page = historyPage.value;
     if (!page || (seq >= page.start && seq < page.end)) return true;
-    return showHistory({ around: seq });
+    return showHistory({ around: seq }, signal);
   }
 
   const chatId = computed(() => model.value.chat.id);
@@ -315,7 +316,9 @@ export const useChat = defineStore('chat', () => {
    * `resume`: the same chat reloaded in place to pick its run back up, so what
    * the person is doing around it (a search, staged files, the drawer) stays.
    */
-  async function openChat(id: string, { url = 'push' as 'push' | 'replace' | false, resume = false, query = latestLimit, browsing = false } = {}): Promise<boolean> {
+  async function openChat(id: string, { url = 'push' as 'push' | 'replace' | false, resume = false, query = latestLimit, browsing = false,
+    signal = undefined as AbortSignal | undefined } = {}): Promise<boolean> {
+    if (signal?.aborted) return false;
     if (!browsing) historyCache.clear();
     if (!resume) {
       cancelAction();
@@ -323,6 +326,8 @@ export const useChat = defineStore('chat', () => {
     }
     cancelLoad();
     const ctrl = new AbortController();
+    const abort = () => ctrl.abort();
+    signal?.addEventListener('abort', abort, { once: true });
     loadCtrl = ctrl;
     loading.value = id;
     let found;
@@ -350,7 +355,7 @@ export const useChat = defineStore('chat', () => {
         }
       }
       return false;
-    }
+    } finally { signal?.removeEventListener('abort', abort); }
     if (loadCtrl !== ctrl) return false;
     loadCtrl = null;
     loading.value = null;
@@ -369,6 +374,7 @@ export const useChat = defineStore('chat', () => {
     m.firstUnreadSeq = typeof found.firstUnreadSeq === 'number' ? found.firstUnreadSeq : null;
     historyPage.value = found.page;
     model.value = m;
+    if (!browsing) historyRefresh.value++;
     kind.value = found.kind ?? null;
     assistantId.value = found.assistantId ?? null;
     if (!resume) replyTo.value = null;
@@ -817,7 +823,7 @@ export const useChat = defineStore('chat', () => {
 
   return {
     kind, messenger, assistantId, replyTo, react, hasDraft,
-    model, busy, uploading, loading, historyPage, showHistory, ensureHistorySeq, storedItems, navigationVersion, transcriptTarget, draft, draftFolder, focusTick, chatId, empty, heldHere,
+    model, busy, uploading, loading, historyPage, historyRefresh, showHistory, ensureHistorySeq, storedItems, navigationVersion, transcriptTarget, draft, draftFolder, focusTick, chatId, empty, heldHere,
     addError, newChat, openChat, send, stop, queueInput, holdInput, dropHeld, sendHeld, removeQueued,
     approve, answer, rewind, failedQuestion, retryFailed, init, start,
     action, actionLater, askAction, cancelAction, confirmAction, editing, beginEdit

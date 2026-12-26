@@ -69,7 +69,7 @@ export interface RunOptions {
   role?: UserRole | null;
   /** The thinking level the person asked for; the model's own settings decide whether it applies. */
   thinking?: string | null;
-  /** A new chat's first message: a title is asked for from it beside the turn (autoTitle). */
+  /** A new chat's first message, used with its reply to generate a title (autoTitle). */
   titleFrom?: string | null;
 }
 
@@ -300,21 +300,22 @@ export function createRuns(app: RunsApp) {
     };
 
     /**
-     * A title from the first message, asked beside the turn so the answer never
-     * waits on it. It replaces the stand-in title only if that is still the
-     * title (a rename meanwhile wins), and reaches the page as a chat event.
-     * Its notices are dropped: a title is not worth a line in the transcript.
+     * The opening exchange names the chat. A rename made during the reply or
+     * the title request wins over the stand-in title captured at the start.
      */
-    function nameChat(cfg: Config, message: string): Promise<void> {
-      const from = store.chats.byId(chat.id)?.title ?? chat.title;
-      return writeTitle({
-        cfg, message, emit: () => {}, signal: AbortSignal.timeout(60_000),
+    async function nameChat(cfg: Config, message: string, reply: string) {
+      if (store.chats.byId(chat.id)?.title !== chat.title) return;
+      const request = writeTitle({
+        cfg, message, reply, emit: () => {}, signal: AbortSignal.any([run.ac.signal, AbortSignal.timeout(60_000)]),
         onUsage: (usage) => { if (usage) store.usage.addAuxiliary(chat.id, { kind: AUX_KIND.TITLE, model: cfg.model, usage }); }
       }).then((title) => {
-        if (title && store.chats.retitle(chat.id, from, title)) emit({ type: EVENT.CHAT, id: chat.id, title });
-      }).catch((err) => titleLog.warn(`naming chat ${chat.id} failed: ${err.message}`));
+        if (title && !run.ac.signal.aborted && store.chats.retitle(chat.id, chat.title, title)) emit({ type: EVENT.CHAT, id: chat.id, title });
+      }).catch((err) => { if (!run.ac.signal.aborted) titleLog.warn(`naming chat ${chat.id} failed: ${err.message}`); });
+      // The title can reach the same stream until the wait expires. The sidebar polls for later updates.
+      let wait: NodeJS.Timeout | undefined;
+      await Promise.race([request, new Promise<void>((resolve) => { wait = setTimeout(resolve, TITLE_WAIT_MS); })]);
+      clearTimeout(wait);
     }
-    let titling: Promise<void> | null = null;
 
     // Not awaited: the run outlives the request that started it.
     void (async () => {
@@ -325,8 +326,7 @@ export function createRuns(app: RunsApp) {
         // Snapshot discovery before kicking off the probe. This turn never waits for it.
         const contextWindow = entry?.contextWindow ?? (cfg.baseUrl ? knownContextWindow({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }, cfg.model) : null);
         if (!entry?.contextWindow && cfg.baseUrl) void windowFor(cfg, entry);
-        await runChat({
-          onReady: () => { if (titleFrom?.trim() && base.autoTitle !== false) titling = nameChat(base, titleFrom); },
+        const reply = await runChat({
           contextWindow, cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
           workspaceAll: app.cfg.toolApproval === 'all', roleApproval,
           assistant: assistant && {
@@ -334,18 +334,14 @@ export function createRuns(app: RunsApp) {
             replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null
           }
         });
+        if (titleFrom?.trim() && base.autoTitle !== false && reply && !isNothingToday(reply) && !run.ac.signal.aborted) {
+          await nameChat(base, titleFrom, reply);
+        }
       } catch (err) {
         emit(run.ac.signal.aborted ? { type: EVENT.ERROR, error: 'Stopped.', kind: ERROR_KIND.STOPPED }
           : err instanceof ConnectionError ? { type: EVENT.ERROR, error: err.message, detail: err.detail, kind: ERROR_KIND.CONNECTION }
             : { type: EVENT.ERROR, error: err.message });
       } finally {
-        // A title still on its way gets a moment, so it lands in this stream;
-        // never after a stop, which should end at once. Later, the sidebar's poll picks it up.
-        if (titling && !run.ac.signal.aborted) {
-          let wait: NodeJS.Timeout | undefined;
-          await Promise.race([titling, new Promise<void>((r) => { wait = setTimeout(r, TITLE_WAIT_MS); })]);
-          clearTimeout(wait);
-        }
         store.chats.touch(chat.id);
         run.done = true;
         app.retrieval.ingest(CORPUS.CHATS, chat.id).catch((err) => log.error(`embedding chat ${chat.id} failed: ${err.message}`));
@@ -370,7 +366,8 @@ export function createRuns(app: RunsApp) {
           emit({ type: EVENT.NEXT_RUN });
           // The chat's model as it is now: one picked while this turn ran
           // (already checked by its route) is the one the follow-up was sent under.
-          start({ chat, tools, model: store.chats.byId(chat.id)?.model ?? model, lead: next.content, instructions, thinking, role });
+          const current = store.chats.byId(chat.id) ?? chat;
+          start({ chat: current, tools, model: current.model ?? model, lead: next.content, instructions, thinking, role });
         }
         // What an automation's record keeps: the error with what lay under it, as nobody watched it happen.
         const failed = run.events.find((event) => event.type === EVENT.ERROR);

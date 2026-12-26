@@ -457,7 +457,7 @@ export class ChatStore {
   /**
    * A model-written title for a chat still named after its first message.
    * Unscoped (the run already holds the chat); `from` is the title it had when
-   * the request went out, so a rename made meanwhile is never overwritten.
+   * the turn began, so a rename made meanwhile is never overwritten.
    */
   retitle(id: string, from: string, title: string): boolean {
     const clean = title.replace(/\s+/g, ' ').trim().slice(0, 120);

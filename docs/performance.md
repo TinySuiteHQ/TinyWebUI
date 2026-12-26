@@ -2,6 +2,22 @@
 
 What the page costs a browser. The latest measurement comes first; the one below it is the baseline from the move to Vue 3 + Vite. A change to how the transcript renders or streams is worth measuring again the same way.
 
+## In-conversation matches
+
+On macOS with Chrome 159, `node layout/performance.js` measured the assistant
+transcript before and after the search change. With the search bar closed,
+initial JavaScript and CSS transfer rose from 133 kB to about 134 kB.
+
+| Stored messages | Median open before | Median open after | JS heap before | JS heap after |
+| --- | ---: | ---: | ---: | ---: |
+| 100 | 73 ms | 78 ms | 10.70 MB | 10.71 MB |
+| 1,000 | 80 ms | 74 ms | 11.87 MB | 11.89 MB |
+| 10,000 | 76 ms | 77 ms | 11.87 MB | 11.89 MB |
+
+The 10,000-message fixture showed its live reply indicator in 18 ms on both
+builds, with zero browser tasks over 50 ms. Search uses browser text ranges
+to paint matches, so opening search adds no wrappers to message text.
+
 ## Server-side history pages
 
 The browser opens the newest 60 stored turns. Older pages load on navigation,

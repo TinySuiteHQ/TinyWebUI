@@ -23,7 +23,9 @@
    one never drawn yet is estimated. Left out: a turn still running (it
    changes every frame), a question being edited and a turn with its reaction
    menu open (their menus open outside them, and this clips). The clip margin keeps focus rings at the edge whole. */
-#wrap > .msg.user:not(.editing), #wrap > .turn:not(.live):not(:last-child):not(:has(.react-menu)) { content-visibility: auto; overflow-clip-margin: .5rem; }
+#wrap > :is(.msg.user:not(.editing), .turn:not(.live):not(:last-child):not(:has(.react-menu))):not(.thread-search-target) {
+  content-visibility: auto; overflow-clip-margin: .5rem;
+}
 #wrap > .msg.user:not(.editing) { contain-intrinsic-block-size: auto 4rem; }
 #wrap > .turn:not(.live) { contain-intrinsic-block-size: auto 20rem; }
 
@@ -666,16 +668,13 @@ button.live-shot:active:not(:disabled) { transform: none; }
 .messenger-status { min-height: 1.15em; }
 .assistant-section summary { cursor: pointer; font-weight: 600; }
 .assistant-section[open] > summary { margin-bottom: .75rem; }
-.thread-search { position: relative; z-index: 3; width: min(100% - 1rem, 42rem); align-self: center; }
-.thread-search-bar { display: flex; gap: .3rem; padding: .4rem 0; }
+.thread-search { width: min(100% - 1rem, 42rem); align-self: center; }
+.thread-search-bar { display: flex; align-items: center; gap: .25rem; padding: .4rem 0; }
 .thread-search-bar input { flex: 1; min-width: 0; }
-.thread-search-results {
-  position: absolute; inset: auto 0 auto; margin: 0; padding: 0; list-style: none;
-  background: var(--bg); max-height: 45dvh; overflow: auto; box-shadow: var(--shadow);
-}
-.thread-search-results button { width: 100%; text-align: left; overflow-wrap: anywhere; }
-.thread-search-results button[aria-current] { background: var(--accent-soft); }
-.thread-search-excerpt { display: block; }
+.thread-search-bar .icon-btn { flex: none; }
+.thread-search-count { padding-inline: .25rem; font-variant-numeric: tabular-nums; }
+::highlight(thread-matches) { background-color: #ffe28c; color: #281a08; }
+::highlight(thread-current-match) { background-color: #ffad52; color: #281a08; text-decoration: underline; }
 .thread-media-filter { margin: .5rem; min-width: 0; }
 .thread-media-entry { min-width: 0; }
 .thread-media-source { display: block; font-size: var(--fs-meta); margin: .2rem .4rem .5rem; }

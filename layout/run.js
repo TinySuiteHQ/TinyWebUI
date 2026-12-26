@@ -458,8 +458,7 @@ const STATES = [
       const query = answer?.trim().split(/\s+/).slice(0, 3).join(' ');
       assert.ok(query, 'the seeded assistant answer has searchable text');
       await page.getByRole('searchbox', { name: 'Find in conversation' }).fill(query);
-      await page.locator('.thread-search-results button').first().click();
-      await page.locator('#log .flash').waitFor();
+      await page.waitForFunction(() => CSS.highlights.get('thread-current-match')?.size === 1);
       return true;
     }
   },

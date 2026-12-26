@@ -38,10 +38,11 @@ const latestStart = computed(() => Math.max(0, chat.model.items.length - PAGE_SI
 const start = computed(() => historyStart.value ?? latestStart.value);
 const rows = computed(() => chat.model.items.slice(start.value, historyStart.value == null ? undefined : start.value + PAGE_SIZE));
 watch(() => chat.transcriptTarget, (id) => {
-  if (!id || rows.value.some((item) => item.id === id)) return;
+  if (!id) return;
+  pinned.value = false;
+  if (rows.value.some((item) => item.id === id)) return;
   const index = chat.model.items.findIndex((item) => item.id === id);
   if (index >= 0) {
-    pinned.value = false;
     historyStart.value = Math.min(latestStart.value, Math.max(0, index - Math.floor(PAGE_SIZE / 2)));
   }
 }, { flush: 'sync' });
