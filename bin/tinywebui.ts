@@ -99,7 +99,7 @@ try {
     // stderr, so a command's stdout stays pure JSON for scripts.
     console.error(`[tinywebui] options: ${jsPath}`);
   }
-  const COMMANDS = ['validate', 'effective', 'fingerprint', 'users', 'schema', 'migrate', 'doctor', 'config', 'models'];
+  const COMMANDS = ['validate', 'effective', 'fingerprint', 'users', 'schema', 'migrate', 'doctor', 'config', 'models', 'assistants'];
   if (COMMANDS.includes(args[0])) {
     const { runCli } = await import('../server/cli.ts');
     process.exit(await runCli(args[0], args.slice(1), opts));
