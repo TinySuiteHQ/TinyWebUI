@@ -9,8 +9,9 @@ import type { McpNamedValue, McpServerEdit, McpServerView } from '../../../../sh
 
 /** `kept`: there is a stored value that is not shown; an empty `value` leaves it. */
 export interface ValueRow { id: number, name: string, value: string, kept: boolean }
-/** `keep`: the place of the stored argument this row masks, `mask` what is shown for it. */
-export interface ArgRow { id: number, text: string, keep: number | null, mask: string }
+/** `keep`: the place of the stored argument this row masks, `mask` what is shown for it.
+ * `blank`: the stored argument is an empty string, which some programs are given on purpose. */
+export interface ArgRow { id: number, text: string, keep: number | null, mask: string, blank: boolean }
 
 export interface ServerForm {
   name: string
@@ -33,14 +34,14 @@ export interface ServerForm {
 
 let rows = 0;
 export const newValue = (name = '', value = '', kept = false): ValueRow => ({ id: ++rows, name, value, kept });
-export const newArg = (text = '', keep: number | null = null, mask = ''): ArgRow => ({ id: ++rows, text, keep, mask });
+export const newArg = (text = '', keep: number | null = null, mask = '', blank = false): ArgRow => ({ id: ++rows, text, keep, mask, blank });
 
 export function formOf(s: McpServerView | null): ServerForm {
   const values = (list: McpNamedValue[] = []) => list.map((v) => newValue(v.name, v.value ?? '', v.value === null));
   return {
     name: s?.name ?? '', type: s?.type ?? 'local',
     command: s?.command ?? '', cwd: s?.cwd ?? '', env: values(s?.env),
-    args: (s?.args ?? []).map((a, i) => (a.hidden ? newArg('', i, a.text) : newArg(a.text))),
+    args: (s?.args ?? []).map((a, i) => (a.hidden ? newArg('', i, a.text) : newArg(a.text, null, '', !a.text))),
     url: s && !s.urlHidden ? s.url : '', urlMask: s?.urlHidden ? s.url : '', transport: s?.transport ?? 'http', headers: values(s?.headers),
     identityHeader: s?.identity?.header ?? '', identityClaim: s?.identity?.claim ?? 'id',
     serve: s?.serve ? JSON.stringify(s.serve, null, 2) : '',
@@ -56,7 +57,8 @@ function valuesPatch(list: ValueRow[], before: McpNamedValue[], what: string): R
   const out: Record<string, string | null> = {};
   const seen = new Set<string>();
   for (const row of list) {
-    const name = row.name.trim();
+    // A stored name is that name, odd spaces included.
+    const name = before.some((v) => v.name === row.name) ? row.name : row.name.trim();
     if (!name) {
       if (row.value) throw new Error(`Give every ${what} a name.`);
       continue;
@@ -76,11 +78,11 @@ export function editOf(f: ServerForm, before: McpServerView | null): McpServerEd
   const out: McpServerEdit = {};
   if (f.type === 'local') {
     if (!f.command.trim()) throw new Error('Give the command to run.');
-    if (f.command.trim() !== was.command) out.command = f.command.trim();
-    // An empty row is one nobody filled in.
-    const args = f.args.filter((a) => a.text || a.keep !== null).map((a) => (a.keep !== null && !a.text ? { keep: a.keep } : a.text));
+    if (f.command.trim() !== was.command.trim()) out.command = f.command.trim();
+    // An empty row is one nobody filled in, unless it stands for an argument that is empty.
+    const args = f.args.filter((a) => a.text || a.keep !== null || a.blank).map((a) => (a.keep !== null && !a.text ? { keep: a.keep } : a.text));
     if (!same(args, was.args.map((a) => (a.keep !== null ? { keep: a.keep } : a.text)))) out.args = args;
-    if (f.cwd.trim() !== was.cwd) out.cwd = f.cwd.trim();
+    if (f.cwd.trim() !== was.cwd.trim()) out.cwd = f.cwd.trim();
     const env = valuesPatch(f.env, before?.env ?? [], 'variable');
     if (env) out.env = env;
     if (f.serve.trim() !== was.serve) {
@@ -90,7 +92,7 @@ export function editOf(f: ServerForm, before: McpServerView | null): McpServerEd
     }
   } else {
     if (!f.url.trim() && !f.urlMask) throw new Error('Give the server’s URL.');
-    if (f.url.trim() && f.url.trim() !== was.url) out.url = f.url.trim();
+    if (f.url.trim() && f.url.trim() !== was.url.trim()) out.url = f.url.trim();
     if (f.transport !== was.transport) out.transport = f.transport;
     const headers = valuesPatch(f.headers, before?.headers ?? [], 'header');
     if (headers) out.headers = headers;

@@ -1855,13 +1855,28 @@ img.int-icon { background: none; }
 .int-chips + .server-menu { margin-left: 0; }
 .popover.server-menu-pop:not(.sheet) { width: 15rem; }
 .int-card > .int-notice { margin: 0; align-self: stretch; overflow-wrap: anywhere; font-size: var(--fs-small); }
-dialog.modal-card.server-dialog { width: min(36rem, calc(100vw - 2rem)); overflow: auto; }
-.server-fields { margin: 0; padding: 0 .125rem; border: 0; min-width: 0; max-height: calc(100dvh - 19rem); min-height: 12rem; overflow: auto; display: flex; flex-direction: column; gap: 1rem; }
+dialog.modal-card.server-dialog { width: min(36rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); }
+/* The fields scroll between the title and the buttons, which are always there. */
+dialog.server-dialog[open] { display: flex; flex-direction: column; }
+.server-dialog > * { flex: none; }
+.server-dialog > .modal-head { padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.server-dialog > .modal-body { flex: 0 1 auto; min-height: 0; padding-top: 0; container-type: inline-size; }
+.server-scroll { display: flex; flex-direction: column; gap: 1rem; min-height: 0; overflow: auto; margin: 0 -1.25rem; padding: 1rem 1.25rem .125rem; }
+.server-scroll > * { flex: none; }
+.server-dialog .dialog-actions { flex: none; margin-top: 0; }
+.server-fields { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
 .server-advanced { display: flex; flex-direction: column; gap: 1rem; padding-top: .25rem; }
 .think-seg.server-seg { margin: 0; }
 .value-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: .375rem; align-items: center; }
 .value-row.one { grid-template-columns: minmax(0, 1fr) auto; }
 .value-row.two { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+/* Too narrow for a name and a value side by side: the value goes under its name. */
+@container (max-width: 480px) {
+  .value-row.named { grid-template-columns: minmax(0, 1fr) auto; }
+  .value-row.named input:nth-of-type(2) { grid-row: 2; grid-column: 1; }
+  .value-row.named + .value-row.named { margin-top: .5rem; }
+  dialog.server-dialog .dialog-actions button { flex: none; min-width: 0; white-space: nowrap; }
+}
 .value-row input { font-family: var(--mono); font-size: var(--fs-small); }
 .value-row input[readonly] { color: var(--muted); }
 button.link.add-row { align-self: flex-start; min-height: 2rem; padding: 0; border: 0; background: none; color: var(--muted); font-size: var(--fs-small); font-weight: 500; }

@@ -4,7 +4,7 @@
  * fields. Saving sends only what changed, named against the file as it was
  * read, so an edit made elsewhere meanwhile is a warning and not a loss.
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
 import { useConfig } from '../../stores/config.ts';
 import { useSession } from '../../stores/session.ts';
@@ -56,8 +56,13 @@ onMounted(() => { if (props.name) void load(); });
 
 const testing = ref<AbortController | null>(null);
 const result = ref<McpTestReply | null>(null);
-// A result is about the fields as they were.
-watch(form, () => { result.value = null; }, { deep: true });
+// A result is about the fields as they were, and so is a test still running.
+function dropTest() {
+  testing.value?.abort();
+  testing.value = null;
+  result.value = null;
+}
+watch(form, dropTest, { deep: true });
 onBeforeUnmount(() => testing.value?.abort());
 
 async function test() {
@@ -68,6 +73,7 @@ async function test() {
   const run = testing.value = new AbortController();
   try {
     const out = await api.post<McpTestReply>('/api/mcp/servers/test', { name: form.name.trim(), server, ...(props.name ? { base: props.name } : {}) }, { signal: run.signal });
+    if (run.signal.aborted) return;
     found.value = out.tools.map((t) => t.name);
     result.value = out;
   } catch (err) { if (!run.signal.aborted) error.value = err.message; }
@@ -104,6 +110,14 @@ async function save({ anyway = false } = {}) {
   }
 }
 
+// The buttons stay in view while the fields scroll, so what a button brings about is scrolled to.
+const scroller = ref<HTMLElement>();
+watch([result, error, conflict], async () => {
+  if (!result.value && !error.value && !conflict.value) return;
+  await nextTick();
+  scroller.value?.querySelector('.server-test, .organize-error')?.scrollIntoView({ block: 'nearest' });
+});
+
 const installHref = (url: string) => (/^https:\/\//.test(url) ? url : '#');
 </script>
 
@@ -111,6 +125,7 @@ const installHref = (url: string) => (/^https:\/\//.test(url) ? url : '#');
   <Modal ref="modal" :dirty="dirty" class="server-dialog" labelledby="serverDialogTitle" icon="mcp" :title="name ? `Edit ${name}` : 'Add MCP server'"
          :subtitle="name ? 'Its connection, for everyone here.' : 'Its tools become available to everyone here.'" @close="emit('close')">
     <form class="modal-body" @submit.prevent="save()">
+      <div ref="scroller" class="server-scroll">
       <p v-if="loading" class="field-hint">Loading…</p>
       <fieldset v-else-if="!name || before" class="server-fields" :disabled="saving || locked">
         <div v-if="!name" class="field">
@@ -135,7 +150,7 @@ const installHref = (url: string) => (/^https:\/\//.test(url) ? url : '#');
           <div class="field" role="group" aria-label="Arguments">
             <span class="field-label">Arguments</span>
             <div v-for="(arg, i) in form.args" :key="arg.id" class="value-row one">
-              <input v-model="arg.text" :aria-label="`Argument ${i + 1}`" :placeholder="arg.keep !== null ? `${arg.mask} stored, type to replace` : ''" autocomplete="off" spellcheck="false">
+              <input v-model="arg.text" :aria-label="`Argument ${i + 1}`" :placeholder="arg.keep !== null ? `${arg.mask} stored, type to replace` : arg.blank ? 'Empty argument' : ''" autocomplete="off" spellcheck="false">
               <button type="button" class="icon-btn" :aria-label="`Remove argument ${i + 1}`" title="Remove" @click="form.args.splice(i, 1)"><Icon name="x" size=".75rem" /></button>
             </div>
             <button type="button" class="link add-row" @click="form.args.push(newArg())">+ Add argument</button>
@@ -211,6 +226,7 @@ const installHref = (url: string) => (/^https:\/\//.test(url) ? url : '#');
       </div>
       <p v-if="error" class="organize-error" role="alert">{{ error }}</p>
       <p v-if="form.type === 'local' && !loading && !result" class="field-hint">Testing starts this command on the machine {{ session.personal ? 'TinyWebUI runs on, not on yours' : 'TinyWebUI runs on' }}, then stops it. Nothing is saved.</p>
+      </div>
       <div class="dialog-actions">
         <button type="button" class="server-test-btn" :disabled="Boolean(testing) || loading || saving || locked" @click="test">{{ testing ? 'Testing…' : 'Test connection' }}</button>
         <button type="button" @click="modal?.requestClose()">Cancel</button>

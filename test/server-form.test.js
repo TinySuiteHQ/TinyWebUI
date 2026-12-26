@@ -53,3 +53,15 @@ test('what cannot be saved is said before it is sent', () => {
   f.serve = '{';
   assert.throws(() => editOf(f, null), /not valid JSON/);
 });
+
+test('an argument that is empty on purpose survives an edit to something else', () => {
+  const server = { ...LOCAL, command: ' npx', args: [{ text: '--prefix', hidden: false }, { text: '', hidden: false }, { text: '-y', hidden: false }] };
+  assert.deepEqual(editOf(formOf(server), server), {});
+  const f = formOf(server);
+  f.cwd = '/srv';
+  assert.deepEqual(editOf(f, server), { cwd: '/srv' });
+  f.args.push(newArg(), newArg('--last'));
+  assert.deepEqual(editOf(f, server).args, ['--prefix', '', '-y', '--last'], 'a new row left empty is still nothing');
+  f.args.splice(1, 1);
+  assert.deepEqual(editOf(f, server).args, ['--prefix', '-y', '--last']);
+});

@@ -10,7 +10,7 @@ const rows = defineModel<ValueRow[]>({ required: true });
 <template>
   <div class="field" role="group" :aria-label="label">
     <span class="field-label">{{ label }}</span>
-    <div v-for="(row, i) in rows" :key="row.id" class="value-row">
+    <div v-for="(row, i) in rows" :key="row.id" class="value-row named">
       <!-- Renaming a stored value would need the value, which this page was never given. -->
       <input v-model="row.name" :readonly="row.kept" :aria-label="`${noun} ${i + 1} name`" :placeholder="namePlaceholder" autocomplete="off" spellcheck="false">
       <input v-model="row.value" :type="row.kept && !row.value || looksSecret(row.name, row.value) ? 'password' : 'text'" :aria-label="`${row.name || noun} value`"
