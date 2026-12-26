@@ -212,6 +212,11 @@ async function setMode(e: Event) {
 const text = ref('');
 const msg = ref('');
 const saving = ref(false);
+/** The file as it was read into the editor; someone else's save since then is a conflict. */
+const revision = ref('');
+const conflict = ref(false);
+/** Being read again: what is typed now would be replaced by it. */
+const fileLoading = ref(false);
 watch(() => config.mcp, (m) => { if (m) { text.value = m.text; revision.value = m.revision; } }, { immediate: true });
 const fileLocked = computed(() => Boolean(config.mcp?.locked));
 const where = computed(() => {
@@ -220,9 +225,6 @@ const where = computed(() => {
   return m.locked ? 'set in code (read-only)' : m.path;
 });
 
-/** The file as it was read into the editor; someone else's save since then is a conflict. */
-const revision = ref('');
-const conflict = ref(false);
 async function reloadFile() {
   await config.loadMcp();
   if (config.mcp) text.value = config.mcp.text;
@@ -247,11 +249,13 @@ async function saveFile({ anyway = false } = {}) {
   }
 }
 
-function openFile() {
+async function openFile() {
   msg.value = '';
   conflict.value = false;
   page.value = { kind: 'config' };
-  void config.loadMcp();
+  fileLoading.value = true;
+  await config.loadMcp();
+  fileLoading.value = false;
 }
 
 // Re-read on every open: what a server offers can change between visits, and
@@ -282,10 +286,10 @@ const { isOpen } = usePanel(PANEL.MCP, {
       <div v-if="page.kind === 'config'" class="sec">
         <div class="sec-h">Config file <span id="mcpPath" class="usage">{{ where }}</span></div>
         <p class="field-hint">The same servers as on the MCP page, credentials included.</p>
-        <textarea id="mcpText" v-model="text" rows="16" spellcheck="false" :readonly="fileLocked" aria-label="MCP config" />
+        <textarea id="mcpText" v-model="text" rows="16" spellcheck="false" :readonly="fileLocked || fileLoading" aria-label="MCP config" />
         <div class="row">
           <div class="usage">{{ msg }}</div>
-          <div class="no-shrink"><button type="button" :disabled="fileLocked || saving" @click="saveFile()">{{ saving ? 'Reconnecting…' : 'Save and reconnect' }}</button></div>
+          <div class="no-shrink"><button type="button" :disabled="fileLocked || fileLoading || saving" @click="saveFile()">{{ saving ? 'Reconnecting…' : 'Save and reconnect' }}</button></div>
         </div>
         <div v-if="conflict" class="server-test" role="alert">
           <b>Someone changed the file since you opened it</b>
