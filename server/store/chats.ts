@@ -9,6 +9,9 @@ import { parseOutputNotes, renameOutputNotes } from '../../shared/output_note.ts
 import type { DocumentStore, PassageSettings } from './documents.ts';
 import { attachmentNote, splitAttachmentNotes } from '../../shared/attachment_note.ts';
 import { parseColumn } from './wire.ts';
+import { hasToolPrefs, noToolPrefs, readToolPrefs, type ToolPrefs } from '../../shared/tool_prefs.ts';
+
+const prefsColumn = (prefs: ToolPrefs | null | undefined) => (hasToolPrefs(prefs) ? JSON.stringify(prefs) : null);
 
 export interface ChatRow {
   id: string;
@@ -34,6 +37,8 @@ export interface ChatRow {
   pinned_at: number | null;
   /** The model it runs on: a catalog entry id, or a provider id with no catalog; null until its first turn. */
   model: string | null;
+  /** The tools it leaves out (ToolPrefs), or NULL for none; read with toolPrefs(). */
+  tool_prefs_json: string | null;
 }
 
 export type ChatListing = Pick<ChatRow, 'id' | 'title' | 'updated_at' | 'epoch' | 'boundary_seq' | 'folder' | 'parent_id' | 'fork_seq' | 'pinned_at'>;
@@ -66,6 +71,7 @@ export interface RestoredChat {
   assistantId?: string | null;
   /** The model it runs on, as the file had it; modelFor checks it before use. */
   model?: string | null;
+  toolPrefs?: ToolPrefs | null;
   /** The files and images the model made in it, under ids the messages already name. */
   outputs?: OutputRecord[];
   tasks: { title: string; status: TaskStatus; createdAt: number; updatedAt: number; createdSeq: number }[];
@@ -192,10 +198,10 @@ export class ChatStore {
     const owner = ownerOf(userId);
     this.db.exec('BEGIN');
     try {
-      this.db.prepare(`INSERT INTO chats (id, title, created_at, updated_at, user_id, folder, tags_json, parent_id, fork_seq, epoch, window_seq, checkpoint_json, pinned_at, kind, assistant_id, model)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(chat.id, chat.title, chat.createdAt, chat.updatedAt, owner, chat.folder, chat.tagsJson,
+      this.db.prepare(`INSERT INTO chats (id, title, created_at, updated_at, user_id, folder, tags_json, parent_id, fork_seq, epoch, window_seq, checkpoint_json, pinned_at, kind, assistant_id, model, tool_prefs_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(chat.id, chat.title, chat.createdAt, chat.updatedAt, owner, chat.folder, chat.tagsJson,
         chat.parentId, chat.forkSeq, chat.epoch, chat.windowSeq, chat.checkpointJson, chat.pinnedAt, chat.assistantId ? 'assistant' : null, chat.assistantId ?? null,
-        chat.model ?? null);
+        chat.model ?? null, prefsColumn(chat.toolPrefs));
       for (const o of chat.outputs ?? []) this.outputs.restore(chat.id, o);
       for (const m of chat.messages) {
         const artifactId = m.artifact ? this.messages.restoreArtifact(chat.id, m.artifact, owner) : null;
@@ -275,6 +281,17 @@ export class ChatStore {
   /** Unscoped: the caller already holds a chat it got from a scoped path (a route, a run). */
   setModel(id: string, model: string | null): void {
     this.db.prepare('UPDATE chats SET model = ? WHERE id = ?').run(model, id);
+  }
+
+  /** The tools a chat leaves out; none for one that is not there, or whose column is damaged. */
+  toolPrefs(id: string | null): ToolPrefs {
+    const row = id ? this.byId(id) : null;
+    return readToolPrefs(parseColumn(row?.tool_prefs_json, 'object')) ?? noToolPrefs();
+  }
+
+  setToolPrefs(id: string, prefs: ToolPrefs, userId: Scope): void {
+    const s = scope(userId);
+    this.db.prepare(`UPDATE chats SET tool_prefs_json = ? WHERE id = ? AND ${s.sql}`).run(prefsColumn(prefs), id, ...s.params);
   }
 
   /** The run already holds a chat id and the stored message that finished it. */
@@ -632,7 +649,7 @@ export class ChatStore {
     this.db.exec('BEGIN');
     try {
       this.create({ id, title: `${src.title} (branch)` }, userId);
-      this.db.prepare('UPDATE chats SET parent_id = ?, fork_seq = ?, folder = ?, model = ? WHERE id = ?').run(chatId, throughSeq, src.folder, src.model, id);
+      this.db.prepare('UPDATE chats SET parent_id = ?, fork_seq = ?, folder = ?, model = ?, tool_prefs_json = ? WHERE id = ?').run(chatId, throughSeq, src.folder, src.model, src.tool_prefs_json, id);
       // The files the model made go with their answers, as the fork's own: the
       // notes that name them are rewritten to the copies, so the fork's cards
       // outlive the original.

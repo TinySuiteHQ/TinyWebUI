@@ -128,7 +128,8 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
       return json(res, 200, toolsView());
     } },
 
-    { method: 'POST', path: /^\/api\/tools\/toggle$/, feature: FEATURE.TOOLS, handle: async ({ req, res, auth }) => {
+    // For the whole deployment, so for whoever runs the servers; one chat's own choice is /api/chats/:id/tools.
+    { method: 'POST', path: /^\/api\/tools\/toggle$/, feature: FEATURE.MCP, handle: async ({ req, res, auth }) => {
       const { name, disabled } = await readJson(req);
       if (typeof name !== 'string' || !name) return json(res, 400, { error: 'name is required' });
       const set = new Set(config().disabledTools || []);

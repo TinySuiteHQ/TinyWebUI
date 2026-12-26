@@ -10,6 +10,7 @@
  * next touched.
  */
 import type { AssistantAvatar, AssistantDef } from './assistant.ts';
+import type { ToolPrefs } from './tool_prefs.ts';
 import type { AuthMode, CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingLevel, ThinkingSend, ToolApproval } from './settings.ts';
 
 /* ---------- who is asking: GET /api/auth/me ---------- */
@@ -751,6 +752,18 @@ export interface StoredChatMessage {
   at?: number;
 }
 export interface ChatHistoryPage { start: number; end: number; hasEarlier: boolean; hasLater: boolean }
+/** GET /api/chat/tools (a new chat) and GET, PATCH /api/chats/:id/tools: what it could use, and what it leaves out. */
+export interface ChatToolsReply {
+  builtins: { name: string; description: string }[];
+  /** Only the servers its model, the person's role and its assistant allow. */
+  servers: { name: string; connected: boolean; tools: { name: string; description: string }[] }[];
+  prefs: ToolPrefs;
+  /** False: its model is set to use no tools at all. */
+  modelTools: boolean;
+  /** How many tools are switched off for everyone on the MCP page, and so not listed here. */
+  offForEveryone: number;
+}
+
 export interface ChatDetailReply {
   id: string;
   title: string;
