@@ -9,6 +9,7 @@ import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, TOOL_APPROVALS, hasAccounts, type 
 import { applySecrets, extractSecrets, mergeSecrets, refProblems, takeSecrets, type Secrets } from './secrets.ts';
 import { serversIdentityProblems, type IdentitySpec } from '../access/mcp_identity.ts';
 import { serveProblems, type ServeSpec } from '../mcp_serve.ts';
+import { hiddenToolsProblems } from '../mcp_hidden.ts';
 import { TINYCONTEXT, TINYSEARCH, SHOWN } from './bundled.ts';
 
 export type { AuthMode } from '../../shared/settings.ts';
@@ -139,6 +140,8 @@ export interface McpServerSpec {
   /** The admin's word that this server's site icons may be shown to everyone (see siteIconsTrusted in mcp.ts). */
   siteIcons?: boolean;
   disabled?: boolean;
+  /** This server's tools never offered, by the server's own names (see mcp_hidden.ts). */
+  hiddenTools?: string[];
   [key: string]: unknown;
 }
 export type McpServers = Record<string, McpServerSpec>;
@@ -737,7 +740,7 @@ export function createConfigSource(opts: ConfigOptions = {}) {
           throw new Error(`"${name}" needs either "command" (stdio) or "url" (http)`);
         }
       }
-      const identity = [...serversIdentityProblems(servers), ...Object.entries(servers).flatMap(([n, s]) => serveProblems(n, s))];
+      const identity = [...serversIdentityProblems(servers), ...Object.entries(servers).flatMap(([n, s]) => [...serveProblems(n, s), ...hiddenToolsProblems(n, s)])];
       if (identity.length) throw new Error(identity.join('; '));
       // Headers and env here can hold tokens: owner-only, like the config.
       writeAtomic(mcpFile, text.endsWith('\n') ? text : text + '\n');
