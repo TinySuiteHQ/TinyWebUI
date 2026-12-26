@@ -10,6 +10,7 @@ import { useConfig } from '../stores/config.ts';
 import { useChats } from '../stores/chats.ts';
 import { useChat } from '../stores/chat.ts';
 import { useContextMeter } from '../stores/context.ts';
+import { useChatTools } from '../stores/tools.ts';
 import ConfirmationDialog from '../ui/ConfirmationDialog.vue';
 import { useConfirmation } from '../stores/confirmation.ts';
 import { usePanels, PANEL, inSettings } from '../stores/panels.ts';
@@ -68,6 +69,7 @@ onMounted(() => {
   config.load().then(() => {
     if (config.setupNeeded) panels.openPanel(PANEL.MODELS);
     if (session.can(FEATURE.TOOLS)) config.loadTools();
+    useChatTools().init();
   });
   if (session.can(FEATURE.MCP)) config.loadMcp();
   document.addEventListener('keydown', onKey);

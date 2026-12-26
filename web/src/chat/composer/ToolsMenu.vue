@@ -1,97 +1,76 @@
 <script setup lang="ts">
 /**
- * The composer's Tools menu: switch tools and MCP servers on and off, and a
- * way to the MCP page to add more. Attaching is the paperclip's
- * (AttachMenu).
- * Re-read from the server every time it opens, so it never shows a state the
- * server has already moved past.
+ * The composer's Tools menu: which of the tools this chat could use it does
+ * use. What is listed is what its model, the person's role and its assistant
+ * allow; a switch here takes something out of this one conversation and
+ * changes nothing for any other. The servers themselves are the MCP page's.
  */
-import { computed, onMounted, ref } from 'vue';
-import { api } from '../../core/api.ts';
+import { onMounted } from 'vue';
 import { FEATURE } from '../../../../shared/features.ts';
 import { useSession } from '../../stores/session.ts';
-import { useConfig } from '../../stores/config.ts';
-import { useChat } from '../../stores/chat.ts';
+import { useChatTools } from '../../stores/tools.ts';
 import Icon from '../../ui/Icon.vue';
 import Switch from '../../ui/Switch.vue';
-import type { ToolsReply } from '../../../../shared/api.ts';
 
-const emit = defineEmits<{ close: [], manage: [] }>();
+const emit = defineEmits<{ manage: [] }>();
 const session = useSession();
-const config = useConfig();
-const chat = useChat();
+const tools = useChatTools();
 
-const data = ref<ToolsReply | null>(null);
-const error = ref('');
-
-const total = computed(() => (data.value ? [...data.value.internal, ...data.value.servers.flatMap((s) => s.tools)] : []));
-
-async function refresh(out: ToolsReply) {
-  data.value = out;
-  config.loadTools();
-  config.load();
+/** "tinysearch__search_images" as "Search images": the server is the heading above it. */
+function words(name: string, server: string | null) {
+  const own = server && name.startsWith(`${server}__`) ? name.slice(server.length + 2) : name;
+  const text = own.replace(/[_-]+/g, ' ').trim();
+  return text ? text[0]!.toUpperCase() + text.slice(1) : name;
 }
-const toggleTool = async (name: string, on: boolean) => refresh(await api.post<ToolsReply>('/api/tools/toggle', { name, disabled: !on }));
-async function toggleServer(name: string, on: boolean) {
-  await refresh(await api.post<ToolsReply>(`/api/mcp/servers/${encodeURIComponent(name)}/toggle`, { disabled: !on }));
-  config.loadMcp();
-}
-const metaOf = (s: ToolsReply['servers'][number]) => (s.status === 'disabled' ? 'off'
-  : s.status === 'error' ? (s.install ? `needs ${s.install.name}` : 'not connected')
-  : `${s.tools.filter((t) => !t.disabled).length}/${s.tools.length}`);
-const installHref = (url: string) => (/^https:\/\//.test(url) ? url : '#');
+const hint = (t: { name: string, description: string }) => [t.name, t.description].filter(Boolean).join('\n\n');
+// The store shows the change at once and says so if it could not be kept.
+const flip = async (run: () => void) => run();
 
-onMounted(async () => {
-  if (!session.can(FEATURE.TOOLS)) return;
-  try { data.value = await api.get<ToolsReply>('/api/tools'); } catch (err) { error.value = `Could not load tools: ${err.message}`; }
-});
+// Read again whenever it opens: a server may have come up or gone since.
+onMounted(() => tools.load());
 </script>
 
 <template>
-  <template v-if="session.can(FEATURE.TOOLS)">
-    <!-- The switches still matter for other models, so they stay; this says why nothing is called. -->
-    <div v-if="session.me.modelTools === false" class="pop-note pop-warn">The current model is set to use no tools. These switches apply to the other models.</div>
-    <div class="pop-scroll">
-      <div v-if="error" class="pop-note">{{ error }}</div>
-      <div v-else-if="!data" class="pop-note">Loading tools…</div>
-      <template v-else>
-        <div class="pop-label">Tools · {{ total.filter((t) => !t.disabled).length }} of {{ total.length }} on</div>
-        <details v-if="data.internal.length" class="pop-group">
-          <summary class="pop-item">
-            <span class="pop-dot ok" /><span class="pop-name">Built-in</span>
-            <span class="pop-meta">{{ data.internal.filter((t: any) => !t.disabled).length }}/{{ data.internal.length }}</span>
-          </summary>
-          <div class="pop-tools">
-            <div v-for="t in data.internal" :key="t.name" class="pop-tool">
-              <span class="pop-tool-name" :title="t.description || ''">{{ t.name }}</span>
-              <Switch :on="!t.disabled" :label="t.name" :read-only="config.readOnly" :toggle="(next) => toggleTool(t.name, next)" @error="chat.addError" />
-            </div>
+  <div v-if="tools.report" class="pop-label pop-count"><span>Tools in this chat</span><span class="pop-meta">{{ tools.on }} of {{ tools.total }}</span></div>
+  <div v-if="tools.error" class="pop-note pop-warn" role="alert">{{ tools.error }}</div>
+  <div v-if="tools.report?.modelTools === false" class="pop-note pop-warn">The current model is set to use no tools.</div>
+  <div class="pop-scroll">
+    <div v-if="!tools.report && !tools.error" class="pop-note">Loading tools…</div>
+    <template v-else-if="tools.report">
+      <details v-if="tools.report.builtins.length" class="pop-group">
+        <summary class="pop-item">
+          <span class="pop-name">Built-in tools</span>
+          <span class="pop-meta">{{ tools.countOn(tools.report.builtins, null) }}/{{ tools.report.builtins.length }}</span>
+        </summary>
+        <div class="pop-tools">
+          <div v-for="t in tools.report.builtins" :key="t.name" class="pop-tool">
+            <span class="pop-tool-name" :title="hint(t)">{{ words(t.name, null) }}</span>
+            <Switch :on="tools.isToolOn(t.name)" :label="t.name" :toggle="(next) => flip(() => tools.setTool(t.name, next))" />
           </div>
-        </details>
-        <details v-for="s in data.servers" :key="s.name" class="pop-group">
-          <summary class="pop-item" :title="s.error || undefined">
-            <span class="pop-dot" :class="s.status || 'ok'" /><span class="pop-name">{{ s.name }}</span>
-            <span class="pop-meta">{{ metaOf(s) }}</span>
-            <Switch :on="s.status !== 'disabled'" :label="`${s.name} server`" :read-only="config.readOnly"
-                    :toggle="(next) => toggleServer(s.name, next)" @error="chat.addError" />
-          </summary>
-          <div class="pop-tools">
-            <div v-for="t in s.tools" :key="t.name" class="pop-tool">
-              <span class="pop-tool-name" :title="t.description || ''">{{ t.name }}</span>
-              <Switch :on="!t.disabled" :label="t.name" :read-only="config.readOnly" :toggle="(next) => toggleTool(t.name, next)" @error="chat.addError" />
-            </div>
-            <div v-if="s.status === 'error' && s.error" class="pop-note">
-              {{ s.error }}
-              <a v-if="s.install" class="install-link" :href="installHref(s.install.url)" target="_blank" rel="noopener noreferrer">Install {{ s.install.name }}</a>
-            </div>
-            <div v-else-if="!s.tools.length" class="pop-note">No tools</div>
+        </div>
+      </details>
+      <details v-for="s in tools.report.servers" :key="s.name" class="pop-group">
+        <summary class="pop-item">
+          <span class="pop-name">{{ s.name }}</span>
+          <span class="pop-meta">{{ s.connected ? `${tools.countOn(s.tools, s.name)}/${s.tools.length}` : 'not connected' }}</span>
+          <Switch :on="tools.isServerOn(s.name)" :label="`${s.name} in this chat`" :toggle="(next) => flip(() => tools.setServer(s.name, next))" />
+        </summary>
+        <!-- With the server off its tools keep their own switches, for when it is back on. -->
+        <div class="pop-tools" :class="{ dim: !tools.isServerOn(s.name) }">
+          <div v-for="t in s.tools" :key="t.name" class="pop-tool">
+            <span class="pop-tool-name" :title="hint(t)">{{ words(t.name, s.name) }}</span>
+            <Switch :on="tools.isToolOn(t.name)" :label="t.name" :toggle="(next) => flip(() => tools.setTool(t.name, next))" />
           </div>
-        </details>
-      </template>
-    </div>
-    <!-- The way to more tools, said once and quietly: the switches above are what this menu is for. -->
+          <div v-if="!s.tools.length" class="pop-note">{{ s.connected ? 'No tools' : 'Its tools appear here once it is connected.' }}</div>
+        </div>
+      </details>
+    </template>
+  </div>
+  <div v-if="tools.report?.offForEveryone && session.can(FEATURE.MCP)" class="pop-note">{{ tools.report.offForEveryone }} more {{ tools.report.offForEveryone === 1 ? 'is' : 'are' }} switched off for everyone on the MCP page.</div>
+  <div class="pop-feet">
+    <button type="button" class="pop-item pop-foot" :disabled="!tools.changed" @click="tools.reset()">Reset to defaults</button>
     <button v-if="session.can(FEATURE.MCP)" type="button" class="pop-item pop-foot" @click="emit('manage')">
-      {{ data?.servers.length ? 'Manage MCP servers' : 'Add MCP servers' }}<Icon name="chevronRight" size=".875rem" class="pop-foot-go" />
+      Manage MCP servers<Icon name="chevronRight" size=".875rem" class="pop-foot-go" />
     </button>
-  </template>
+  </div>
 </template>

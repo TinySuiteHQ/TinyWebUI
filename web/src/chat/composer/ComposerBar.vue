@@ -15,6 +15,7 @@ import { useChat } from '../../stores/chat.ts';
 import { useAssistant } from '../../stores/assistant.ts';
 import { useAttachments, isLongPaste, DOC_ACCEPT, type Lane } from '../../stores/attachments.ts';
 import { usePanels, PANEL } from '../../stores/panels.ts';
+import { useChatTools } from '../../stores/tools.ts';
 import { useContextMeter } from '../../stores/context.ts';
 import Icon from '../../ui/Icon.vue';
 import Popover from '../../ui/Popover.vue';
@@ -35,6 +36,7 @@ const assistant = useAssistant();
 const attachments = useAttachments();
 const panels = usePanels();
 const meter = useContextMeter();
+const chatTools = useChatTools();
 
 const docInput = ref<HTMLInputElement>();
 const imageInput = ref<HTMLInputElement>();
@@ -46,7 +48,7 @@ const contextBtn = ref<HTMLButtonElement>();
 const optionsBtn = ref<HTMLButtonElement>();
 const compact = computed(() => main.value && chat.messenger);
 const modelUnavailable = computed(() => config.cfg?.ready === false);
-const toolsUnavailable = computed(() => Boolean(config.cfg?.mcpErrors?.length || config.tools?.servers.some((s) => s.status === 'error')));
+const toolsUnavailable = computed(() => Boolean(chatTools.report?.servers.some((s) => !s.connected && chatTools.isServerOn(s.name))));
 const problems = computed(() => modelUnavailable.value || toolsUnavailable.value || Boolean(meter.report?.capacityWarning));
 const popover = ref<InstanceType<typeof Popover>>();
 type Menu = 'options' | 'attach' | 'tools' | 'model' | 'context';
@@ -61,13 +63,8 @@ const main = computed(() => props.lane === 'compose');
 
 const showAttach = computed(() => session.can(FEATURE.ATTACHMENTS) || session.can(FEATURE.IMAGES));
 const showTools = computed(() => props.tools && session.can(FEATURE.TOOLS));
-/** How many tools are on, across the built-ins and every server not switched off. */
-const toolsOn = computed(() => {
-  const t = config.tools;
-  if (!t) return null;
-  return t.internal.filter((x) => !x.disabled).length
-    + t.servers.filter((s) => s.status !== 'disabled').flatMap((s) => s.tools).filter((x) => !x.disabled).length;
-});
+/** How many tools this chat's next turn is offered. */
+const toolsOn = computed(() => chatTools.on);
 // The ring belongs to the composer, not to a question edited in place.
 const showContext = computed(() => main.value && meter.report != null);
 /** The ring's arc: the share of the window in use, drawn on a circle of radius 7. */
@@ -168,7 +165,7 @@ defineExpose({ stageAll, onPaste });
       <Icon name="paperclip" />
     </button>
     <button v-if="showTools && !compact" :id="main ? 'toolsBtn' : undefined" ref="toolsBtn" type="button" class="composer-tools"
-            :title="toolsOn == null ? 'Tools' : `Tools: ${toolsOn} on`" aria-haspopup="menu" :aria-expanded="menu === 'tools'" @click="toggleMenu('tools')">
+            :title="toolsOn == null ? 'Tools' : `Tools: ${toolsOn} of ${chatTools.total} on in this chat`" aria-haspopup="menu" :aria-expanded="menu === 'tools'" @click="toggleMenu('tools')">
       <Icon name="sliders" /><span>Tools</span>
       <span v-if="toolsOn" class="composer-tools-count" aria-hidden="true">{{ toolsOn }}</span>
     </button>
@@ -209,7 +206,7 @@ defineExpose({ stageAll, onPaste });
       <button v-if="showTools" type="button" @click="menu = 'tools'">Tools</button>
       <button v-if="showContext" type="button" @click="menu = 'context'">Context usage</button>
     </div>
-    <ToolsMenu v-else-if="menu === 'tools'" @manage="closeMenu(); panels.openPanel(PANEL.MCP)" @close="closeMenu()" />
+    <ToolsMenu v-else-if="menu === 'tools'" @manage="closeMenu(); panels.openPanel(PANEL.MCP)" />
     <ContextUsage v-else-if="menu === 'context'" />
     <ModelMenu v-else @close="closeMenu()" />
   </Popover>

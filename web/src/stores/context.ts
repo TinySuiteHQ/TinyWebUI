@@ -11,6 +11,8 @@ import { FEATURE } from '../../../shared/features.ts';
 import { useChat } from './chat.ts';
 import { useConfig } from './config.ts';
 import { useSession } from './session.ts';
+import { useChatTools } from './tools.ts';
+import { hasToolPrefs } from '../../../shared/tool_prefs.ts';
 import type { ContextReply } from '../../../shared/api.ts';
 
 export const useContextMeter = defineStore('context', () => {
@@ -30,8 +32,11 @@ export const useContextMeter = defineStore('context', () => {
     const controller = new AbortController();
     request = controller;
     const id = useChat().chatId;
+    // A chat not started yet keeps what it leaves out in the page.
+    const prefs = useChatTools().prefs;
+    const tools = !id && hasToolPrefs(prefs) ? `&tools=${encodeURIComponent(JSON.stringify(prefs))}` : '';
     try {
-      const out = await api.get<ContextReply>(`/api/context${id ? `?chat=${encodeURIComponent(id)}&` : '?'}thinking=${encodeURIComponent(useSession().thinkingPick ?? '')}`, { signal: controller.signal });
+      const out = await api.get<ContextReply>(`/api/context${id ? `?chat=${encodeURIComponent(id)}&` : '?'}thinking=${encodeURIComponent(useSession().thinkingPick ?? '')}${tools}`, { signal: controller.signal });
       if (n === asked) report.value = out;
     } catch {
       // Nothing to say is better than an old chat's figures under a new one.
@@ -50,7 +55,7 @@ export const useContextMeter = defineStore('context', () => {
       request?.abort();
       report.value = null;
     });
-    watch([() => chat.model, () => chat.busy, () => session.me.model, () => session.thinkingPick, () => config.tools,
+    watch([() => chat.model, () => chat.busy, () => session.me.model, () => session.thinkingPick, () => config.tools, () => useChatTools().applied,
       () => config.cfg?.progressUpdates, () => config.cfg?.systemPrompt], () => {
       if (!chat.busy) load();
     }, { immediate: true });

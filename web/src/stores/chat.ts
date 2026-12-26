@@ -24,6 +24,7 @@ import { useSession } from './session.ts';
 import { useChats } from './chats.ts';
 import { useAttachments, stagedName } from './attachments.ts';
 import { useUi } from './ui.ts';
+import { useChatTools } from './tools.ts';
 
 // 409 on a reply means another tab settled it first; its done event updates this one.
 const unless409 = (err: ApiError) => { if (err.status !== 409) throw err; };
@@ -301,6 +302,7 @@ export const useChat = defineStore('chat', () => {
     assistantId.value = null;
     replyTo.value = null;
     draftFolder.value = folder;
+    useChatTools().open(null);
     editing.value = null;
     useAttachments().reset();
     // Starting fresh is a clear signal that browsing is done; a lingering
@@ -361,6 +363,7 @@ export const useChat = defineStore('chat', () => {
     loading.value = null;
     leaveView();
     draftFolder.value = null;
+    useChatTools().open(found.id);
     // Built outside reactivity, then swapped in whole: replaying a long chat
     // through a proxy would cost far more than the swap.
     if (!resume) swapDraft(found.id);
@@ -470,6 +473,7 @@ export const useChat = defineStore('chat', () => {
 
     let outcome: Outcome | undefined;
     try {
+      const tools = await useChatTools().forSend(id);
       // Only the new turn goes up. The server replays the rest from its own
       // copy, so a page-sized tool result crosses the wire once, not every turn.
       const res = await fetch('/api/chat', {
@@ -477,7 +481,7 @@ export const useChat = defineStore('chat', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           chatId: id, message, documentIds: docs.map((d) => d.id), images, thinking: useSession().thinkingPick,
-          ...(folder ? { folder } : {}), ...(reply ? { replyTo: { seq: reply.seq, to: reply.to } } : {})
+          ...(folder ? { folder } : {}), ...(tools ? { tools } : {}), ...(reply ? { replyTo: { seq: reply.seq, to: reply.to } } : {})
         }),
         signal: ctrl.signal
       });
@@ -485,6 +489,7 @@ export const useChat = defineStore('chat', () => {
         const out = await res.json().catch(() => ({}));
         throw new Error(out.error || `status ${res.status}`);
       }
+      useChatTools().sent(id, tools);
       outcome = await consume(res, m);
       if (!outcome.lost) recoveries = 0;
       useChats().load();
@@ -617,6 +622,7 @@ export const useChat = defineStore('chat', () => {
     if (busy.value || !id) return false;
     const origin = navigationVersion.value;
     const view = model.value;
+    await useChatTools().forSend(id);
     try { await api.post<void>(`/api/chats/${id}/edit`, { ...payload, thinking: useSession().thinkingPick }); }
     catch (err) { modelError(view, err.message); return false; }
     if (navigationVersion.value === origin) await openChat(id, { url: false });

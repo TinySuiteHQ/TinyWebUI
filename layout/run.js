@@ -258,6 +258,13 @@ const STATES = [
   { name: 'empty chat, model menu', run: async (page) => { await page.click('.composer-model'); return true; } },
   { name: 'empty chat, attach menu', run: async (page) => { await page.click('.composer-attach'); return true; } },
   { name: 'empty chat, tools menu', run: async (page) => { await page.click('.composer-tools'); return true; } },
+  { name: 'empty chat, tools menu open and switched off', run: async (page) => {
+    await page.click('.composer-tools');
+    await page.locator('.popover').getByText('toy', { exact: true }).click();
+    await page.getByRole('switch', { name: 'toy in this chat' }).click();
+    assert.match(await page.locator('.pop-group', { hasText: 'toy' }).innerText(), /0\/2/);
+    return true;
+  } },
   { name: 'empty chat, context menu', run: async (page) => { await page.click('.composer-context'); await page.waitForSelector('.ctx-parts'); return true; } },
   { name: 'sidebar search', run: async (page, shape) => {
     await openSidebarItem(page, shape, '#side-search');
