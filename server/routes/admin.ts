@@ -2,8 +2,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { json, readJson, oneOf } from '../http.ts';
 import { ALL_USERS, toView } from '../store/index.ts';
 import {
-  validateConfig, fingerprint, resolveAccess, roleNames, passwordProblem, FEATURES, CUSTOMIZABLE, BUILTIN_ROLES, ROLE_NAME, STATUSES,
-  type AccessConfig, type Feature, type RoleModelSettings, type RoleSettings, type RoleSpec
+  validateConfig, fingerprint, resolveAccess, roleNames, passwordProblem, nameOf, FEATURES, CUSTOMIZABLE, BUILTIN_ROLES, ROLE_NAME, STATUSES,
+  type AccessConfig, type Feature, type PolicyConfig, type RoleModelSettings, type RoleSettings, type RoleSpec
 } from '../access/policy.ts';
 import { catalog, modelProblems } from '../config/models.ts';
 import { destroyUserSessions, hashPassword, hashToken } from '../access/auth.ts';
@@ -20,9 +20,9 @@ import type {
 /** Multi-user, behind the admin or oversight feature: someone is signed in. */
 type AdminContext = RouteContext<SignedIn & { user: UserRow }>;
 
-function adminUserView(u: Omit<UserListing, 'chat_count' | 'has_password'> & { chat_count?: number; has_password?: number; password_hash?: string | null }): AdminUserView {
+function adminUserView(cfg: PolicyConfig, u: Omit<UserListing, 'chat_count' | 'has_password'> & { chat_count?: number; has_password?: number; password_hash?: string | null }): AdminUserView {
   return {
-    id: u.id, email: u.email, name: u.name ?? null, role: u.role, status: u.status,
+    id: u.id, email: u.email, name: nameOf(cfg, u), role: u.role, status: u.status,
     createdAt: u.created_at, lastLoginAt: u.last_login_at, chatCount: u.chat_count ?? null,
     // A local account an admin can set a password for; gateway (SSO) accounts have none.
     hasPassword: Boolean(u.has_password ?? u.password_hash),
@@ -150,7 +150,7 @@ export function adminRoutes({ config, multiUser, refreshConfig, runs, source, st
         : code[u.external_id as string] ? 'access.users' : null);
       return json(res, 200, {
         fingerprint: fingerprint(config(), source.loadMcpServers()),
-        users: store.users.list().map((u) => ({ ...adminUserView(u), pinnedInCode: pinnedBy(u) }))
+        users: store.users.list().map((u) => ({ ...adminUserView(config(), u), pinnedInCode: pinnedBy(u) }))
       } satisfies AdminUsersReply);
     }) },
 
@@ -196,7 +196,7 @@ export function adminRoutes({ config, multiUser, refreshConfig, runs, source, st
         audit('user.status_changed', { userId: target.id, from: target.status, to: status, by: auth.userId });
         if (status !== 'approved') destroyUserSessions(store, target.id);
       }
-      return json(res, 200, { user: adminUserView(updated!) });
+      return json(res, 200, { user: adminUserView(config(), updated!) });
     }) },
 
     // Someone locked out (there is no email reset) gets a new password from an
@@ -286,7 +286,7 @@ export function adminRoutes({ config, multiUser, refreshConfig, runs, source, st
       const chats = store.chats.list(500, target.id).map((c) => ({ ...c, running: runs.isRunning(c.id) }));
       // The figures the oversight header shows.
       const { rounds, pricedRounds, reportedCost } = store.usage.statistics(target.id);
-      return json(res, 200, { user: adminUserView(target), chats, summary: { rounds, pricedRounds, reportedCost } } satisfies AdminChatsReply);
+      return json(res, 200, { user: adminUserView(config(), target), chats, summary: { rounds, pricedRounds, reportedCost } } satisfies AdminChatsReply);
     }) },
 
     { method: 'GET', path: /^\/api\/admin\/chats\/([\w.-]+)$/, feature: FEATURE.OVERSIGHT, handle: multi(({ res, auth, params: [id] }) => {
@@ -296,7 +296,7 @@ export function adminRoutes({ config, multiUser, refreshConfig, runs, source, st
       const owner = found.user_id ? store.users.get(found.user_id) : null;
       return json(res, 200, {
         id: found.id, title: found.title, updatedAt: found.updated_at,
-        owner: owner ? adminUserView(owner) : null,
+        owner: owner ? adminUserView(config(), owner) : null,
         running: runs.isRunning(found.id),
         messages: store.messages.list(found.id).map(toView),
         documents: store.documents.list(found.id)

@@ -46,11 +46,13 @@ It comes pre-loaded with two TinySuite MCP servers, so a new install can already
 - **Steer a turn while it runs.** Press Enter to reach the model at the next safe point, or Alt+Enter to hold a follow-up.
 - **MCP over stdio, Streamable HTTP or SSE.** Calls that can change something wait for your approval.
 - **Model discovery and provider health.** Read an endpoint's model list, fill in the context windows it reports (including llama.cpp's served window), and add a max-output cap when one is known. A lightweight background check of each endpoint's free model listing shows Connected, Offline or Checking on the Models page and picks up catalog changes without a restart.
+- **Lookups run together.** Searches, page reads and memory lookups the model asks for at once run side by side instead of one after another, after any approval they need. Writes and browser tools stay one at a time.
 - **Attachments.** Text and source files, PDFs, DOCX and images, phone photos included (HEIC too). An image goes to the model as the picture alone: turned the right way up, scaled to what a model reads, and stripped of its metadata (where it was taken, the camera, the times) before it leaves the browser, and again on the server.
 - **Hybrid local search** (BM25 plus a small on-device embedding model) over documents and past chats.
 - **Long chats that stay affordable.** Cache-friendly prefixes, one-time compaction of large tool results, and per-round token statistics.
 - **Automations.** Cron-scheduled prompts that run in a chat of your choice.
 - **Private by default.** The first account becomes the administrator; later local accounts come from a single-use invitation, or, with `access.allowRequests: true` (off by default), ask from the sign-in page and wait for an admin to approve them. Teams can alternatively sign in with an OpenID Connect provider (Keycloak, Authentik, Entra ID, Google, ...) or put an SSO gateway in front ([docs/deploy.md](docs/deploy.md#7-without-a-gateway-openid-connect)).
+- **Display names.** Local accounts can set the name they are shown as under Settings → Account, and the config file can set anyone's by email: `"access": { "displayNames": { "anna@example.com": "Anna" } }`. It is cosmetic: sign-in and access never read it. The file wins; otherwise gateway and OIDC accounts keep the name their provider gives them.
 - **Managed from files.** Version-controlled config that hot-reloads, refuses typos and has a fingerprint you can check against a running instance.
 - **Themes.** Fall Fairy and Cyber Grid are included. See [theme authoring](web/public/themes/README.md) to write your own.
 

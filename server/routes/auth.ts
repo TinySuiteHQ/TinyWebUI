@@ -2,7 +2,7 @@ import { ensureSetupCode, matchesSetupCode, removeSetupCode } from '../access/se
 import { json, readJson, type Body } from '../http.ts';
 import { isClosed, enabledEntries, findEntry, labelFor, thinkingView, takesImages, usesTools } from '../config/models.ts';
 import type { ServerResponse } from 'node:http';
-import { modelsFor, customizeFor, fingerprint, passwordProblem, resolveAccess, DEFAULT_ROLE, MIN_PASSWORD_LENGTH } from '../access/policy.ts';
+import { modelsFor, customizeFor, fingerprint, passwordProblem, resolveAccess, nameOf, declaredName, displayNameProblem, DEFAULT_ROLE, MIN_PASSWORD_LENGTH } from '../access/policy.ts';
 import {
   hashPassword, hashToken, verifyPassword, clientAddress, legacyPasswordHash, createSession, destroySession, sessionToken, sessionCookie, clearCookie, isSecureRequest, provisionExternalUser
 } from '../access/auth.ts';
@@ -124,8 +124,9 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
         // The levels this model lets a person pick, and its default; null when it leaves thinking to the provider.
         thinking: signedIn ? thinkingView(findEntry(cfg, model)?.thinking) : null,
         user: auth.user
-          ? { id: auth.user.id, email: auth.user.email, name: auth.user.name ?? null, role: auth.user.role, status: auth.user.status }
+          ? { id: auth.user.id, email: auth.user.email, name: nameOf(cfg, auth.user), role: auth.user.role, status: auth.user.status }
           : null,
+        nameFromConfig: Boolean(auth.user) && declaredName(cfg, auth.user?.email) !== null,
         // Local accounts only: behind a gateway (SSO) passwords are the gateway's business.
         hasPassword: signedIn && cfg.authMode === 'multiuser' && Boolean(auth.user?.password_hash),
         // The one password rule, so every form can say it before the server has to.
@@ -319,6 +320,23 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       const token = createSession(store, user.id, cfg.sessionTtlDays);
       audit('auth.login', { userId: user.id, via: 'oidc' });
       return redirect(res, '/', [...done, sessionCookie(token, cfg.sessionSecret, { secure, ttlDays: cfg.sessionTtlDays })]);
+    } },
+
+    // A local account's own display name: what the sidebar and people lists
+    // call them. Sign-in still uses the email; gateway and OIDC names stay the
+    // provider's, and one set in the files is changed there.
+    { method: 'POST', path: /^\/api\/me\/name$/, feature: null, handle: async ({ req, res, auth }) => {
+      const cfg = config();
+      const user = auth.user;
+      if (cfg.authMode !== 'multiuser' || !user?.password_hash) {
+        return json(res, 404, { error: 'this account’s name comes from its sign-in provider' });
+      }
+      if (declaredName(cfg, user.email) !== null) return json(res, 409, { error: 'your display name is set in the config file (access.displayNames)' });
+      const { name } = await readJson(req);
+      const problem = displayNameProblem(name);
+      if (problem) return json(res, 400, { error: problem });
+      const updated = store.users.setName(user.id, String(name).trim());
+      return json(res, 200, { name: updated?.name ?? null });
     } },
 
     // Changing your own password: the current one first, then the same rule as

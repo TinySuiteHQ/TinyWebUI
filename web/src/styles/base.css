@@ -1600,6 +1600,11 @@ button.pop-item:active:not(:disabled) { transform: none; }
 .pop-foot { color: var(--faint); font-size: var(--fs-meta); margin-top: .25rem; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-sm) var(--r-sm); }
 .pop-foot:hover { color: var(--fg); }
 .pop-foot-go { margin-left: auto; }
+.pop-feet { flex: none; }
+.pop-feet .pop-foot + .pop-foot { margin-top: 0; border-top: 0; }
+.pop-foot:disabled { cursor: default; opacity: .5; }
+.pop-count { display: flex; justify-content: space-between; gap: .5rem; }
+.pop-tools.dim { opacity: .55; }
 .pop-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pop-meta { color: var(--faint); font-size: var(--fs-meta); flex-shrink: 0; font-variant-numeric: tabular-nums; }
 
@@ -1611,13 +1616,10 @@ button.pop-item:active:not(:disabled) { transform: none; }
   transform: rotate(-45deg); transition: transform var(--t-fast);
 }
 .pop-group[open] > summary::before { transform: rotate(45deg); }
-.pop-dot { width: .5rem; height: .5rem; border-radius: 50%; flex-shrink: 0; background: var(--tool); }
-.pop-dot.error { background: var(--err); }
-.pop-dot.disabled { background: var(--faint); opacity: .6; }
 .pop-tools { padding: 0 0 .25rem 1.5rem; }
 .pop-tool { display: flex; align-items: center; gap: .5rem; min-height: 2rem; padding: 0 .5rem; border-radius: var(--r-sm); }
 .pop-tool:hover { background: var(--accent-soft); }
-.pop-tool-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-meta) var(--mono); color: var(--muted); }
+.pop-tool-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-small); color: var(--muted); }
 
 .switch {
   position: relative; flex-shrink: 0; width: 2rem; height: 1.125rem; min-height: 0; padding: 0;
@@ -1854,6 +1856,45 @@ img.int-icon { background: none; }
 .int-chips { margin-left: auto; display: flex; gap: .35rem; flex-wrap: wrap; justify-content: flex-end; }
 .chip-ok { color: var(--tool); border-color: var(--tool); }
 .chip-bad { color: var(--err); border-color: var(--err); }
+#addServer { display: inline-flex; align-items: center; gap: .375rem; }
+#addServer .ic { flex: none; }
+/* A server's "…" menu, and the dialog that adds or edits one. */
+.server-menu { position: relative; flex: none; margin-right: -.375rem; }
+.int-chips + .server-menu { margin-left: 0; }
+.popover.server-menu-pop:not(.sheet) { width: 15rem; }
+.int-card > .int-notice { margin: 0; align-self: stretch; overflow-wrap: anywhere; font-size: var(--fs-small); }
+dialog.modal-card.server-dialog { width: min(36rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); }
+/* The fields scroll between the title and the buttons, which are always there. */
+dialog.server-dialog[open] { display: flex; flex-direction: column; }
+.server-dialog > * { flex: none; }
+.server-dialog > .modal-head { padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.server-dialog > .modal-body { flex: 0 1 auto; min-height: 0; padding-top: 0; container-type: inline-size; }
+.server-scroll { display: flex; flex-direction: column; gap: 1rem; min-height: 0; overflow: auto; margin: 0 -1.25rem; padding: 1rem 1.25rem .125rem; }
+.server-scroll > * { flex: none; }
+.server-dialog .dialog-actions { flex: none; margin-top: 0; }
+.server-fields { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+.server-advanced { display: flex; flex-direction: column; gap: 1rem; padding-top: .25rem; }
+.think-seg.server-seg { margin: 0; }
+.value-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: .375rem; align-items: center; }
+.value-row.one { grid-template-columns: minmax(0, 1fr) auto; }
+.value-row.two { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+/* Too narrow for a name and a value side by side: the value goes under its name. */
+@container (max-width: 480px) {
+  .value-row.named { grid-template-columns: minmax(0, 1fr) auto; }
+  .value-row.named input:nth-of-type(2) { grid-row: 2; grid-column: 1; }
+  .value-row.named + .value-row.named { margin-top: .5rem; }
+  dialog.server-dialog .dialog-actions button { flex: none; min-width: 0; white-space: nowrap; }
+}
+.value-row input { font-family: var(--mono); font-size: var(--fs-small); }
+.value-row input[readonly] { color: var(--muted); }
+button.link.add-row { align-self: flex-start; min-height: 2rem; padding: 0; border: 0; background: none; color: var(--muted); font-size: var(--fs-small); font-weight: 500; }
+button.link.add-row:hover { color: var(--fg); }
+.server-test { display: flex; flex-direction: column; gap: .375rem; padding: .625rem .75rem; border: 1px solid color-mix(in srgb, var(--err) 40%, var(--line)); border-radius: var(--r-md); font-size: var(--fs-small); }
+.server-test.ok { border-color: var(--tool); }
+.server-test summary { cursor: pointer; color: var(--muted); font-size: var(--fs-meta); }
+.server-test ul { margin: .375rem 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: .25rem .75rem; max-height: 6rem; overflow: auto; }
+.row-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.modal-card .dialog-actions .server-test-btn { margin-right: auto; }
 /* Under the title, so smaller than it. */
 .int-desc { margin: 0; color: var(--muted); font-size: var(--fs-small); line-height: 1.5; }
 .int-error { margin: .25rem 0; color: var(--err); font-size: var(--fs-meta); overflow-wrap: anywhere; }
@@ -1889,7 +1930,9 @@ img.int-icon { background: none; }
 .int-edit { display: flex; flex-direction: column; gap: .4rem; width: 100%; }
 @container (max-width: 640px) {
   .int-head { flex-wrap: wrap; }
-  .int-chips { margin-left: 0; justify-content: flex-start; }
+  .int-name { flex: 1; }
+  .server-menu { order: 1; }
+  .int-chips { order: 2; flex-basis: 100%; margin-left: 0; justify-content: flex-start; }
   .int-fields { grid-template-columns: 1fr; }
   .int-table th:nth-child(n+3), .int-table td:nth-child(n+3) { display: none; }
 }
@@ -2107,6 +2150,28 @@ label.choice:has(input:checked) { border-color: var(--accent); background: var(-
 label.choice > span { display: flex; flex-direction: column; gap: .125rem; min-width: 0; }
 label.choice b { font-size: var(--fs-ui); font-weight: 550; }
 label.choice small { color: var(--muted); font-size: var(--fs-meta); line-height: 1.4; }
+label.choice:has(input:disabled) { cursor: default; opacity: .6; }
+/* What belongs to the choice above it, shown while it is the one picked. */
+.choice-more { padding-left: 1.875rem; }
+/* Several picked from a list: each a chip, and a menu to search the rest (ui/MultiPick.vue). */
+.multi-pick {
+  position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; min-width: 0;
+  padding: .375rem; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--raise);
+}
+.pick-chip {
+  display: inline-flex; align-items: center; gap: .25rem; max-width: 100%; min-height: 1.875rem; padding: 0 .25rem 0 .625rem;
+  border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--accent-soft); font-size: var(--fs-meta);
+}
+.pick-chip:not(:has(button)) { padding-right: .625rem; }
+.pick-chip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-chip.missing { border-color: var(--err); background: none; color: var(--err); }
+.pick-chip button { flex: none; display: grid; place-items: center; width: 1.375rem; height: 1.375rem; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; }
+.pick-chip button:hover { background: var(--line); }
+.pick-open { flex: 1 1 8rem; min-height: 1.875rem; padding: 0 .375rem; border: 0; background: none; color: var(--muted); text-align: left; font-size: var(--fs-meta); font-weight: 400; }
+.pick-warn { margin: .375rem 0 0; color: var(--err); font-size: var(--fs-meta); }
+.popover.pick-menu:not(.sheet) { width: 100%; }
+.pick-mark { width: 1rem; flex: none; display: grid; place-items: center; }
+.pop-item .pick-mark .ic { color: var(--fg); }
 button.primary.danger-solid, button.primary.danger-solid:hover { background: var(--err); border-color: var(--err); color: #fff; }
 
 /* ---- Small dialogs as cards (Modal with a title): an icon, the title and a

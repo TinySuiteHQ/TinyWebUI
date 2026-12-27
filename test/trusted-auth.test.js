@@ -29,6 +29,12 @@ test('first request provisions; concurrent first requests make exactly one user'
   assert.equal(users[0].status, 'approved');
 });
 
+test('a gateway account keeps the name its provider sends', async () => {
+  const carol = as({ id: 'sub-carol', email: 'carol@example.com', name: 'Carol' });
+  assert.equal((await carol('/api/me/name', { method: 'POST', body: { name: 'Changed' } })).status, 404);
+  assert.equal((await carol('/api/auth/me')).data.user.name, 'Carol');
+});
+
 test('a changed email with the same subject is the same account', async () => {
   const before = as({ id: 'sub-dave', email: 'dave@old.example' });
   await seedChat({ id: 'sub-dave', email: 'dave@old.example' }, { id: 'dave-chat', content: 'hi' });

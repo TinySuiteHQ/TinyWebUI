@@ -8,6 +8,8 @@ import { detectContextWindow, knownContextWindow } from '../harness/model_info.t
 import { effectiveConfig, findEntry, mcpServersOf, takesImages, thinkingFor, usesTools, type ModelEntry } from '../config/models.ts';
 import { roleSettingsFor } from '../access/policy.ts';
 import { logger } from '../log.ts';
+import { leavesOut, type ToolPrefs } from '../../shared/tool_prefs.ts';
+import type { ChatToolsReply } from '../../shared/api.ts';
 import { EVENT, ERROR_KIND } from '../../shared/events.ts';
 import { ConnectionError } from '../harness/provider.ts';
 import { AUX_KIND, CORPUS, type Store } from '../store/index.ts';
@@ -147,8 +149,8 @@ export function createRuns(app: RunsApp) {
    * turn starts, not when it was asked for, so an edit saved meanwhile counts.
    * The context meter reads it the same way, so it weighs what a turn sends.
    */
-  function turnSetup({ chatId, tools, model, instructions, thinking, role }:
-    { chatId: string | null; tools: ToolDef[]; model: string | null; instructions: string | null; thinking: string | null; role: UserRole | null }) {
+  function turnSetup({ chatId, tools, model, instructions, thinking, role, prefs = store.chats.toolPrefs(chatId) }:
+    { chatId: string | null; tools: ToolDef[]; model: string | null; instructions: string | null; thinking: string | null; role: UserRole | null; prefs?: ToolPrefs }) {
     // Always sent when the model has a level. An endpoint that ignores it
     // answers as usual; one that rejects it has the field dropped for the
     // rest of this turn (post() in provider.ts). Nothing is remembered.
@@ -175,15 +177,47 @@ export function createRuns(app: RunsApp) {
     // react is an assistant thread's alone; an assistant gets only the tools it names.
     // A model scoped to some MCP servers gets only their tools, plus the built-ins.
     const serverOf = (name: string) => app.hub.serverOf(name);
-    const mcpServers = mcpServersOf(entry);
-    const offered = usesTools(entry)
+    const scoped = mcpServersOf(entry);
+    const available = usesTools(entry)
       ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT))
         .filter((t) => {
-          if (!mcpServers) return true;
+          if (!scoped) return true;
           const server = serverOf(t.function.name);
-          return server === null || mcpServers.includes(server);
+          return server === null || scoped.includes(server);
         }) : [];
-    return { base, cfg, entry, offered, mcpServers, assistant, roleApproval: roleSettings.toolApproval };
+    // Last, what this conversation leaves out. It can only take away.
+    const offered = available.filter((t) => !leavesOut(prefs, t.function.name, serverOf(t.function.name)));
+    // A server's instructions explain its tools: without any of them they are prompt spent on nothing.
+    const mcpServers = [...new Set(offered.flatMap((t) => serverOf(t.function.name) ?? []))];
+    return { base, cfg, entry, available, offered, mcpServers, scoped, assistant, roleApproval: roleSettings.toolApproval };
+  }
+
+  /**
+   * What a chat could use (the role's tools, narrowed by its model and its
+   * assistant) and what it leaves out of that, for the composer's menu. Out of
+   * the same turnSetup as a turn, so the menu cannot offer what a turn would not.
+   * A chat not started yet (null) keeps its choices in the page: they come with the request.
+   */
+  function toolChoice({ chat, tools, model = null, role = null, prefs }:
+    { chat: ChatRow | null; tools: ToolDef[]; model?: string | null; role?: UserRole | null; prefs?: ToolPrefs }): ChatToolsReply {
+    const persona = chat ? assistantOf(chat.id) : null;
+    const { entry, available, scoped } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions: null, thinking: null, role });
+    const brief = (t: ToolDef) => ({ name: t.function.name, description: t.function.description ?? '' });
+    const byServer = new Map<string, { name: string; description: string }[]>();
+    const builtins: { name: string; description: string }[] = [];
+    for (const t of available) {
+      const server = app.hub.serverOf(t.function.name);
+      if (server === null) builtins.push(brief(t));
+      else byServer.set(server, [...(byServer.get(server) ?? []), brief(t)]);
+    }
+    // One that is down has no tools to list, but someone may be looking for it here.
+    const down = usesTools(entry) ? app.hub.inventory().servers.filter((s) => s.status === 'error' && (!scoped || scoped.includes(s.name))
+      && (!persona?.tools || persona.tools.includes(s.name))).map((s) => s.name) : [];
+    return {
+      builtins, prefs: prefs ?? store.chats.toolPrefs(chat?.id ?? null), modelTools: usesTools(entry),
+      offForEveryone: app.hub.tools.filter((t) => app.cfg.disabledTools?.includes(t.function.name)).length,
+      servers: [...new Set([...byServer.keys(), ...down])].sort().map((name) => ({ name, connected: !down.includes(name), tools: byServer.get(name) ?? [] }))
+    };
   }
 
   /**
@@ -192,11 +226,11 @@ export function createRuns(app: RunsApp) {
    * say where the model is served and any window set for it. A chat not
    * started yet (null) is weighed as the new chat it would be.
    */
-  async function context({ chat, tools, model = null, instructions = null, thinking = null, role = null }:
-    { chat: ChatRow | null; tools: ToolDef[]; model?: string | null; instructions?: string | null; thinking?: string | null; role?: UserRole | null }) {
+  async function context({ chat, tools, model = null, instructions = null, thinking = null, role = null, prefs }:
+    { chat: ChatRow | null; tools: ToolDef[]; model?: string | null; instructions?: string | null; thinking?: string | null; role?: UserRole | null; prefs?: ToolPrefs }) {
     // As start() does: an assistant answers with the model its definition names.
     const persona = chat ? assistantOf(chat.id) : null;
-    const { cfg, entry, offered, mcpServers } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions, thinking, role });
+    const { cfg, entry, offered, mcpServers } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions, thinking, role, prefs });
     const { parts, calibrated, overhead, reply, estimated } = previewContext({
       cfg, chatId: chat?.id ?? null, store, tools: offered, mcpServers, hub: app.hub, entryId: entry?.id ?? null
     });
@@ -413,5 +447,5 @@ export function createRuns(app: RunsApp) {
     return undefined;
   }
 
-  return { get, isRunning, start, attach, announceQueue, context };
+  return { get, isRunning, start, attach, announceQueue, context, toolChoice };
 }

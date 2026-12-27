@@ -31,7 +31,10 @@ browser ── page (Vue, web/) ──HTTP/SSE──▶ server (Node, server/) �
 2. `chat/llm.ts` builds what the model sees: the stored history, trimmed by
    compaction, plus the system prompt, the folder's instructions and the
    person's own. The model-facing core in `harness/` runs the loop: it calls
-   the provider, streams the reply, and runs tool calls through MCP.
+   the provider, streams the reply, and runs tool calls through MCP. Calls
+   in one model round run concurrently when every one of them may; a write or
+   stateful tool keeps the batch sequential. Whether a call may overlap others
+   and whether it asks first are separate: all are approved before any runs.
 3. Every event is stored as it happens and also broadcast. A viewer that
    arrives late (a reload, a second tab) replays the turn from the start and
    then follows it live. The page turns events into the transcript with one
@@ -42,6 +45,47 @@ Each chat keeps the model it runs on: the one its first turn used, or one
 picked while it is open. A pick elsewhere, or a new default, never moves it.
 While the model is still enabled and the person's role still allows it, the
 chat stays on it; otherwise it falls back to the person's default.
+
+### Which tools a turn gets
+
+Each choice has one place, and each can only narrow the one before it:
+
+| Decided on | What it decides | For whom | Kept in |
+| --- | --- | --- | --- |
+| The MCP page | Which servers exist and are on | Everyone | `mcp.json` |
+| The MCP page | Which tools are on, and when they ask first | Everyone | `tinywebui.config.json` |
+| People & roles | What a role may use | The role | `tinywebui.config.json` |
+| Models | Which servers a model has: all, some or none | The model | `tinywebui.config.json` |
+| An assistant | Which tools and servers the persona has | Its threads | The assistant |
+| The composer's Tools menu | What this conversation leaves out | One chat | SQLite |
+
+`turnSetup()` in `server/chat/runs.ts` applies them once. The request, the
+servers' instructions, the context meter, the Tools menu, queued messages and
+scheduled runs all use its answer, so the meter weighs what is sent and a
+server with no tools left adds nothing to the prompt. A call to a tool that
+was left out is refused before approval is considered, even by its full name.
+
+A chat stores only what it leaves out. A tool added later is therefore there
+from the start, a server that is down keeps its choices for when it is back,
+and a server switched off remembers which of its tools were off. A fork starts
+with a copy; a backup carries it. A chat with no message yet keeps its choices
+in the page and sends them with the first one. A change counts from the next
+turn, and nothing is sent, queued, asked again or forked in that chat until it
+is stored: if the save fails, the message goes back into the box and says why,
+rather than run with a tool the person switched off.
+
+### Changing MCP servers
+
+The MCP page's form, its JSON editor and the model's `manage_mcp` tool all
+write the same `mcp.json`. The form changes only the fields it shows and keeps
+the rest. Credentials leave the server masked, and a mask that comes back
+means "as it was"; `${NAME}` references are shown and kept as written. A
+save from the page names the version of the file it started from, and is
+refused if the file has changed since, until the person says to go ahead. Only the servers whose
+entries changed are reconnected, so work on the others goes on. A test starts
+the server as described, lists its tools and stops it, without saving; for a
+local server that means running its command on this machine, which the dialog
+says. An `mcp.json` set in code stays read-only.
 
 ### Context estimates and request limits
 
@@ -282,7 +326,12 @@ not part of `npm test`; run it before shipping a change to the page.
   says which list shows (it is not a page, so it is never "selected" beside
   one); the list; and at the foot the pages about your own things, Files and
   MCP, over your account (settings, log out). When Assistants, Files and MCP
-  were rows in one nav, two of them could look selected at once.
+  were rows in one nav, two of them could look selected at once. The account
+  row names the person by display name, or the email's local part when there
+  is none; its menu says the whole address. A display name decides nothing.
+  The files' (`access.displayNames`, by email) wins and locks the field under
+  Account; without one it is the person's own (local accounts) or the
+  provider's (gateway, OIDC), which the files never overwrite.
 - **One control per job in the composer:** the paperclip attaches (files,
   images, a photo, files from earlier chats), Tools switches what the model
   may use and says how many are on, and the chip picks the model. One `+`

@@ -717,13 +717,15 @@ export function createConfigSource(opts: ConfigOptions = {}) {
     dataDir: (): string => dirname(file || CONFIG_FILE),
     /**
      * A served MCP server's stored secret (mcp_serve.ts), generated on first
-     * use and kept in the secrets file, so it survives restarts.
+     * use and kept in the secrets file, so it survives restarts. Without
+     * `create` (a connection test) a new one is made up and not kept.
      */
-    mcpSecret: (server: string, name: string): string => {
+    mcpSecret: (server: string, name: string, { create = true }: { create?: boolean } = {}): string => {
       const secrets = readSecrets();
       const stored = secrets.mcp?.[server]?.[name];
       if (stored) return stored;
       const value = randomBytes(32).toString('hex');
+      if (!create) return value;
       writeSecrets({ ...secrets, mcp: { ...(secrets.mcp || {}), [server]: { ...(secrets.mcp?.[server] || {}), [name]: value } } });
       return value;
     },

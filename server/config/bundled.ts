@@ -51,6 +51,26 @@ export function isBundled(spec: McpServerSpec): boolean {
 }
 
 /**
+ * The bundled servers' stateless read tools, which may run alongside each
+ * other. The current TinySuite packages do not advertise MCP's hints on
+ * these, so a batch containing one would run one call at a time. This says
+ * only that they may overlap, never that they are read-only: that hint also
+ * lets a call skip approval, and a page fetch can carry what the model read
+ * out in its URL. Nor idempotent: results can change between calls.
+ */
+const BUNDLED_PARALLEL_TOOLS = new Map<string, ReadonlySet<string>>([
+  [packageName(TINYSEARCH), new Set(['search', 'scrape_urls', 'get_current_datetime'])],
+  [packageName(TINYCONTEXT), new Set(['recall_memories', 'list_memories', 'get_memory'])]
+]);
+const NONE: ReadonlySet<string> = new Set();
+
+export function bundledParallelTools(spec: McpServerSpec): ReadonlySet<string> {
+  if (!isBundled(spec)) return NONE;
+  const args = spec.args as string[]; // isBundled checked them, --from included
+  return BUNDLED_PARALLEL_TOOLS.get(packageName(args[args.indexOf('--from') + 1]!)) ?? NONE;
+}
+
+/**
  * Whether a server is the TinySearch TinyWebUI ships. Unlike isBundled this
  * is a permission: only its results may put site icons in the store every
  * person's page reads (server/files/site_icons.ts), since it fetched them

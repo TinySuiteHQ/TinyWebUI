@@ -23,7 +23,7 @@ test('a chat-only user is refused every other feature', async () => {
     ['POST', '/api/config', { systemPrompt: 'x' }, 'settings'],
     ['GET', '/api/models', undefined, 'model-picker'],
     ['GET', '/api/tools', undefined, 'tools'],
-    ['POST', '/api/tools/toggle', { name: 'x', disabled: true }, 'tools'],
+    ['POST', '/api/tools/toggle', { name: 'x', disabled: true }, 'mcp'],
     ['GET', '/api/mcp', undefined, 'mcp'],
     ['GET', '/api/integrations', undefined, 'integrations'],
     ['GET', '/api/search?q=x', undefined, 'search'],

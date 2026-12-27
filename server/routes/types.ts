@@ -8,13 +8,13 @@ import type { Auth, SignedIn } from '../access/auth_gate.ts';
 import type { Feature } from '../access/policy.ts';
 import type { Store } from '../store/index.ts';
 import type { UserRole } from '../store/users.ts';
-import type { Config, ConfigSource, McpServers } from '../config/config.ts';
+import type { Config, ConfigSource, McpServers, McpServerSpec } from '../config/config.ts';
 import type { McpHub } from '../mcp.ts';
 import type { Retrieval } from '../retrieval/retrieval.ts';
 import type { Runs } from '../chat/runs.ts';
 import type { Scheduler } from '../automations/scheduler.ts';
 import type { ToolDef } from '../harness/types.ts';
-import type { ConfigReply, ProviderHealthReply, ToolsReply } from '../../shared/api.ts';
+import type { ConfigReply, McpTestReply, ProviderHealthReply, ToolsReply } from '../../shared/api.ts';
 
 export interface RouteContext<A extends Auth = Auth> {
   req: IncomingMessage;
@@ -64,8 +64,11 @@ export interface RouteDeps {
   hub(): McpHub;
   saveConfig(patch: Record<string, unknown>, by?: string): Config;
   refreshConfig(): void;
-  auditMcp(by: string, before: string): void;
-  swapHub(servers: McpServers): Promise<void>;
+  auditMcp(by: string, before: string, change?: { action: string; name: string }): void;
+  /** Follows a saved mcp.json, reconnecting what changed; `also` names servers to reconnect regardless. */
+  applyServers(servers: McpServers, also?: string[]): Promise<void>;
+  /** Connects a server on the side, says what it offers, and closes it again. */
+  testServer(name: string, spec: McpServerSpec, signal?: AbortSignal): Promise<McpTestReply>;
   multiUser(): boolean;
   /** The model a turn uses; `chat` is the chat it runs in, whose own model wins while the role still allows it. */
   modelFor(userId: string | null | undefined, role: UserRole | null | undefined, chat?: { model: string | null } | null): string;

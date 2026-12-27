@@ -17,6 +17,7 @@ import {
 } from '../../../../shared/assistant.ts';
 import type { AssistantDetailReply, AssistantToolsReply } from '../../../../shared/api.ts';
 import Modal from '../../ui/Modal.vue';
+import MultiPick from '../../ui/MultiPick.vue';
 import PersonaAvatar from './PersonaAvatar.vue';
 
 const props = defineProps<{ id: string | null }>();
@@ -29,6 +30,8 @@ const error = ref('');
 const original = ref<AssistantDetailReply | null>(null);
 const catalog = ref<{ id: string, name: string }[]>([]);
 const tools = ref<AssistantToolsReply>({ servers: [], builtins: [] });
+/** Whether that list could be read: until then nothing picked can be called missing. */
+const toolsRead = ref(false);
 const armed = ref(false);
 
 const builtin = computed(() => Boolean(original.value?.builtin));
@@ -128,6 +131,16 @@ const countOn = (server: string) => {
   if (!s) return 0;
   return form.picked.has(server) ? s.tools.length : s.tools.filter((t) => form.picked.has(t.name)).length;
 };
+// The servers it has something of, and anything picked that is not available to this person now.
+const serverOptions = computed(() => tools.value.servers.map((s) => ({ value: s.name, note: `${s.tools.length} ${s.tools.length === 1 ? 'tool' : 'tools'}` })));
+const pickedServers = computed(() => {
+  const known = new Set([...tools.value.servers.flatMap((s) => [s.name, ...s.tools.map((t) => t.name)]), ...tools.value.builtins.map((b) => b.name)]);
+  return [...tools.value.servers.map((s) => s.name).filter((n) => countOn(n) || serverOn(n)), ...[...form.picked].filter((n) => !known.has(n))];
+});
+function pickServers(next: string[]) {
+  for (const n of pickedServers.value) if (!next.includes(n)) toggleServer(n, false);
+  for (const n of next) if (!pickedServers.value.includes(n)) toggleServer(n, true);
+}
 function toggleBuiltin(name: string, on: boolean) { if (on) form.picked.add(name); else form.picked.delete(name); }
 
 /* ---------- picture ---------- */
@@ -164,7 +177,7 @@ onMounted(async () => {
   try {
     const [found, toolList, models] = await Promise.all([
       props.id ? assistants.detail(props.id) : Promise.resolve(null),
-      assistants.tools().catch(() => ({ servers: [], builtins: [] } as AssistantToolsReply)),
+      assistants.tools().then((t) => { toolsRead.value = true; return t; }).catch(() => ({ servers: [], builtins: [] } as AssistantToolsReply)),
       api.get<ModelsReply>('/api/models').catch(() => ({ models: [], catalog: false }))
     ]);
     tools.value = toolList;
@@ -290,9 +303,11 @@ async function exportIt() {
             <label class="choice"><input v-model="form.toolsAll" type="radio" :value="true"><span><b>Everything you can use</b><small>Including tools added later.</small></span></label>
             <label class="choice"><input v-model="form.toolsAll" type="radio" :value="false"><span><b>Only these</b><small>The basics (asking you, tasks, reading attachments) always stay.</small></span></label>
           </div>
+          <MultiPick v-if="!form.toolsAll" :model-value="pickedServers" :options="serverOptions" :disabled="!editable" :complete="toolsRead"
+                     label="MCP servers it can use" placeholder="Search servers…" missing="Not available to you right now" @update:model-value="pickServers" />
           <div v-if="!form.toolsAll" class="assistant-tools">
             <p v-if="!form.picked.size" class="field-hint">Nothing picked: it has only the basics.</p>
-            <details v-for="s in tools.servers" :key="s.name" class="assistant-server">
+            <details v-for="s in tools.servers.filter((x) => pickedServers.includes(x.name))" :key="s.name" class="assistant-server">
               <summary>
                 <input type="checkbox" :checked="serverOn(s.name)" :indeterminate.prop="!serverOn(s.name) && countOn(s.name) > 0"
                        :aria-label="`All of ${s.name}`" @click.stop @change="toggleServer(s.name, ($event.target as HTMLInputElement).checked)">

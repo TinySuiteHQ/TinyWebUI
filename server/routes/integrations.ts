@@ -33,6 +33,7 @@ import {
   parseManifest, publicView, viewUri, detailUri, actionArgs, shapeViewData, shapeDetail, ManifestError,
   type Manifest, type View
 } from '../management.ts';
+import { nameOf } from '../access/policy.ts';
 import type { McpHub } from '../mcp.ts';
 import type { Route, RouteContext, RouteDeps } from './types.ts';
 import type { ActionReply, AdminConnectorsReply, IntegrationServer, IntegrationsReply, OverseenServer } from '../../shared/api.ts';
@@ -53,7 +54,7 @@ const OVERSIGHT_SHARED = 'Shared by everyone here, so it keeps no data of this u
 /** A short, safe error text from a server: first line, bounded. */
 const serverMessage = (err: unknown) => String((err as Error)?.message || err).split('\n')[0].slice(0, 300);
 
-export function integrationsRoutes({ hub, multiUser, store }: Pick<RouteDeps, 'hub' | 'multiUser' | 'store'>): Route[] {
+export function integrationsRoutes({ config, hub, multiUser, store }: Pick<RouteDeps, 'config' | 'hub' | 'multiUser' | 'store'>): Route[] {
   const cache = new WeakMap<McpHub, Map<string, { at: number; manifest: Manifest }>>();
 
   const asFor = (auth: SignedIn, scope: 'shared' | 'user'): As =>
@@ -246,7 +247,7 @@ export function integrationsRoutes({ hub, multiUser, store }: Pick<RouteDeps, 'h
             return { ...row, reason: err instanceof ManifestError ? `invalid manifest: ${err.message}` : `the server did not answer: ${serverMessage(err)}` };
           }
         }));
-        return json(res, 200, { user: { id: user.id, name: user.name, email: user.email }, servers } satisfies AdminConnectorsReply);
+        return json(res, 200, { user: { id: user.id, name: nameOf(config(), user), email: user.email }, servers } satisfies AdminConnectorsReply);
       }) },
 
     { method: 'GET', path: /^\/api\/admin\/users\/([\w-]+)\/integrations\/([^/]+)\/views\/([^/]+)$/, feature: FEATURE.OVERSIGHT,

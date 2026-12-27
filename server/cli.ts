@@ -11,7 +11,7 @@ import { REASONING_REPLAY, LEGACY_TAGS, THINKING_CHOICES, THINKING_SEND } from '
 import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, THINKING_WORD, TOOL_APPROVALS, hasAccounts } from '../shared/settings.ts';
 import {
   validateConfig, fingerprint, featuresFor, modelsFor, resolveAccess, keyClass, passwordProblem,
-  FEATURES, BUILTIN_ROLES, ROLE_NAME, roleNames, STATUSES, FILE_ONLY, SECRET_KEYS, CUSTOMIZABLE
+  FEATURES, BUILTIN_ROLES, ROLE_NAME, roleNames, STATUSES, FILE_ONLY, SECRET_KEYS, CUSTOMIZABLE, MAX_DISPLAY_NAME, nameOf
 } from './access/policy.ts';
 import { Store, SCHEMA_VERSION, MigrationRequiredError } from './store/index.ts';
 import { serversIdentityProblems } from './access/mcp_identity.ts';
@@ -219,7 +219,7 @@ const commands: Record<string, Command> = {
       const users: Record<string, unknown>[] = rows.map((u) => {
         seen.add(u.external_id);
         return {
-          externalId: u.external_id, email: u.email, name: u.name, role: u.role, status: u.status,
+          externalId: u.external_id, email: u.email, name: nameOf(cfg, u), role: u.role, status: u.status,
           chats: u.chat_count, lastLoginAt: u.last_login_at ? new Date(u.last_login_at).toISOString() : null,
           pinned: access.bootstrapAdmins.includes(u.external_id as string) ? 'bootstrapAdmins' : access.users[u.external_id as string] || null
         };
@@ -710,6 +710,10 @@ export function configSchema() {
           type: 'object', additionalProperties: false,
           properties: { role: { type: 'string', description: 'admin, user, or a role in access.roles' }, status: { enum: STATUSES } }
         }
+      },
+      displayNames: {
+        type: 'object', additionalProperties: { type: 'string', minLength: 1, maxLength: MAX_DISPLAY_NAME },
+        description: 'What people are shown as, by email. Cosmetic: sign-in and access never read it. Wins over the name set under Account or sent by the sign-in provider.'
       }
     }
   };

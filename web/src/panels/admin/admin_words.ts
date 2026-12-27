@@ -29,7 +29,7 @@ export const FEATURE_INFO: Record<string, [string, string]> = {
   [FEATURE.SEARCH]: ['Search', 'Search their past chats'],
   [FEATURE.FOLDERS]: ['Folders', 'Sort chats into folders'],
   [FEATURE.MODEL_PICKER]: ['Pick a model', 'Choose among the models allowed below'],
-  [FEATURE.TOOLS]: ['Tools menu', 'Turn tools on and off from the composer'],
+  [FEATURE.TOOLS]: ['Tools menu', 'Choose which tools each of their chats uses, from the composer'],
   [FEATURE.AUTOMATIONS]: ['Automations', 'Schedule prompts that run on their own'],
   [FEATURE.STATISTICS]: ['Usage', 'See their own usage and cost'],
   [FEATURE.INTEGRATIONS]: ['MCP pages', 'Use the management pages MCP servers offer: their own data in connected services'],

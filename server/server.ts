@@ -5,7 +5,7 @@ import { watch, existsSync, type FSWatcher } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { dirname } from 'node:path';
 
-import { createConfigSource, LockedError, ConfigError, configProblems, redactSecrets, type Config, type ConfigOptions, type ConfigSource, type McpServers } from './config/config.ts';
+import { createConfigSource, LockedError, ConfigError, configProblems, redactSecrets, type Config, type ConfigOptions, type ConfigSource, type McpServers, type McpServerSpec } from './config/config.ts';
 import { syncDeclared, themeFileProblems } from './config/declared.ts';
 import { ProviderWatch, PROVIDER_WATCH_INTERVAL_MS } from './config/provider_watch.ts';
 import { McpHub, missingCommand, type Principal } from './mcp.ts';
@@ -24,6 +24,8 @@ import { documentToolDef, callReadDocument } from './tools/document_tool.ts';
 import { askToolDef, callAskUser } from './tools/ask_tool.ts';
 import { chatSearchToolDef, callSearchChats } from './tools/chat_search_tool.ts';
 import { taskToolDef, callManageTasks } from './tools/task_tool.ts';
+import { testServer } from './mcp_test.ts';
+import { serversIn, withServers } from './config/mcp_edit.ts';
 import { mcpToolDef, callManageMcp, MANAGE_MCP, type McpEditor } from './tools/mcp_tool.ts';
 import { automationToolDef, manageAutomation } from './automations/automation.ts';
 import { createFileToolDef, callCreateFile, generateImageToolDef, callGenerateImage, generateImage, GENERATE_IMAGE } from './tools/output_tool.ts';
@@ -42,7 +44,7 @@ import type { RetrievalMode } from './config/config.ts';
 import type { UserRole } from './store/users.ts';
 import type { ToolDef } from './harness/types.ts';
 import type { Route, RouteDeps, ToolsView } from './routes/types.ts';
-import type { ConfigReply, ProviderHealthReply } from '../shared/api.ts';
+import type { ConfigReply, McpTestReply, ProviderHealthReply } from '../shared/api.ts';
 import { authRoutes } from './routes/auth.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { mcpRoutes } from './routes/mcp.ts';
@@ -87,7 +89,8 @@ export interface App {
   toolsView(): ToolsView;
   providerHealth(): ProviderHealthReply;
   configFor(auth: Auth): ConfigReply;
-  swapHub(servers: McpServers): Promise<void>;
+  applyServers(servers: McpServers, also?: string[]): Promise<void>;
+  testServer(name: string, spec: McpServerSpec, signal?: AbortSignal): Promise<McpTestReply>;
   onRunIdle(chatId: string): void;
 }
 
@@ -128,7 +131,8 @@ function routeTable(app: App, setupCodeRequired = () => false): Route[] {
     source: app.source, version: app.version,
     config: () => app.cfg, hub: () => app.hub,
     saveConfig: (patch, by) => app.saveConfig(patch, by), refreshConfig: () => app.refreshConfig(),
-    auditMcp: (by, before) => app.auditMcp(by, before), swapHub: (servers) => app.swapHub(servers),
+    auditMcp: (by, before, change) => app.auditMcp(by, before, change), applyServers: (servers, also) => app.applyServers(servers, also),
+    testServer: (name, spec, signal) => app.testServer(name, spec, signal),
     multiUser: () => app.multiUser(), modelFor: (userId, role, chat) => app.modelFor(userId, role, chat),
     instructionsFor: (userId) => app.instructionsFor(userId),
     toolsFor: (features) => app.toolsFor(features), toolsView: () => app.toolsView(),
@@ -235,14 +239,12 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
     mcpEdit: {
       locked: () => source.mcpLocked,
       servers() {
-        let parsed;
-        try { parsed = JSON.parse(source.readMcpFile()); }
-        catch (err) { throw new Error(`mcp.json is not valid JSON (${err.message}); ask the user to fix it before anything is changed`); }
-        return structuredClone(parsed.mcpServers || parsed);
+        try { return serversIn(source.readMcpFile()); }
+        catch (err) { throw new Error(`${err.message}; ask the user to fix it before anything is changed`); }
       },
       save(servers, { by, change }) {
         const before = fingerprint(app.cfg, source.loadMcpServers());
-        source.saveMcpFile(JSON.stringify({ mcpServers: servers }, null, 2));
+        source.saveMcpFile(withServers(source.readMcpFile(), servers));
         app.auditMcp(by, before, change);
         // Noted now so the file watcher takes this write for our own. The
         // reconnect waits for the reply to finish (onRunIdle): swapping now
@@ -329,29 +331,33 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
       if (auth.features.has(FEATURE.SETTINGS) && auth.isAdmin) return pub;
       // The same fields less the admin-only ones: a subset of a ConfigReply, whose fields are all optional.
       const out = Object.fromEntries(Object.entries(pub).filter(([k]) => !ADMIN_ONLY_FIELDS.test(k) && !SECRET_KEYS.has(k))) as Partial<typeof pub>;
+      // Everyone's email is in there; a person's own name reaches them through /api/auth/me.
+      if (out.access?.displayNames) out.access = { ...out.access, displayNames: undefined };
       // Allowed to edit settings, but not to see where the deployment's keys point.
       if (auth.features.has(FEATURE.SETTINGS)) return out;
       return { ...out, readOnly: true };
     },
 
-    /** Replaces the hub wholesale: the old one's child processes are shut
-     * down after the new one is up, so a rename cannot leave an orphan. */
-    swapHub(servers) {
+    /**
+     * Follows a changed mcp.json: the hub reconnects the servers that changed
+     * and leaves the rest alone. `also` names some to reconnect regardless.
+     */
+    applyServers(servers, also = []) {
       // Recorded now, not once connected: the file watcher fires 300 ms after
       // our own save, and a slow connect would make that echo look like an
-      // outside edit and start a second swap.
+      // outside edit and start a second round.
       mcpText = source.readMcpFile();
-      // One swap at a time: two in flight would both close the same old hub
-      // and leave the first new one, and its child processes, running.
-      const run = swapping.then(async () => {
-        if (stopping) return;
-        const old = app.hub;
-        app.hub = await connectHub(servers);
-        await old.close();
+      // One at a time, so that two edits in a row land in the order they were made.
+      const run = updating.then(async () => {
+        if (!stopping) await app.hub.update(servers, also);
       });
-      swapping = run.catch(() => {});
+      updating = run.catch(() => {});
       return run;
     },
+
+    testServer: (name, spec, signal) => testServer(name, spec, {
+      dataDir: source.dataDir(), secret: (server, key) => source.mcpSecret(server, key, { create: false }), signal
+    }),
 
     onRunIdle: (chatId: string) => {
       app.scheduler.drain(chatId);
@@ -359,7 +365,7 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
       // reuse what it saved: someone may have edited it since.
       if (mcpDirty) {
         mcpDirty = false;
-        app.swapHub(source.loadMcpServers()).catch((err) => log.error(`mcp reconnect failed: ${err.message}`));
+        app.applyServers(source.loadMcpServers()).catch((err) => log.error(`mcp reconnect failed: ${err.message}`));
       }
     }
   } satisfies Partial<App> as App;
@@ -453,8 +459,8 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
   let mcpText = source.readMcpFile();
   // Set when manage_mcp has saved mcp.json and the hub still has to follow.
   let mcpDirty = false;
-  // The hub swap in progress, if any, and whether shutdown has begun.
-  let swapping = Promise.resolve();
+  // The hub's update in progress, if any, and whether shutdown has begun.
+  let updating = Promise.resolve();
   let stopping = false;
   const serversOf = (text: string): McpServers => { try { const p = JSON.parse(text); return p.mcpServers || p; } catch { return {}; } };
 
@@ -585,7 +591,7 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
     forgetContextWindows();
     if (externalIdentity(next.authMode)) applyAccessPolicy(store, next);
     followDeclared();
-    if (mcpChanged) await app.swapHub(servers);
+    if (mcpChanged) await app.applyServers(servers);
     scheduler.arm();
     log.info(`reloaded (${reason}): policy ${after}`);
     audit('config.reloaded', { reason, before, after, mcpChanged });
@@ -640,11 +646,11 @@ export async function start({ port = 7777, host = '127.0.0.1', providerWatch: wa
     clearTimeout(reloadTimer);
     for (const w of watchers) w.close();
     process.off('SIGHUP', onHup);
-    // A swap still connecting would otherwise finish after this and leave
+    // An update still connecting would otherwise finish after this and leave
     // its servers running.
     stopping = true;
     await providerWatch?.stop();
-    await swapping;
+    await updating;
     await app.hub.close();
     await Promise.allSettled([...retrieval.pending.values()]);
     embedder?.close?.();

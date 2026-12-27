@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * Account: what is only this person's. Their own instructions (when an admin
- * lets people set them) and their password (local accounts only). Each saves
- * on its own; neither is part of the shared settings draft.
+ * Account: what is only this person's. Their display name and password (local
+ * accounts only), and their own instructions (when an admin lets people set
+ * them). Each saves on its own; none is part of the shared settings draft.
  */
 import { useConfirmation } from '../../stores/confirmation.ts';
 import { computed, ref } from 'vue';
@@ -16,6 +16,34 @@ const session = useSession();
 
 const canInstruct = computed(() => Boolean(session.me.customize?.includes('instructions')));
 const ownPassword = computed(() => Boolean(session.me.hasPassword));
+
+/* ---------- display name ---------- */
+
+const displayName = ref('');
+const savedName = ref('');
+const nameMsg = ref('');
+const nameBusy = ref(false);
+const nameDirty = computed(() => displayName.value.trim() !== savedName.value);
+const nameLocked = computed(() => Boolean(session.me.nameFromConfig));
+// Against the name on the account, not the one filled in from the email: that one can be kept too.
+const canSaveName = computed(() => Boolean(displayName.value.trim()) && displayName.value.trim() !== (session.me.user?.name || ''));
+
+function loadName() {
+  savedName.value = session.displayName;
+  displayName.value = savedName.value;
+  nameMsg.value = '';
+}
+
+async function saveName() {
+  nameBusy.value = true;
+  nameMsg.value = '';
+  try {
+    await api.post<void>('/api/me/name', { name: displayName.value.trim() });
+    await session.loadAccess();
+    loadName();
+    nameMsg.value = 'saved';
+  } catch (err) { nameMsg.value = err.message; } finally { nameBusy.value = false; }
+}
 
 /* ---------- instructions ---------- */
 
@@ -42,9 +70,13 @@ async function saveInstructions() {
 }
 
 async function canClose() {
-  if (!dirty.value) return true;
-  if (!await useConfirmation().ask({ title: 'Discard unsaved instructions?', label: 'Discard changes' })) return false;
-  loadInstructions();
+  const unsaved: string[] = [];
+  if (nameDirty.value) unsaved.push('display name');
+  if (dirty.value) unsaved.push('instructions');
+  if (!unsaved.length) return true;
+  if (!await useConfirmation().ask({ title: `Discard your unsaved ${unsaved.join(' and ')}?`, label: 'Discard changes' })) return false;
+  loadName();
+  if (dirty.value) loadInstructions();
   return true;
 }
 
@@ -68,7 +100,7 @@ async function changePassword() {
 }
 
 const { isOpen } = usePanel(PANEL.ACCOUNT, {
-  onOpen: () => { msg.value = ''; pwMsg.value = ''; loadInstructions(); },
+  onOpen: () => { msg.value = ''; pwMsg.value = ''; loadName(); loadInstructions(); },
   onClose: ({ swapping }) => { if (!swapping) useChat().focusTick++; },
   canClose
 });
@@ -78,6 +110,17 @@ const { isOpen } = usePanel(PANEL.ACCOUNT, {
   <section :id="PANEL.ACCOUNT" class="set-panel" :class="{ open: isOpen }" aria-label="Account">
     <div class="panel-head"><h2>Account</h2></div>
     <div class="settings-content">
+      <!-- Local accounts only; a gateway or OIDC account gets its name from there. -->
+      <form v-if="ownPassword" class="set-group mine" @submit.prevent="saveName">
+        <header><h3>Display name</h3><p>Only what you are shown as. You still sign in with your email.</p></header>
+        <div class="set-grid">
+          <div><label for="displayName">Display name</label>
+            <input id="displayName" v-model="displayName" type="text" autocomplete="nickname" maxlength="60" required :disabled="nameLocked">
+            <small v-if="nameLocked">Set in the config file.</small></div>
+        </div>
+        <div v-if="!nameLocked" class="pw-actions"><button class="primary" type="submit" :disabled="nameBusy || !canSaveName">Save display name</button>
+          <span class="pw-msg" :class="{ ok: nameMsg === 'saved' }" role="status">{{ nameMsg }}</span></div>
+      </form>
       <form v-if="canInstruct" class="set-group mine" @submit.prevent="saveInstructions">
         <header><h3>Personal instructions</h3><p>Applied to your chats after the system prompt.</p></header>
         <textarea v-model="instructions" rows="5" maxlength="4000" aria-label="My instructions" />
