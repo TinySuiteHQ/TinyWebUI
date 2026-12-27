@@ -10,7 +10,7 @@ import { logger } from './log.ts';
 import { expandRefs } from './config/refs.ts';
 // Types only from config.ts: loading it here would fix its file paths before a caller sets them.
 import type { McpServerSpec, McpServers } from './config/config.ts';
-import { bundledReadOnlyTools, isBundled, isBundledSearch, withCurrentFloor } from './config/bundled.ts';
+import { bundledParallelTools, isBundled, isBundledSearch, withCurrentFloor } from './config/bundled.ts';
 import type { ToolDef } from './harness/types.ts';
 import type { ToolArgs, ToolContext, ToolHandler } from './tools/types.ts';
 import type { McpServerStatus } from '../shared/api.ts';
@@ -412,7 +412,7 @@ export class McpHub {
     this.errors = this.errors.filter((e) => !e.startsWith(`${name}: `));
     const gone = new Set([...this.routes].filter(([, route]) => route.server === name).map(([flat]) => flat));
     this.tools = this.tools.filter((t) => !gone.has(t.function.name));
-    for (const flat of gone) { this.routes.delete(flat); this.readOnly.delete(flat); this.idempotent.delete(flat); }
+    for (const flat of gone) { this.routes.delete(flat); this.readOnly.delete(flat); this.idempotent.delete(flat); this.modes.delete(flat); }
     for (const [opening, server] of this.opening) if (server === name) quietClose(Promise.resolve(opening));
     for (const entry of pool?.values() ?? []) quietClose(entry.client);
     try { await client?.close(); } catch { /* already gone */ }
@@ -483,16 +483,15 @@ export class McpHub {
       quietClose(Promise.resolve(client));
       throw err;
     }
-    const bundledReads = bundledReadOnlyTools(spec);
+    const parallel = bundledParallelTools(spec);
     for (const t of tools.sort((a, b) => a.name.localeCompare(b.name))) {
       if (isHidden(spec, t.name)) continue;
       const flat = uniqueName(`${name}${SEP}${t.name}`, this.routes, RESERVED);
       this.routes.set(flat, { server: name, tool: t.name });
+      if (parallel.has(t.name)) this.modes.set(flat, 'parallel');
+      if (t.annotations?.readOnlyHint) this.readOnly.set(flat, true);
       // Both hints, not just readOnly: a read-only tool can still return
       // something new each time (a clock, a browser snapshot, a queue).
-      const bundledRead = bundledReads.has(t.name);
-      if (bundledRead || t.annotations?.readOnlyHint) this.readOnly.set(flat, true);
-      if (bundledRead) this.modes.set(flat, 'parallel');
       if (t.annotations?.readOnlyHint && t.annotations?.idempotentHint) this.idempotent.add(flat);
       this.tools.push({
         type: 'function',

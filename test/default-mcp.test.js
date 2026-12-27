@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createConfigSource } from '../server/config/config.ts';
-import { bundledReadOnlyTools, isBundled, withCurrentFloor } from '../server/config/bundled.ts';
+import { bundledParallelTools, isBundled, withCurrentFloor } from '../server/config/bundled.ts';
 import { McpHub } from '../server/mcp.ts';
+import { approvalFor } from '../server/config/approval.ts';
 import { serversIdentityProblems } from '../server/access/mcp_identity.ts';
 import { serveProblems } from '../server/mcp_serve.ts';
 
@@ -105,16 +106,16 @@ test('the MCP page lists TinySuite servers as bundled, by package, not by name',
 
 test('the bundled servers\' stateless read tools run alongside each other', () => {
   const uvxFrom = (from) => ({ command: 'uvx', args: ['--python', '3.12', '--from', from, 'tinysearch'] });
-  assert.deepEqual([...bundledReadOnlyTools(uvxFrom('tinysuite-search[server]'))].sort(),
+  assert.deepEqual([...bundledParallelTools(uvxFrom('tinysuite-search[server]'))].sort(),
     ['get_current_datetime', 'scrape_urls', 'search']);
-  assert.deepEqual([...bundledReadOnlyTools(uvxFrom('tinysuite-context[server]'))].sort(),
+  assert.deepEqual([...bundledParallelTools(uvxFrom('tinysuite-context[server]'))].sort(),
     ['get_memory', 'list_memories', 'recall_memories']);
-  assert.ok(!bundledReadOnlyTools(uvxFrom('tinysuite-search[server]')).has('browser_act'), 'stateful browser calls stay sequential');
-  assert.equal(bundledReadOnlyTools({ command: 'node', args: ['server.js'] }).size, 0, 'only the servers we ship get the hint');
-  assert.equal(bundledReadOnlyTools(uvxFrom('tinysearch-fork[server]')).size, 0, 'a different package does not');
+  assert.ok(!bundledParallelTools(uvxFrom('tinysuite-search[server]')).has('browser_act'), 'stateful browser calls stay sequential');
+  assert.equal(bundledParallelTools({ command: 'node', args: ['server.js'] }).size, 0, 'only the servers we ship get the hint');
+  assert.equal(bundledParallelTools(uvxFrom('tinysearch-fork[server]')).size, 0, 'a different package does not');
 });
 
-test('the hub applies those hints when it attaches a bundled server', async () => {
+test('the hub runs them in parallel, still asks before each, and forgets them with the server', async () => {
   const spec = { command: 'uvx', args: ['--python', '3.12', '--from', 'tinysuite-search[server]', 'tinysearch'] };
   const hub = new McpHub({ tinysearch: spec });
   const client = {
@@ -127,12 +128,18 @@ test('the hub applies those hints when it attaches a bundled server', async () =
   hub.clients.set('tinysearch', client);
   hub.open = async () => client;
   hub.discoverManagement = async () => {};
-  await hub.attach('tinysearch', spec);
+  await hub.attach('tinysearch', hub.servers.tinysearch); // the hub's own copy: any other counts as an outdated config
   assert.equal(hub.executionMode('tinysearch__search'), 'parallel');
   assert.equal(hub.executionMode('tinysearch__scrape_urls'), 'parallel');
-  assert.equal(hub.isReadOnly('tinysearch__search'), true);
+  for (const name of ['tinysearch__search', 'tinysearch__scrape_urls']) {
+    assert.equal(approvalFor({ toolApproval: 'writes' }, hub, name, {}), 'ask', `${name} still waits for approval`);
+  }
   assert.equal(hub.isIdempotent('tinysearch__search'), false, 'search results can change');
   assert.equal(hub.executionMode('tinysearch__browser_act'), 'sequential');
+
+  // Something else put under the same name does not inherit it.
+  await hub.detach('tinysearch');
+  assert.equal(hub.executionMode('tinysearch__search'), 'sequential');
 });
 
 // An mcp.json from an older TinyWebUI still launches what this one needs.
