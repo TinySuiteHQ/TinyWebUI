@@ -1436,6 +1436,15 @@
               }
             }
           }
+        },
+        "displayNames": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "description": "What people are shown as, by email. Cosmetic: sign-in and access never read it. Wins over the name set under Account or sent by the sign-in provider."
         }
       }
     }

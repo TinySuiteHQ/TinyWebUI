@@ -323,9 +323,11 @@ not part of `npm test`; run it before shipping a change to the page.
   one); the list; and at the foot the pages about your own things, Files and
   MCP, over your account (settings, log out). When Assistants, Files and MCP
   were rows in one nav, two of them could look selected at once. The account
-  row names the person by username, or the email's local part when there is
-  none, never the whole address; local accounts can change the username under
-  Account, while gateway and OIDC names stay with the provider.
+  row names the person by display name, or the email's local part when there
+  is none; its menu says the whole address. A display name decides nothing.
+  The files' (`access.displayNames`, by email) wins and locks the field under
+  Account; without one it is the person's own (local accounts) or the
+  provider's (gateway, OIDC), which the files never overwrite.
 - **One control per job in the composer:** the paperclip attaches (files,
   images, a photo, files from earlier chats), Tools switches what the model
   may use and says how many are on, and the chip picks the model. One `+`

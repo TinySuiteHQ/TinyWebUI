@@ -143,7 +143,7 @@ test('a person changes their own password: current one first, same rule, other s
   assert.equal((await login('friend@example.com', 'brand new password')).status, 200);
 });
 
-test('a local user sets the username shown instead of their email', async () => {
+test('a local user sets the display name shown instead of their email', async () => {
   const here = (await login('friend@example.com', 'brand new password')).cookie;
   const me = (await call('/api/auth/me', { cookie: here })).data;
   assert.equal(me.user.name, null);

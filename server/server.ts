@@ -318,6 +318,8 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       if (auth.features.has(FEATURE.SETTINGS) && auth.isAdmin) return pub;
       // The same fields less the admin-only ones: a subset of a ConfigReply, whose fields are all optional.
       const out = Object.fromEntries(Object.entries(pub).filter(([k]) => !ADMIN_ONLY_FIELDS.test(k) && !SECRET_KEYS.has(k))) as Partial<typeof pub>;
+      // Everyone's email is in there; a person's own name reaches them through /api/auth/me.
+      if (out.access?.displayNames) out.access = { ...out.access, displayNames: undefined };
       // Allowed to edit settings, but not to see where the deployment's keys point.
       if (auth.features.has(FEATURE.SETTINGS)) return out;
       return { ...out, readOnly: true };

@@ -4,6 +4,7 @@ import { ROLE_MODEL_SETTINGS, ROLE_SETTINGS, TOOL_APPROVALS, type RoleModelSetti
 import type { UserRole, UserStatus } from '../store/users.ts';
 import { hasAccounts } from '../../shared/settings.ts';
 import { oidcProblems } from './oidc_config.ts';
+import { normalizeEmail, validEmail } from './email.ts';
 
 /**
  * Access policy: who can use which parts of TinyWebUI, declared in files.
@@ -19,7 +20,8 @@ import { oidcProblems } from './oidc_config.ts';
  *              // settings: what this role's people get over the global and per-model values
  *              // (systemPrompt replaces the prompt, model is their default, ...; see ROLE_SETTINGS)
  *              // modelSettings: { '<model id>': { ... } }: the same for one model, over settings (ROLE_MODEL_SETTINGS)
- *     users: { '<gateway user id>': { role?, status? } }  // admin decisions, written back
+ *     users: { '<gateway user id>': { role?, status? } },  // admin decisions, written back
+ *     displayNames: { '<email>': 'Anna' }           // what people are shown as; decides nothing
  *   }
  *
  * Everything here is pure: no I/O, so the server, the reload path and the CLI
@@ -29,6 +31,9 @@ import { oidcProblems } from './oidc_config.ts';
 /** Every feature a role can be granted. Each maps to UI and API routes. */
 export type Feature = (typeof FEATURE)[keyof typeof FEATURE];
 export const FEATURES: Feature[] = Object.values(FEATURE);
+
+/** The longest a display name may be. */
+export const MAX_DISPLAY_NAME = 60;
 
 /** What a signed-in user may personalise (access.customize). Model choice is the model-picker feature's. */
 export const CUSTOMIZABLE = ['theme', 'instructions'];
@@ -69,6 +74,8 @@ export interface AccessConfig {
   customize?: string[];
   roles?: Record<string, RoleSpec>;
   users?: Record<string, UserPin>;
+  /** What people are shown as, by email. Cosmetic: nothing about access reads it. */
+  displayNames?: Record<string, string>;
 }
 
 /** The part of the config this module reads. */
@@ -108,16 +115,47 @@ export const SECRET_KEYS = new Set(['apiKey', 'authPassword', 'sessionSecret', '
 /**
  * Merges the file's and the code's `access` blocks. Code wins per field;
  * `users` merges per user, code winning, so admin write-back to the file can
- * never override a user pinned in code.
+ * never override a user pinned in code. `displayNames` merges per email.
  */
 export function mergeAccess(fileAccess: unknown = {}, codeAccess: unknown = {}): AccessConfig {
   const f: AccessConfig = fileAccess && typeof fileAccess === 'object' ? fileAccess : {};
   const c: AccessConfig = codeAccess && typeof codeAccess === 'object' ? codeAccess : {};
   return {
     ...f, ...c,
-    users: { ...(f.users || {}), ...(c.users || {}) }
+    users: { ...(f.users || {}), ...(c.users || {}) },
+    ...mergeNames(f.displayNames, c.displayNames)
   };
 }
+
+/** One entry per email, however each file spells it. A block that is no object is passed on for validation to name. */
+function mergeNames(file: unknown, code: unknown): Pick<AccessConfig, 'displayNames'> {
+  const given = [file, code].filter((names) => names !== undefined);
+  if (!given.length) return {};
+  const bad = given.find((names) => !names || typeof names !== 'object' || Array.isArray(names));
+  if (bad !== undefined) return { displayNames: bad as AccessConfig['displayNames'] };
+  return { displayNames: Object.fromEntries(given.flatMap((names) =>
+    Object.entries(names as Record<string, string>).map(([email, name]) => [normalizeEmail(email), name]))) };
+}
+
+/** What is wrong with a display name, or null. One rule for the Account page and the files. */
+export function displayNameProblem(name: unknown): string | null {
+  if (typeof name !== 'string' || !name.trim()) return 'display name cannot be blank';
+  if (name.trim().length > MAX_DISPLAY_NAME) return `display name must be at most ${MAX_DISPLAY_NAME} characters`;
+  if (/[\u0000-\u001f\u007f]/.test(name.trim())) return 'display name cannot contain control characters';
+  return null;
+}
+
+/** The display name the files give this email, or null. */
+export function declaredName(cfg: PolicyConfig, email: string | null | undefined): string | null {
+  const names = cfg.access?.displayNames;
+  if (!email || !names) return null;
+  const key = Object.keys(names).find((k) => normalizeEmail(k) === normalizeEmail(email));
+  return key === undefined ? null : names[key].trim();
+}
+
+/** What someone is shown as: the files' name, else their own or their provider's. The stored one is never overwritten. */
+export const nameOf = (cfg: PolicyConfig, user: { email: string | null; name: string | null }): string | null =>
+  declaredName(cfg, user.email) ?? user.name ?? null;
 
 /** The effective policy, with defaults filled in, for a loaded config. */
 export function resolveAccess(cfg: PolicyConfig) {
@@ -274,7 +312,7 @@ export function validateConfig(cfg: Record<string, any>, { env = process.env } =
   const a: Record<string, any> | undefined = cfg.access;
   if (a !== undefined) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) return [...errors, 'access must be an object'];
-    const known = new Set(['bootstrapAdmins', 'newUsers', 'allowRequests', 'roles', 'users', 'customize']);
+    const known = new Set(['bootstrapAdmins', 'newUsers', 'allowRequests', 'roles', 'users', 'customize', 'displayNames']);
     for (const k of Object.keys(a)) if (!known.has(k)) errors.push(`access.${k} is not a known setting`);
     if (a.bootstrapAdmins !== undefined && !(Array.isArray(a.bootstrapAdmins) && a.bootstrapAdmins.every((x) => typeof x === 'string' && x))) {
       errors.push('access.bootstrapAdmins must be a list of gateway user ids');
@@ -309,6 +347,13 @@ export function validateConfig(cfg: Record<string, any>, { env = process.env } =
       }
       if (spec.models !== undefined && spec.models !== '*' && !(Array.isArray(spec.models) && spec.models.every((m: unknown) => typeof m === 'string' && m))) {
         errors.push(`access.roles.${role}.models must be '*' or a list of model ids (catalog ids when models is set)`);
+      }
+    }
+    if (a.displayNames !== undefined) {
+      if (!a.displayNames || typeof a.displayNames !== 'object' || Array.isArray(a.displayNames)) errors.push('access.displayNames must be an object of email: name');
+      else for (const [email, name] of Object.entries(a.displayNames)) {
+        const problem = validEmail(normalizeEmail(email)) ? displayNameProblem(name) : 'the key must be an email address';
+        if (problem) errors.push(`access.displayNames["${email}"]: ${problem}`);
       }
     }
     const defined = [...new Set([...BUILTIN_ROLES, ...Object.keys(roles).filter((r) => ROLE_NAME.test(r))])];

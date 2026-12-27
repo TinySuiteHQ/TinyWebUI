@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Account: what is only this person's. Their username and password (local
+ * Account: what is only this person's. Their display name and password (local
  * accounts only), and their own instructions (when an admin lets people set
  * them). Each saves on its own; none is part of the shared settings draft.
  */
@@ -17,27 +17,30 @@ const session = useSession();
 const canInstruct = computed(() => Boolean(session.me.customize?.includes('instructions')));
 const ownPassword = computed(() => Boolean(session.me.hasPassword));
 
-/* ---------- username ---------- */
+/* ---------- display name ---------- */
 
-const username = ref('');
-const savedUsername = ref('');
+const displayName = ref('');
+const savedName = ref('');
 const nameMsg = ref('');
 const nameBusy = ref(false);
-const nameDirty = computed(() => username.value.trim() !== savedUsername.value);
+const nameDirty = computed(() => displayName.value.trim() !== savedName.value);
+const nameLocked = computed(() => Boolean(session.me.nameFromConfig));
+// Against the name on the account, not the one filled in from the email: that one can be kept too.
+const canSaveName = computed(() => Boolean(displayName.value.trim()) && displayName.value.trim() !== (session.me.user?.name || ''));
 
-function loadUsername() {
-  savedUsername.value = session.displayName;
-  username.value = savedUsername.value;
+function loadName() {
+  savedName.value = session.displayName;
+  displayName.value = savedName.value;
   nameMsg.value = '';
 }
 
-async function saveUsername() {
+async function saveName() {
   nameBusy.value = true;
   nameMsg.value = '';
   try {
-    await api.post<void>('/api/me/name', { name: username.value.trim() });
+    await api.post<void>('/api/me/name', { name: displayName.value.trim() });
     await session.loadAccess();
-    loadUsername();
+    loadName();
     nameMsg.value = 'saved';
   } catch (err) { nameMsg.value = err.message; } finally { nameBusy.value = false; }
 }
@@ -68,10 +71,11 @@ async function saveInstructions() {
 
 async function canClose() {
   const unsaved: string[] = [];
-  if (nameDirty.value) unsaved.push('username');
+  if (nameDirty.value) unsaved.push('display name');
   if (dirty.value) unsaved.push('instructions');
   if (!unsaved.length) return true;
   if (!await useConfirmation().ask({ title: `Discard your unsaved ${unsaved.join(' and ')}?`, label: 'Discard changes' })) return false;
+  loadName();
   if (dirty.value) loadInstructions();
   return true;
 }
@@ -96,7 +100,7 @@ async function changePassword() {
 }
 
 const { isOpen } = usePanel(PANEL.ACCOUNT, {
-  onOpen: () => { msg.value = ''; pwMsg.value = ''; loadUsername(); loadInstructions(); },
+  onOpen: () => { msg.value = ''; pwMsg.value = ''; loadName(); loadInstructions(); },
   onClose: ({ swapping }) => { if (!swapping) useChat().focusTick++; },
   canClose
 });
@@ -107,13 +111,14 @@ const { isOpen } = usePanel(PANEL.ACCOUNT, {
     <div class="panel-head"><h2>Account</h2></div>
     <div class="settings-content">
       <!-- Local accounts only; a gateway or OIDC account gets its name from there. -->
-      <form v-if="ownPassword" class="set-group mine" @submit.prevent="saveUsername">
-        <header><h3>Username</h3><p>Shown in the sidebar and people lists. You still sign in with your email.</p></header>
+      <form v-if="ownPassword" class="set-group mine" @submit.prevent="saveName">
+        <header><h3>Display name</h3><p>Only what you are shown as. You still sign in with your email.</p></header>
         <div class="set-grid">
-          <div><label for="username">Username</label>
-            <input id="username" v-model="username" type="text" autocomplete="nickname" maxlength="60" required></div>
+          <div><label for="displayName">Display name</label>
+            <input id="displayName" v-model="displayName" type="text" autocomplete="nickname" maxlength="60" required :disabled="nameLocked">
+            <small v-if="nameLocked">Set in the config file.</small></div>
         </div>
-        <div class="pw-actions"><button class="primary" type="submit" :disabled="nameBusy || !nameDirty">Save username</button>
+        <div v-if="!nameLocked" class="pw-actions"><button class="primary" type="submit" :disabled="nameBusy || !canSaveName">Save display name</button>
           <span class="pw-msg" :class="{ ok: nameMsg === 'saved' }" role="status">{{ nameMsg }}</span></div>
       </form>
       <form v-if="canInstruct" class="set-group mine" @submit.prevent="saveInstructions">

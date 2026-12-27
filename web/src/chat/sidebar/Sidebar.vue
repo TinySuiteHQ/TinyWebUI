@@ -492,6 +492,10 @@ function rowKey(e: KeyboardEvent, go: () => void) {
         <Icon name="mcp" /><span>MCP</span>
       </button>
       <Popover v-if="accountOpen" ref="accountPop" side="left" class="account-menu" aria-label="Account">
+        <!-- The button shows a name; which account that is, only the email says. -->
+        <div v-if="user?.email" class="account-who">
+          <span class="account-who-sub">{{ user.email }}</span>
+        </div>
         <button v-if="hasSettings" id="openSettings" type="button" class="pop-item" role="menuitem" @click="openSettings">
           <Icon name="settings" /><span class="pop-name">Settings</span>
           <span v-if="admin.waiting" class="adm-badge" :title="`${admin.waiting} waiting for approval`">{{ admin.waiting }}</span>

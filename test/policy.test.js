@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  validateConfig, featuresFor, modelsFor, customizeFor, roleNames, isRole, resolveAccess, fingerprint, keyClass, mergeAccess
+  validateConfig, featuresFor, modelsFor, customizeFor, roleNames, isRole, resolveAccess, fingerprint, keyClass, mergeAccess, nameOf
 } from '../server/access/policy.ts';
 import { createConfigSource, LockedError } from '../server/config/config.ts';
 
@@ -33,6 +33,22 @@ test('every mistake is named', () => {
   assert.match(validateConfig({ authMode: 'local' }, { env: { TINYWEBUI_PASSWORD: 'legacy password' } }).join(), /no longer selects password login/);
   assert.deepEqual(validateConfig({ authMode: 'local' }, { env: {} }), []);
   assert.deepEqual(validateConfig({ authMode: 'multiuser' }), []);
+});
+
+test('display names are checked, merged per email, and win over the stored name', () => {
+  const names = (displayNames) => validateConfig(tier3({ displayNames })).join('\n');
+  assert.equal(names({ 'Anna@Example.com': 'Anna' }), '');
+  for (const bad of [{ anna: 'Anna' }, { 'a@example.com': ' ' }, { 'a@example.com': 'x'.repeat(61) }, { 'a@example.com': 7 }, ['Anna'], 'Anna', null]) {
+    assert.match(names(bad), /access\.displayNames/, JSON.stringify(bad));
+    assert.match(validateConfig(tier3(mergeAccess({ displayNames: bad }, {}))).join(), /access\.displayNames/, 'merging does not hide it');
+  }
+  const access = mergeAccess({ displayNames: { 'ANNA@example.com': 'File', 'bo@example.com': 'Bo' } }, { displayNames: { 'anna@example.com': 'Code' } });
+  assert.deepEqual(access.displayNames, { 'anna@example.com': 'Code', 'bo@example.com': 'Bo' });
+  const cfg = tier3(access);
+  assert.equal(nameOf(cfg, { email: 'anna@example.com', name: 'Own' }), 'Code');
+  assert.equal(nameOf(cfg, { email: 'cy@example.com', name: 'Own' }), 'Own');
+  assert.equal(nameOf(cfg, { email: null, name: null }), null);
+  assert.equal('displayNames' in mergeAccess({}, {}), false);
 });
 
 test('features and models resolve per role, with sensible defaults', () => {

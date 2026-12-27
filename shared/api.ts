@@ -50,6 +50,8 @@ export interface MeReply {
   /** The levels this model lets a person pick, and its default; null when it leaves thinking to the provider. */
   thinking: { default: ThinkingChoice, choices: ThinkingChoice[] } | null;
   user: { id: string, email: string | null, name: string | null, role: string, status: UserStatusView } | null;
+  /** Their display name is set in the config file (access.displayNames), so it is not changed here. */
+  nameFromConfig: boolean;
   /** A local account with a password of its own to change. */
   hasPassword: boolean;
   /** The one password rule, so every form can say it before the server has to. */

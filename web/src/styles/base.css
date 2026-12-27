@@ -2038,6 +2038,8 @@ button.side-tab:active:not(:disabled), button.side-new:active:not(:disabled) { t
 .account-btn .adm-badge { margin-left: auto; }
 .popover.account-menu { --pop-gap: .25rem; left: 0; right: 0; width: auto; }
 .account-menu .adm-badge { margin-left: auto; }
+.account-who { display: flex; flex-direction: column; padding: .375rem .5rem .5rem; min-width: 0; }
+.account-who-sub { color: var(--muted); font-size: var(--fs-meta); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pop-item:disabled { opacity: .5; cursor: not-allowed; }
 .pop-item:disabled:hover { background: none; }
 

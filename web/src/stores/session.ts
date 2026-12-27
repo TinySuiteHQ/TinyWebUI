@@ -27,7 +27,7 @@ export const useSession = defineStore('session', () => {
   const personal = computed(() => hasAccounts(me.value.authMode));
   /** False only when an admin switched images off for the current model. */
   const modelAcceptsImages = computed(() => me.value.modelImages !== false);
-  /** What the account row says: the chosen username, or the email's local part, never the whole address. */
+  /** What the account row says: the display name, or the email's local part, never the whole address. */
   const displayName = computed(() => me.value.user?.name || me.value.user?.email?.split('@')[0] || '');
   // Settings also opens for someone whose admin lets them customise their own
   // experience, and for anyone with a password of their own to change.
