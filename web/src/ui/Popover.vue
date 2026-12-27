@@ -22,6 +22,9 @@ const props = withDefaults(defineProps<{ side: 'left' | 'right', centred?: boole
 const el = ref<HTMLElement>();
 const SHEET = matchMedia('(max-width: 640px)');
 const sheet = ref(SHEET.matches);
+// Everything outside an open modal dialog is inert and drawn under it, so a
+// menu opened in one has to hold its sheet there.
+const host = [...document.querySelectorAll<HTMLElement>('dialog:modal')].at(-1) ?? document.body;
 let observer: MutationObserver | undefined;
 
 /** The part of the window the anchor can show a menu in: inside every ancestor that clips or scrolls. */
@@ -110,9 +113,10 @@ defineExpose({ el });
 </script>
 
 <template>
-  <!-- The sheet is fixed to the screen, so it lives under body: inside main or
-       the sidebar, both size containers, "fixed" would mean fixed to them. -->
-  <Teleport to="body" :disabled="!sheet">
+  <!-- The sheet is fixed to the screen, so it lives under body (or the open
+       dialog): inside main or the sidebar, both size containers, "fixed" would
+       mean fixed to them. -->
+  <Teleport :to="host" :disabled="!sheet">
     <div v-if="sheet" class="sheet-backdrop" aria-hidden="true" />
     <div ref="el" v-bind="$attrs" class="popover" :class="[`popover-${side}`, { sheet }]" role="menu">
       <slot />

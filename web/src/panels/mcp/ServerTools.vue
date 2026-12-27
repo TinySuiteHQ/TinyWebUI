@@ -16,7 +16,7 @@ defineProps<{ server: ToolsReply['servers'][number] }>();
 const config = useConfig();
 const session = useSession();
 const { toggleTool, setApproval, retry, toggleServer, defaultApproval } = useToolActions();
-const STATUS_LABEL: Record<string, string> = { ok: 'Connected', disabled: 'Off', error: 'Failed to connect' };
+const STATUS_LABEL: Record<string, string> = { ok: 'Connected', disabled: 'Disabled', error: 'Connection failed' };
 const installHref = (url: string) => (/^https:\/\//.test(url) ? url : '#');
 const checked = (e: Event) => (e.target as HTMLInputElement).checked;
 </script>
@@ -26,7 +26,7 @@ const checked = (e: Event) => (e.target as HTMLInputElement).checked;
     <div class="tool-group-h">
       <!-- The box is the switch (in use or not); the dot and its words say how that went. -->
       <label class="tgl" :title="server.status === 'disabled' ? 'Off: tick to connect again' : 'On: untick to disconnect this server'">
-        <input type="checkbox" :checked="server.status !== 'disabled'" :disabled="config.readOnly"
+        <input type="checkbox" :checked="server.status !== 'disabled'" :disabled="config.readOnly || config.mcp?.locked"
                :aria-label="`Use ${server.name}`" @change="toggleServer(server.name, !checked($event))">
       </label>
       <span class="dot" /><span class="name">{{ STATUS_LABEL[server.status] || server.status }}</span>

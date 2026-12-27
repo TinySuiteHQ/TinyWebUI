@@ -24,6 +24,8 @@ import { useSession } from './session.ts';
 import { useChats } from './chats.ts';
 import { useAttachments, stagedName } from './attachments.ts';
 import { useUi } from './ui.ts';
+import { useChatTools } from './tools.ts';
+import type { ToolPrefs } from '../../../shared/tool_prefs.ts';
 
 // 409 on a reply means another tab settled it first; its done event updates this one.
 const unless409 = (err: ApiError) => { if (err.status !== 409) throw err; };
@@ -301,6 +303,7 @@ export const useChat = defineStore('chat', () => {
     assistantId.value = null;
     replyTo.value = null;
     draftFolder.value = folder;
+    useChatTools().open(null);
     editing.value = null;
     useAttachments().reset();
     // Starting fresh is a clear signal that browsing is done; a lingering
@@ -361,6 +364,7 @@ export const useChat = defineStore('chat', () => {
     loading.value = null;
     leaveView();
     draftFolder.value = null;
+    useChatTools().open(found.id);
     // Built outside reactivity, then swapped in whole: replaying a long chat
     // through a proxy would cost far more than the swap.
     if (!resume) swapDraft(found.id);
@@ -450,6 +454,22 @@ export const useChat = defineStore('chat', () => {
     const shown = m.items[m.items.length - 1];
     const takeBack = () => { const at = m.items.indexOf(shown); if (at >= 0) m.items.splice(at, 1); };
 
+    // Nothing goes out while a switch in the Tools menu is not stored: the turn
+    // would have a tool the person just took away.
+    let tools: ToolPrefs | undefined;
+    const toolsReady = async () => {
+      let problem = '';
+      try { tools = await useChatTools().forSend(id); } catch (err) { problem = err.message; }
+      if (!problem && !ctrl.signal.aborted && viewCtrl === ctrl && model.value === m) return true;
+      takeBack();
+      restoreDraft(id, text);
+      if (reply && chatId.value === id) replyTo.value ??= reply;
+      if (problem) modelError(m, problem);
+      if (viewCtrl === ctrl) { viewCtrl = null; busy.value = false; }
+      return false;
+    };
+    if (!await toolsReady()) return undefined;
+
     uploading.value = staged.length > 0;
     const { docs, images, failed } = await attachments.commit(id, (message) => modelError(m, message), 'compose', ctrl.signal);
     if (viewCtrl === ctrl) uploading.value = false;
@@ -466,6 +486,8 @@ export const useChat = defineStore('chat', () => {
       if (viewCtrl === ctrl) { viewCtrl = null; busy.value = false; }
       return;
     }
+    // Asked again: an upload takes long enough to switch something meanwhile.
+    if (!await toolsReady()) { attachments.restore(id, staged); return undefined; }
     if (shown.kind === 'user') { shown.docs = docs; shown.images = images; }
 
     let outcome: Outcome | undefined;
@@ -477,7 +499,7 @@ export const useChat = defineStore('chat', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           chatId: id, message, documentIds: docs.map((d) => d.id), images, thinking: useSession().thinkingPick,
-          ...(folder ? { folder } : {}), ...(reply ? { replyTo: { seq: reply.seq, to: reply.to } } : {})
+          ...(folder ? { folder } : {}), ...(tools ? { tools } : {}), ...(reply ? { replyTo: { seq: reply.seq, to: reply.to } } : {})
         }),
         signal: ctrl.signal
       });
@@ -485,6 +507,7 @@ export const useChat = defineStore('chat', () => {
         const out = await res.json().catch(() => ({}));
         throw new Error(out.error || `status ${res.status}`);
       }
+      useChatTools().sent(id, tools);
       outcome = await consume(res, m);
       if (!outcome.lost) recoveries = 0;
       useChats().load();
@@ -544,6 +567,8 @@ export const useChat = defineStore('chat', () => {
   }
   async function postQueued(m: Model, kind: string, text: string): Promise<boolean | null> {
     try {
+      // It may become a turn of its own, so it waits for the Tools menu as a message does.
+      if (m.chat.id) await useChatTools().forSend(m.chat.id);
       const out = await api.post<ChatQueueReply>(`/api/chats/${m.chat.id}/queue`, { id: newId(), kind, message: text });
       m.queue = out.items;
     } catch (err) {
@@ -617,7 +642,7 @@ export const useChat = defineStore('chat', () => {
     if (busy.value || !id) return false;
     const origin = navigationVersion.value;
     const view = model.value;
-    try { await api.post<void>(`/api/chats/${id}/edit`, { ...payload, thinking: useSession().thinkingPick }); }
+    try { await useChatTools().forSend(id); await api.post<void>(`/api/chats/${id}/edit`, { ...payload, thinking: useSession().thinkingPick }); }
     catch (err) { modelError(view, err.message); return false; }
     if (navigationVersion.value === origin) await openChat(id, { url: false });
     else void useChats().load();
@@ -755,6 +780,8 @@ export const useChat = defineStore('chat', () => {
       }
       if (a.kind === 'retry') return await rewind(a.payload);
       if (a.kind === 'fork') {
+        // The copy starts with this chat's choices, so they have to be there first.
+        await useChatTools().forSend(id);
         const out = await api.post<ChatForkReply>(`${base}/fork`, { at: a.at, withFiles });
         await useChats().load();
         if (navigationVersion.value === origin) await openChat(out.chat.id);

@@ -15,7 +15,7 @@
 //   --state files      only states whose name contains this (repeatable)
 import assert from 'node:assert/strict';
 import { layoutProvider } from './provider.js';
-import { mkdtempSync, mkdirSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -121,10 +121,17 @@ async function startApp() {
   const dir = mkdtempSync(join(tmpdir(), 'tinywebui-layout-'));
   const dbPath = join(dir, 'chats.db');
   await seed(dbPath);
+  // In a file, not in code: only then does the MCP page offer to change them.
+  const mcpFile = join(dir, 'mcp.json');
+  writeFileSync(mcpFile, JSON.stringify({ mcpServers: {
+    toy: { command: process.execPath, args: [join(REPO, 'test-fixtures', 'toy-mcp-server.mjs')], env: { TOY_URL: 'https://toy.example', TOY_TOKEN: 'a-literal-secret' } },
+    'an-unreachable-server-with-a-long': { url: 'http://127.0.0.1:9/mcp', headers: { Authorization: 'Bearer literal' } },
+    resting: { url: 'https://example.test/mcp', disabled: true }
+  } }));
   const { start } = await import('../server/server.ts');
   const provider = await layoutProvider();
   const srv = await start({
-    port: 0, host: '127.0.0.1', configFile: false, mcpServers: {}, dbPath,
+    port: 0, host: '127.0.0.1', configFile: false, mcpFile, dbPath,
     config: {
       authMode: 'local', baseUrl: provider.url, apiKey: 'k', model: 'layout-model',
       // A config given in code is read-only, so the model is fixed and the chip
@@ -251,6 +258,13 @@ const STATES = [
   { name: 'empty chat, model menu', run: async (page) => { await page.click('.composer-model'); return true; } },
   { name: 'empty chat, attach menu', run: async (page) => { await page.click('.composer-attach'); return true; } },
   { name: 'empty chat, tools menu', run: async (page) => { await page.click('.composer-tools'); return true; } },
+  { name: 'empty chat, tools menu open and switched off', run: async (page) => {
+    await page.click('.composer-tools');
+    await page.locator('.popover').getByText('toy', { exact: true }).click();
+    await page.getByRole('switch', { name: 'toy in this chat' }).click();
+    assert.match(await page.locator('.pop-group', { hasText: 'toy' }).innerText(), /0\/2/);
+    return true;
+  } },
   { name: 'empty chat, context menu', run: async (page) => { await page.click('.composer-context'); await page.waitForSelector('.ctx-parts'); return true; } },
   { name: 'sidebar search', run: async (page, shape) => {
     await openSidebarItem(page, shape, '#side-search');
@@ -372,6 +386,39 @@ const STATES = [
     }
   },
   { name: 'mcp', run: async (page, shape) => { await openSidebarItem(page, shape, '#toggle-mcp'); return true; } },
+  { name: 'mcp, server menu', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#toggle-mcp');
+    await page.locator('.server-menu button').last().click();
+    await page.waitForSelector('.server-menu-pop');
+    return true;
+  } },
+  { name: 'mcp, add server dialog', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#toggle-mcp');
+    await page.click('#addServer');
+    await page.fill('#serverName', 'mealie');
+    await page.fill('#serverCommand', 'no-such-program');
+    await page.getByRole('button', { name: '+ Add argument' }).click();
+    await page.getByLabel('Argument 1', { exact: true }).fill('@example/a-package-with-a-rather-long-name-for-one-row');
+    await page.getByRole('button', { name: '+ Add variable' }).click();
+    await page.getByRole('button', { name: 'Test connection' }).click();
+    await page.waitForSelector('.server-test');
+    return true;
+  } },
+  { name: 'mcp, edit remote server dialog', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#toggle-mcp');
+    await page.getByRole('button', { name: 'an-unreachable-server-with-a-long: more' }).click();
+    await page.getByText('Edit connection').click();
+    await page.waitForSelector('#serverUrl');
+    await page.getByText('Advanced settings').click();
+    await page.locator('#serverIcons').scrollIntoViewIfNeeded();
+    return true;
+  } },
+  { name: 'mcp, json', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#toggle-mcp');
+    await page.click('#editMcpJson');
+    await page.waitForSelector('#mcpText');
+    return true;
+  } },
   { name: 'assistants', run: async (page, shape) => { await openSidebarItem(page, shape, '#open-assistants'); return true; } },
   {
     name: 'assistant thread',
@@ -512,12 +559,32 @@ const STATES = [
       await servers.scrollIntoViewIfNeeded();
       assert.match(await servers.innerText(), /a-server-with-a-name/);
       // The drawn track once lay over its checkbox and swallowed the click.
-      const lands = await servers.locator('.set-switch').first().evaluate((el) => {
+      const lands = await page.locator('#settingsDialog .set-switch').first().evaluate((el) => {
         el.scrollIntoView({ block: 'center' });
         const { left, top, width, height } = el.getBoundingClientRect();
         return document.elementFromPoint(left + width / 2, top + height / 2)?.tagName;
       });
       assert.equal(lands, 'INPUT', 'a click on a settings switch reaches its checkbox');
+      await servers.scrollIntoViewIfNeeded();
+      return true;
+    }
+  },
+  {
+    name: 'server picker in an assistant dialog',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.click('#newAssistant');
+      await page.waitForSelector('dialog[open] .assistant-fields');
+      await page.getByText('Tools and permissions', { exact: true }).click();
+      await page.locator('dialog[open] .assistant-tools-mode input[type=radio]').nth(1).check();
+      await page.locator('dialog[open] .pick-open').click();
+      await page.waitForSelector('dialog[open] .pick-menu');
+      // Escape closes the menu alone, not the dialog it is in.
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.pick-menu').count(), 0);
+      assert.equal(await page.locator('dialog[open] .assistant-fields').count(), 1);
+      await page.locator('dialog[open] .pick-open').click();
+      await page.waitForSelector('dialog[open] .pick-menu');
       return true;
     }
   },

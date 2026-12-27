@@ -3,10 +3,12 @@
  * MCP: every connected server on one page in the main column. Each card shows
  * what the server is and whether it is up, opens its management views (what a
  * person may open was decided server side), and, for whoever manages the
- * servers, its tools with their switches and approval. The raw config file
- * and the global approval mode open the list for them too.
+ * servers, its tools with their switches and approval, and a menu to edit,
+ * reconnect, disable or remove it. Adding a server, the raw config file and
+ * the global approval mode are above the list. Everything here is for the
+ * whole deployment; what one chat uses is chosen in its composer.
  */
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, reactive, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
 import { FEATURE } from '../../../../shared/features.ts';
 import { useConfig } from '../../stores/config.ts';
@@ -20,9 +22,12 @@ import IntegrationView from './IntegrationView.vue';
 import ServerTools from './ServerTools.vue';
 import ToolRow from './ToolRow.vue';
 import LongError from './LongError.vue';
+import ServerDialog from './ServerDialog.vue';
+import ServerMenu from './ServerMenu.vue';
+import { useConfirmation } from '../../stores/confirmation.ts';
 import Icon from '../../ui/Icon.vue';
 
-import type { IntegrationServer, IntegrationsReply, McpSaveReply, ToolsReply, ToolView } from '../../../../shared/api.ts';
+import type { IntegrationServer, IntegrationsReply, McpSaveReply, McpServersReply, McpTestReply, ToolsReply, ToolView } from '../../../../shared/api.ts';
 
 type ToolServer = ToolsReply['servers'][number];
 // A manifest names a kind of icon; the page draws it in its own line set, never the server's glyph.
@@ -37,7 +42,7 @@ const panels = usePanels();
 // The page's ×: back to where a chat starts, as New chat in the sidebar does.
 async function toNewChat() { if (await panels.closeAll()) useChat().newChat(); }
 const session = useSession();
-const { toggleTool, setApproval, defaultApproval } = useToolActions();
+const { toggleTool, setApproval, defaultApproval, retry, toggleServer } = useToolActions();
 
 const manages = computed(() => session.can(FEATURE.MCP));
 const usesViews = computed(() => session.can(FEATURE.INTEGRATIONS));
@@ -85,13 +90,13 @@ type Card = { name: string, info: IntegrationServer | null, tools: ToolServer | 
 const isBundled = (c: Card) => Boolean(c.tools?.bundled ?? c.info?.bundled);
 const tiers = computed(() => [
   { id: 'bundled', title: 'Bundled with insights', note: 'Shipped with TinyWebUI. Manage opens what each one keeps, did and failed.', cards: cards.value.filter(isBundled) },
-  { id: 'third-party', title: 'Third-party', note: 'Servers added in the config file. Manage appears only if the server offers it.', cards: cards.value.filter((c) => !isBundled(c)) }
+  { id: 'third-party', title: 'Third-party', note: 'Servers added here or in the config file. Manage appears only if the server offers it.', cards: cards.value.filter((c) => !isBundled(c)) }
   // Whoever manages the servers always sees where an added one would go.
 ].filter((t) => t.cards.length || (t.id === 'third-party' && manages.value)));
 
 const status = (c: Card) => c.tools?.status || c.info?.status || 'error';
 // The same words as the server's row under Tools, never the raw status.
-const STATUS_WORD: Record<string, string> = { ok: 'connected', error: 'failed to connect', disabled: 'off' };
+const STATUS_WORD: Record<string, string> = { ok: 'Connected', error: 'Connection failed', disabled: 'Disabled' };
 const statusWord = (s: string) => STATUS_WORD[s] || s;
 const iconOf = (c: Card) => ICON[c.info?.manifest?.icon ?? 'plug'] || 'mcp';
 // The marks are TinySuite's, so only a bundled server gets one: a manifest id alone could claim it.
@@ -114,7 +119,7 @@ const current = computed(() => (page.value.kind === 'manage' ? page.value : null
 const server = computed(() => (current.value ? state.value.servers.find((s) => s.name === current.value?.server) : null));
 const view = computed(() => server.value?.manifest?.views.find((v) => v.id === current.value?.view));
 const title = computed(() => {
-  if (page.value.kind === 'config') return 'Config file';
+  if (page.value.kind === 'config') return 'mcp.json';
   if (current.value) return server.value?.manifest?.title || current.value.server;
   return 'MCP';
 });
@@ -130,6 +135,57 @@ function back(): boolean {
   page.value = { kind: 'list' };
   void loadIntegrations();
   return true;
+}
+
+/* ---------- changing the servers ---------- */
+
+const dialog = ref<{ name: string | null } | null>(null);
+/** What a card's menu said last, and what is under way on it. */
+const said = reactive<Record<string, string>>({});
+const toolsOpen = reactive<Record<string, boolean>>({});
+const cardEls: Record<string, HTMLElement | null> = {};
+
+async function refresh() {
+  await Promise.all([config.loadTools(), config.loadMcp(), config.load(), loadIntegrations()]);
+}
+async function onSaved(name: string, notes: string[]) {
+  dialog.value = null;
+  said[name] = notes.join(' ');
+  await refresh();
+}
+async function showTools(name: string) {
+  toolsOpen[name] = true;
+  await nextTick();
+  cardEls[name]?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+async function reconnect(name: string) {
+  said[name] = 'Reconnecting…';
+  await retry(name);
+  said[name] = '';
+  void loadIntegrations();
+}
+async function testSaved(name: string) {
+  said[name] = 'Testing…';
+  try {
+    const out = await api.post<McpTestReply>('/api/mcp/servers/test', { base: name, server: {} });
+    said[name] = out.ok ? `The test connected: ${out.tools.length} ${out.tools.length === 1 ? 'tool' : 'tools'}. It is still disabled.` : `The test did not connect: ${out.error}`;
+  } catch (err) { said[name] = err.message; }
+}
+async function toggle(name: string, disabled: boolean) {
+  said[name] = disabled ? 'Disabling…' : 'Connecting…';
+  await toggleServer(name, disabled);
+  said[name] = '';
+  void loadIntegrations();
+}
+async function remove(name: string) {
+  if (!await useConfirmation().ask({
+    title: `Remove ${name}?`, label: 'Remove server',
+    detail: 'Its entry in the config file is deleted, with any credentials in it, and its tools are gone for everyone. To keep the entry, disable it instead.'
+  })) return;
+  said[name] = 'Removing…';
+  const rev = config.mcp?.revision;
+  try { await api.del<McpServersReply>(`/api/mcp/servers/${enc(name)}${rev ? `?revision=${enc(rev)}` : ''}`); said[name] = ''; } catch (err) { said[name] = err.message; }
+  await refresh();
 }
 
 /* ---------- the global approval mode: saved as it changes, like the per-tool rows ---------- */
@@ -156,7 +212,12 @@ async function setMode(e: Event) {
 const text = ref('');
 const msg = ref('');
 const saving = ref(false);
-watch(() => config.mcp, (m) => { if (m) text.value = m.text; }, { immediate: true });
+/** The file as it was read into the editor; someone else's save since then is a conflict. */
+const revision = ref('');
+const conflict = ref(false);
+/** Being read again: what is typed now would be replaced by it. */
+const fileLoading = ref(false);
+watch(() => config.mcp, (m) => { if (m) { text.value = m.text; revision.value = m.revision; } }, { immediate: true });
 const fileLocked = computed(() => Boolean(config.mcp?.locked));
 const where = computed(() => {
   const m = config.mcp;
@@ -164,19 +225,37 @@ const where = computed(() => {
   return m.locked ? 'set in code (read-only)' : m.path;
 });
 
-async function saveFile() {
+async function reloadFile() {
+  await config.loadMcp();
+  if (config.mcp) text.value = config.mcp.text;
+  conflict.value = false;
+  msg.value = '';
+}
+
+async function saveFile({ anyway = false } = {}) {
   saving.value = true;
+  conflict.value = false;
   try {
-    const out = await api.post<McpSaveReply>('/api/mcp', { text: text.value });
-    await config.loadTools();
+    const out = await api.post<McpSaveReply>('/api/mcp', { text: text.value, ...(anyway ? {} : { revision: revision.value }) });
+    await Promise.all([config.loadTools(), config.loadMcp()]);
     msg.value = out.mcpErrors?.length ? out.mcpErrors.join('; ') : 'connected';
     await config.load();
     void loadIntegrations();
   } catch (err) {
-    msg.value = err.message;
+    conflict.value = err.status === 412;
+    msg.value = conflict.value ? '' : err.message;
   } finally {
     saving.value = false;
   }
+}
+
+async function openFile() {
+  msg.value = '';
+  conflict.value = false;
+  page.value = { kind: 'config' };
+  fileLoading.value = true;
+  await config.loadMcp();
+  fileLoading.value = false;
 }
 
 // Re-read on every open: what a server offers can change between visits, and
@@ -186,6 +265,7 @@ const { isOpen } = usePanel(PANEL.MCP, {
     page.value = { kind: 'list' };
     msg.value = '';
     approvalMsg.value = '';
+    for (const name of Object.keys(said)) delete said[name];
     return Promise.all([loadIntegrations(), ...(manages.value ? [config.loadMcp(), config.loadTools()] : [])]);
   },
   onClose: ({ swapping }) => { if (!swapping) useChat().focusTick++; },
@@ -205,10 +285,16 @@ const { isOpen } = usePanel(PANEL.MCP, {
       <!-- ---------- the config file ---------- -->
       <div v-if="page.kind === 'config'" class="sec">
         <div class="sec-h">Config file <span id="mcpPath" class="usage">{{ where }}</span></div>
-        <textarea id="mcpText" v-model="text" rows="16" spellcheck="false" :readonly="fileLocked" aria-label="MCP config" />
+        <p class="field-hint">The same servers as on the MCP page, credentials included.</p>
+        <textarea id="mcpText" v-model="text" rows="16" spellcheck="false" :readonly="fileLocked || fileLoading" aria-label="MCP config" />
         <div class="row">
           <div class="usage">{{ msg }}</div>
-          <div class="no-shrink"><button type="button" :disabled="fileLocked || saving" @click="saveFile">{{ saving ? 'Reconnecting…' : 'Save and reconnect' }}</button></div>
+          <div class="no-shrink"><button type="button" :disabled="fileLocked || fileLoading || saving" @click="saveFile()">{{ saving ? 'Reconnecting…' : 'Save and reconnect' }}</button></div>
+        </div>
+        <div v-if="conflict" class="server-test" role="alert">
+          <b>Someone changed the file since you opened it</b>
+          <p class="field-hint">Overwriting it replaces what they saved with the text above.</p>
+          <div class="row-actions"><button type="button" @click="reloadFile">Load the current file</button><button type="button" class="danger" :disabled="saving" @click="saveFile({ anyway: true })">Overwrite it</button></div>
         </div>
       </div>
 
@@ -228,12 +314,14 @@ const { isOpen } = usePanel(PANEL.MCP, {
       <!-- ---------- every server ---------- -->
       <template v-else>
         <div v-if="manages" class="page-toolbar">
+          <button v-if="!fileLocked" id="addServer" type="button" class="primary" @click="dialog = { name: null }"><Icon name="plus" size=".875rem" />Add server</button>
+          <span v-else class="page-toolbar-note">Servers are set in code, or frozen.</span>
+          <span class="grow" />
           <label class="mcp-mode" for="mcpApproval" :title="approvalWhy">Ask before running</label>
           <select id="mcpApproval" :value="approval" :disabled="approvalLocked" :title="approvalWhy" @change="setMode">
             <option v-for="[v, l] in TOOL_APPROVALS" :key="v" :value="v">{{ l }}</option>
           </select>
-          <span class="grow" />
-          <button type="button" @click="page = { kind: 'config' }">Config file</button>
+          <button id="editMcpJson" type="button" @click="openFile">{{ fileLocked ? 'View JSON' : 'Edit JSON' }}</button>
         </div>
         <p v-if="approvalMsg" class="int-error">{{ approvalMsg }}</p>
         <p v-if="error" class="int-error">{{ error }}</p>
@@ -261,23 +349,26 @@ const { isOpen } = usePanel(PANEL.MCP, {
 
         <section v-for="tier in tiers" :key="tier.id" class="mcp-tier" :aria-labelledby="`mcp-tier-${tier.id}`">
           <div class="mcp-tier-head"><h3 :id="`mcp-tier-${tier.id}`">{{ tier.title }}</h3><p>{{ tier.note }}</p></div>
-          <p v-if="!tier.cards.length" class="mcp-tier-empty">None yet: add one in the config file.</p>
-          <section v-for="c in tier.cards" :key="c.name" class="panel-card int-card">
+          <p v-if="!tier.cards.length" class="mcp-tier-empty">None yet.{{ fileLocked ? '' : ' Add one with Add server.' }}</p>
+          <section v-for="c in tier.cards" :key="c.name" :ref="(el) => { cardEls[c.name] = el as HTMLElement | null; }" class="panel-card int-card">
             <div class="int-head">
               <img v-if="logo(c)" class="int-icon int-logo" :src="logo(c) ?? undefined" alt="">
               <span v-else class="int-icon"><Icon :name="iconOf(c)" /></span>
               <div class="int-name"><h4>{{ c.info?.manifest?.title || c.name }}</h4><span class="usage">{{ meta(c) }}</span></div>
               <span class="int-chips">
-                <span class="chip" :class="status(c) === 'ok' ? 'chip-ok' : 'chip-bad'">{{ statusWord(status(c)) }}</span>
+                <span class="chip" :class="{ 'chip-ok': status(c) === 'ok', 'chip-bad': status(c) === 'error' }">{{ statusWord(status(c)) }}</span>
                 <span v-if="state.multiUser && c.info" class="chip">{{ c.info.perUser ? 'per person' : 'shared by everyone' }}</span>
               </span>
+              <ServerMenu v-if="c.tools" :name="c.name" :status="status(c)" :locked="fileLocked" @edit="dialog = { name: c.name }" @tools="showTools(c.name)"
+                          @test="testSaved(c.name)" @reconnect="reconnect(c.name)" @toggle="toggle(c.name, $event)" @remove="remove(c.name)" />
             </div>
+            <p v-if="said[c.name]" class="int-notice" role="status">{{ said[c.name] }}</p>
             <p v-if="c.info?.manifest?.description" class="int-desc">{{ c.info.manifest.description }}</p>
             <LongError v-if="c.info?.error && !c.tools" class="int-error" :text="c.info.error" />
             <p v-if="c.info?.manageError" class="int-error">Management page unavailable: {{ c.info.manageError }}</p>
             <button v-if="c.info?.manifest?.views.length" type="button" class="primary" @click="manage(c.name)">Manage</button>
             <p v-else-if="!manages && status(c) === 'ok' && !c.info?.manageError" class="usage">Its tools work in chats; it offers no management page.</p>
-            <details v-if="c.tools" class="int-tools">
+            <details v-if="c.tools" class="int-tools" :open="toolsOpen[c.name]" @toggle="toolsOpen[c.name] = ($event.target as HTMLDetailsElement).open">
               <summary>Tools · {{ c.tools.status === 'ok' ? onCount(c.tools.tools) : statusWord(c.tools.status) }}</summary>
               <ServerTools :server="c.tools" />
             </details>
@@ -285,5 +376,6 @@ const { isOpen } = usePanel(PANEL.MCP, {
         </section>
       </template>
     </div>
+    <ServerDialog v-if="dialog" :name="dialog.name" @close="dialog = null" @saved="onSaved" />
   </section>
 </template>

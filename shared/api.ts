@@ -10,6 +10,7 @@
  * next touched.
  */
 import type { AssistantAvatar, AssistantDef } from './assistant.ts';
+import type { ToolPrefs } from './tool_prefs.ts';
 import type { AuthMode, CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingLevel, ThinkingSend, ToolApproval } from './settings.ts';
 
 /* ---------- who is asking: GET /api/auth/me ---------- */
@@ -137,6 +138,77 @@ export interface McpFileReply {
   text: string;
   /** Set in code or frozen: shown, not saved. */
   locked: boolean;
+  /** Names what the file said: sent back with a save, which is refused (412) if someone saved in between. */
+  revision: string;
+}
+
+/** An environment variable or header in the server form. A null value is set but not shown. */
+export interface McpNamedValue { name: string; value: string | null }
+
+/** One entry of mcp.json as the server form shows it: GET /api/mcp/servers. Credentials are masked. */
+export interface McpServerView {
+  name: string;
+  type: 'local' | 'remote';
+  disabled: boolean;
+  command: string;
+  /** `hidden`: only a mask is shown; an edit sends { keep: <its index> } to leave it as it is. */
+  args: { text: string; hidden: boolean }[];
+  cwd: string;
+  env: McpNamedValue[];
+  url: string;
+  /** The URL holds a credential, so `url` is a mask of it. */
+  urlHidden: boolean;
+  transport: 'http' | 'sse';
+  headers: McpNamedValue[];
+  identity: { header: string; claim?: string } | null;
+  serve: Record<string, unknown> | null;
+  siteIcons: boolean | null;
+  hiddenTools: string[];
+  bundled: boolean;
+  /** Fields the form does not know. It leaves them alone. */
+  otherFields: string[];
+}
+
+export interface McpServersReply {
+  path: string | null;
+  locked: boolean;
+  revision: string;
+  servers: McpServerView[];
+  /** Why the file cannot be read, when it cannot. */
+  error: string | null;
+}
+
+/** What POST and PATCH /api/mcp/servers answer. */
+export interface McpServerSaved extends McpServersReply {
+  /** Said about what was just written: a key kept in the file, a command that is not installed. */
+  notes: string[];
+}
+
+/**
+ * An edit to one server: only the fields to change. In env and headers null
+ * removes a name, and one that is not mentioned stays as it is.
+ */
+export interface McpServerEdit {
+  command?: string;
+  args?: (string | { keep: number })[];
+  cwd?: string;
+  env?: Record<string, string | null>;
+  url?: string;
+  transport?: 'http' | 'sse';
+  headers?: Record<string, string | null>;
+  identity?: { header: string; claim?: string } | null;
+  serve?: Record<string, unknown> | null;
+  siteIcons?: boolean | null;
+  hiddenTools?: string[] | null;
+  disabled?: boolean;
+}
+
+/** POST /api/mcp/servers/test: what a server said when it was connected on the side. */
+export interface McpTestReply {
+  ok: boolean;
+  error: string | null;
+  install: { name: string, url: string } | null;
+  tools: { name: string; description: string }[];
 }
 
 export interface McpSaveReply {
@@ -680,6 +752,18 @@ export interface StoredChatMessage {
   at?: number;
 }
 export interface ChatHistoryPage { start: number; end: number; hasEarlier: boolean; hasLater: boolean }
+/** GET /api/chat/tools (a new chat) and GET, PATCH /api/chats/:id/tools: what it could use, and what it leaves out. */
+export interface ChatToolsReply {
+  builtins: { name: string; description: string }[];
+  /** Only the servers its model, the person's role and its assistant allow. */
+  servers: { name: string; connected: boolean; tools: { name: string; description: string }[] }[];
+  prefs: ToolPrefs;
+  /** False: its model is set to use no tools at all. */
+  modelTools: boolean;
+  /** How many tools are switched off for everyone on the MCP page, and so not listed here. */
+  offForEveryone: number;
+}
+
 export interface ChatDetailReply {
   id: string;
   title: string;

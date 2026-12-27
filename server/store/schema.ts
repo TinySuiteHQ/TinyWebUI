@@ -396,7 +396,7 @@ const SUPERSEDE_CLEANUP = `
  * database. Stored in SQLite's user_version, so deployments can see where a
  * file stands and run migrations deliberately (`tinywebui migrate`).
  */
-export const SCHEMA_VERSION = 24;
+export const SCHEMA_VERSION = 25;
 
 /**
  * Adds a column if it isn't already there. `CREATE TABLE IF NOT EXISTS` is a
@@ -507,6 +507,8 @@ export function migrate(db: DatabaseSync, { fresh }: { fresh: boolean }): void {
   // assistants now, each with one thread per person (assistant_id).
   db.exec('DROP INDEX IF EXISTS chats_one_assistant');
   ensureColumn(db, 'chats', 'assistant_id', 'TEXT');
+  // The tools this chat leaves out (ToolPrefs in shared/tool_prefs.ts); NULL: none.
+  ensureColumn(db, 'chats', 'tool_prefs_json', 'TEXT');
   // Tiny, the built-in assistant: a shared row every install has, whose
   // empty fields fall back to the workspace's assistant* settings.
   db.prepare(`INSERT OR IGNORE INTO assistants (id, user_id, shared, builtin, def_json, created_at, updated_at)

@@ -12,9 +12,11 @@ import { attachmentNote, splitAttachmentNotes } from '../../shared/attachment_no
 import { FEATURE } from '../../shared/features.ts';
 import type { Route, RouteDeps } from './types.ts';
 import type { ServerResponse } from 'node:http';
-import type { Auth } from '../access/auth_gate.ts';
+import type { Auth, SignedIn } from '../access/auth_gate.ts';
+import type { ChatRow } from '../store/chats.ts';
 import type { Scope } from '../store/scope.ts';
-import type { ChatListReply, ContextReply, ChatDetailReply, ChatQuestionsReply, ChatForkReply, ChatRenameReply, ChatQueueReply, ChatOutlineReply, ChatArtifactsReply } from '../../shared/api.ts';
+import { readToolPrefs, type ToolPrefs } from '../../shared/tool_prefs.ts';
+import type { ChatToolsReply, ChatListReply, ContextReply, ChatDetailReply, ChatQuestionsReply, ChatForkReply, ChatRenameReply, ChatQueueReply, ChatOutlineReply, ChatArtifactsReply } from '../../shared/api.ts';
 
 const MAX_IMAGES = 8;
 
@@ -48,7 +50,35 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
   // edited one has its vector redone in the background.
   const reindex = (id: string) => { retrieval.ingest(CORPUS.CHATS, id).catch(() => {}); };
 
+  /** What a chat not made yet leaves out, as the page holds it: sent along until there is a chat to keep it. */
+  const draftPrefs = (url: URL): ToolPrefs | undefined => {
+    try { return readToolPrefs(JSON.parse(url.searchParams.get('tools') ?? '')) ?? undefined; } catch { return undefined; }
+  };
+  const choice = (auth: SignedIn, chat: ChatRow | null, prefs?: ToolPrefs): ChatToolsReply =>
+    runs.toolChoice({ chat, tools: toolsFor(auth.features), model: modelFor(auth.user?.id, auth.role, chat), role: auth.role, prefs });
+
   return [
+    // The tools a chat uses, and which of them it leaves out. This is one
+    // conversation's own choice: it narrows what the role, the model and the
+    // assistant allow, and changes nothing for any other chat or person.
+    { method: 'GET', path: /^\/api\/chat\/tools$/, feature: FEATURE.TOOLS, handle: ({ res, auth }) => json(res, 200, choice(auth, null)) },
+
+    { method: 'GET', path: /^\/api\/chats\/([\w.-]+)\/tools$/, feature: FEATURE.TOOLS, handle: ({ res, auth, params: [id] }) => {
+      const chat = store.chats.get(id, auth.userId);
+      return chat ? json(res, 200, choice(auth, chat)) : noChat(res);
+    } },
+
+    // Counts from the chat's next turn on; one that is running keeps the tools it started with.
+    { method: 'PATCH', path: /^\/api\/chats\/([\w.-]+)\/tools$/, feature: FEATURE.TOOLS, handle: async ({ req, res, auth, params: [id] }) => {
+      const body = await readJson(req);
+      const chat = store.chats.get(id, auth.userId);
+      if (!chat) return noChat(res);
+      const prefs = readToolPrefs({ ...store.chats.toolPrefs(id), ...body });
+      if (!prefs) return json(res, 400, { error: 'disabledServers and disabledTools must be lists of names' });
+      store.chats.setToolPrefs(id, prefs, auth.userId);
+      return json(res, 200, choice(auth, chat));
+    } },
+
     // How full a chat's context is, for the composer's meter; without `chat`,
     // a new chat's (its system prompt and tools). The window is the model's
     // own setting, else what its endpoint says, else unknown (runs.windowFor).
@@ -57,7 +87,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       const chat = id ? store.chats.get(id, auth.userId) : null;
       if (id && !chat) return noChat(res);
       const model = modelFor(auth.user?.id, auth.role, chat);
-      const found = await runs.context({ chat, tools: toolsFor(auth.features), model, thinking: thinkingAsked({ thinking: url.searchParams.get('thinking') }), instructions: instructionsFor(auth.user?.id), role: auth.role });
+      const found = await runs.context({ chat, tools: toolsFor(auth.features), model, thinking: thinkingAsked({ thinking: url.searchParams.get('thinking') }), instructions: instructionsFor(auth.user?.id), role: auth.role, ...(chat ? {} : { prefs: draftPrefs(url) }) });
       return json(res, 200, { ...found, used: found.parts.reduce((n, p) => n + p.tokens, 0) } satisfies ContextReply);
     } },
 
@@ -430,6 +460,10 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
           && store.chats.listFolders(auth.userId).includes(folder)) {
         chat = store.chats.organize(chat.id, { folder }, auth.userId) ?? chat;
       }
+
+      // Chosen in the composer before there was a chat to keep it: its first turn already goes without them.
+      const prefs = readToolPrefs(body.tools);
+      if (prefs && auth.features.has(FEATURE.TOOLS) && store.messages.nextSeq(chat.id) === 0) store.chats.setToolPrefs(chat.id, prefs, auth.userId);
 
       // Attachments are surfaced as plain text inline notes rather than a
       // system-prompt change, the same idiom compact.js uses for a compacted

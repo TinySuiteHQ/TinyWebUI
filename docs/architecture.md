@@ -43,6 +43,47 @@ picked while it is open. A pick elsewhere, or a new default, never moves it.
 While the model is still enabled and the person's role still allows it, the
 chat stays on it; otherwise it falls back to the person's default.
 
+### Which tools a turn gets
+
+Each choice has one place, and each can only narrow the one before it:
+
+| Decided on | What it decides | For whom | Kept in |
+| --- | --- | --- | --- |
+| The MCP page | Which servers exist and are on | Everyone | `mcp.json` |
+| The MCP page | Which tools are on, and when they ask first | Everyone | `tinywebui.config.json` |
+| People & roles | What a role may use | The role | `tinywebui.config.json` |
+| Models | Which servers a model has: all, some or none | The model | `tinywebui.config.json` |
+| An assistant | Which tools and servers the persona has | Its threads | The assistant |
+| The composer's Tools menu | What this conversation leaves out | One chat | SQLite |
+
+`turnSetup()` in `server/chat/runs.ts` applies them once. The request, the
+servers' instructions, the context meter, the Tools menu, queued messages and
+scheduled runs all use its answer, so the meter weighs what is sent and a
+server with no tools left adds nothing to the prompt. A call to a tool that
+was left out is refused before approval is considered, even by its full name.
+
+A chat stores only what it leaves out. A tool added later is therefore there
+from the start, a server that is down keeps its choices for when it is back,
+and a server switched off remembers which of its tools were off. A fork starts
+with a copy; a backup carries it. A chat with no message yet keeps its choices
+in the page and sends them with the first one. A change counts from the next
+turn, and nothing is sent, queued, asked again or forked in that chat until it
+is stored: if the save fails, the message goes back into the box and says why,
+rather than run with a tool the person switched off.
+
+### Changing MCP servers
+
+The MCP page's form, its JSON editor and the model's `manage_mcp` tool all
+write the same `mcp.json`. The form changes only the fields it shows and keeps
+the rest. Credentials leave the server masked, and a mask that comes back
+means "as it was"; `${NAME}` references are shown and kept as written. A
+save from the page names the version of the file it started from, and is
+refused if the file has changed since, until the person says to go ahead. Only the servers whose
+entries changed are reconnected, so work on the others goes on. A test starts
+the server as described, lists its tools and stops it, without saving; for a
+local server that means running its command on this machine, which the dialog
+says. An `mcp.json` set in code stays read-only.
+
 ### Context estimates and request limits
 
 A turn uses the configured model window or a recent endpoint report. A

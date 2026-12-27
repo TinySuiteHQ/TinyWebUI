@@ -20,6 +20,9 @@
  */
 
 import type { McpServerSpec, McpServers } from '../config/config.ts';
+import {
+  HIDDEN, LOCAL_ONLY, MAX_SERVERS, REF_ONLY, REMOTE_ONLY, SERVER_NAME, buildSpec, maskArgs, maskUrl, notes, scrub
+} from '../config/mcp_edit.ts';
 import type { ToolArgs, ToolContext, ToolDef } from './types.ts';
 
 export const MANAGE_MCP = 'manage_mcp';
@@ -37,20 +40,6 @@ export interface McpEditor {
   /** Why a local server's command cannot start, or null. */
   check?(spec: McpServerSpec): string | null;
 }
-
-const NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;
-const HEADER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
-// A value that is only a reference to the environment holds no secret, so it
-// may be shown. Anything else about a header or env value is hidden.
-const REF_ONLY = /^(?:(?:Bearer|Basic|Token)\s+)?\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
-const SECRETISH = /key|token|secret|pass|auth|bearer|credential/i;
-const HIDDEN = '<hidden>';
-
-const MAX_SERVERS = 30;
-const MAX_ENTRIES = 20;
-const MAX_ARGS = 50;
-const MAX_VALUE = 4000;
 
 export function mcpToolDef(): ToolDef {
   return {
@@ -110,42 +99,6 @@ export function mcpToolDef(): ToolDef {
 const shown = (v: unknown) => (REF_ONLY.test(String(v)) ? String(v) : HIDDEN);
 const maskMap = (obj: Record<string, unknown> | undefined) => obj && Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, shown(v)]));
 
-/** Arguments, with the value of anything that looks like a credential flag hidden. */
-function maskArgs(args: string[] = []) {
-  let afterSecretFlag = false;
-  return args.map((a) => {
-    const s = String(a);
-    const inline = /^(--?[\w-]+)=([\s\S]*)$/.exec(s);
-    if (inline) return SECRETISH.test(inline[1]) && !REF_ONLY.test(inline[2]) ? `${inline[1]}=${HIDDEN}` : s;
-    const isFlag = /^--?[\w-]+$/.test(s);
-    const hide = afterSecretFlag && !isFlag && !REF_ONLY.test(s);
-    afterSecretFlag = isFlag && SECRETISH.test(s);
-    return hide ? HIDDEN : s;
-  });
-}
-
-/** A URL without credentials: userinfo, query values and token-length path segments are hidden. */
-function maskUrl(raw: unknown) {
-  let u;
-  try { u = new URL(raw as string); } catch { return HIDDEN; }
-  const path = u.pathname.split('/').map((seg) => (seg.length >= 20 && !REF_ONLY.test(decodeURIComponent(seg)) ? HIDDEN : seg)).join('/');
-  const query = [...u.searchParams].map(([k, v]) => `${k}=${REF_ONLY.test(v) ? v : HIDDEN}`).join('&');
-  return `${u.protocol}//${u.host}${path}${query ? `?${query}` : ''}`;
-}
-
-/** Every literal secret value in a spec, so an error message that quotes one can be cleaned. */
-function literalSecrets(spec: McpServerSpec) {
-  const values = [...Object.values(spec.headers || {}), ...Object.values(spec.env || {})].map(String);
-  try {
-    const u = new URL(spec.url as string);
-    if (u.password) values.push(u.password);
-    values.push(...[...u.searchParams.values()], ...u.pathname.split('/').filter((s) => s.length >= 20));
-  } catch { /* a local server, or a URL that does not parse */ }
-  return values.filter((v) => v.length >= 6 && !REF_ONLY.test(v));
-}
-
-const scrub = (text: unknown, spec: McpServerSpec) => literalSecrets(spec).reduce((t, secret) => t.split(secret).join(HIDDEN), String(text));
-
 function describe(name: string, spec: McpServerSpec, live?: ServerStatus) {
   const out: Record<string, unknown> = { name, type: spec.command ? 'local' : 'remote', enabled: !spec.disabled };
   if (spec.command) {
@@ -164,101 +117,6 @@ function describe(name: string, spec: McpServerSpec, live?: ServerStatus) {
     out.status = live.status;
     if (live.error) out.error = scrub(live.error, spec);
     out.tools = live.tools;
-  }
-  return out;
-}
-
-/* ---------- checking what the model wrote ---------- */
-
-function plainMap(value: unknown, what: string, nameRule: RegExp): Record<string, string | null> | undefined {
-  if (value === undefined) return undefined;
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`"${what}" must be an object of name: value`);
-  const entries = Object.entries(value);
-  if (entries.length > MAX_ENTRIES) throw new Error(`"${what}" can hold at most ${MAX_ENTRIES} entries`);
-  for (const [k, v] of entries) {
-    if (!nameRule.test(k)) throw new Error(`"${what}" has an invalid name`);
-    if (v === null) continue;
-    if (typeof v !== 'string' || v.length > MAX_VALUE || /[\r\n]/.test(v)) throw new Error(`"${what}.${k}" must be a single-line string, or null to remove it`);
-  }
-  return value as Record<string, string | null>;
-}
-
-/** Applies a name -> value | null patch to the current map; an empty result is dropped. */
-function patched(current: Record<string, string> | undefined, patch: Record<string, string | null> | undefined) {
-  if (patch === undefined) return current;
-  const out: Record<string, string> = { ...(current || {}) };
-  for (const [k, v] of Object.entries(patch)) {
-    if (v === null) delete out[k]; else out[k] = v;
-  }
-  return Object.keys(out).length ? out : undefined;
-}
-
-function checkUrl(raw: unknown) {
-  if (typeof raw !== 'string' || !raw) throw new Error('"url" must be a string');
-  let u;
-  try { u = new URL(raw); } catch { throw new Error('"url" is not a valid URL'); }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('"url" must start with http:// or https://');
-  return u;
-}
-
-const LOCAL_ONLY = ['command', 'args', 'cwd', 'env'];
-const REMOTE_ONLY = ['url', 'transport', 'headers'];
-
-function rejectOther(args: ToolArgs, fields: string[], kind: string) {
-  const given = fields.filter((f) => args[f] !== undefined);
-  if (given.length) throw new Error(`${given.map((f) => `"${f}"`).join(', ')} cannot be used with a ${kind} server`);
-}
-
-/** Folds the call's fields into a server entry, validating as it goes. `base` is the current entry for an update. */
-function build(args: ToolArgs, base: McpServerSpec | null): McpServerSpec {
-  const local = base ? Boolean(base.command) : Boolean(args.command);
-  if (!base && Boolean(args.command) === Boolean(args.url)) {
-    throw new Error('give either "command" (a local program) or "url" (a remote server), not both and not neither');
-  }
-  const spec: McpServerSpec = { ...(base || {}) };
-  if (local) {
-    rejectOther(args, REMOTE_ONLY, 'local');
-    if (args.command !== undefined) {
-      if (typeof args.command !== 'string' || !args.command.trim()) throw new Error('"command" must be a non-empty string');
-      spec.command = args.command.trim();
-    }
-    if (args.args !== undefined) {
-      if (!Array.isArray(args.args) || args.args.length > MAX_ARGS || args.args.some((a: unknown) => typeof a !== 'string' || a.length > MAX_VALUE)) {
-        throw new Error(`"args" must be a list of at most ${MAX_ARGS} strings`);
-      }
-      spec.args = args.args;
-    }
-    if (args.cwd !== undefined) {
-      if (typeof args.cwd !== 'string') throw new Error('"cwd" must be a string');
-      spec.cwd = args.cwd;
-    }
-    const env = patched(spec.env, plainMap(args.env, 'env', ENV_NAME));
-    if (env) spec.env = env; else delete spec.env;
-  } else {
-    rejectOther(args, LOCAL_ONLY, 'remote');
-    if (args.url !== undefined) { checkUrl(args.url); spec.url = args.url; }
-    if (args.transport !== undefined) {
-      if (!['http', 'sse'].includes(args.transport)) throw new Error('"transport" must be "http" or "sse"');
-      if (args.transport === 'sse') spec.transport = 'sse'; else delete spec.transport;
-    }
-    const headers = patched(spec.headers, plainMap(args.headers, 'headers', HEADER_NAME));
-    if (headers) spec.headers = headers; else delete spec.headers;
-  }
-  return spec;
-}
-
-/** Notes worth telling the model about a spec it just wrote. */
-function notes(spec: McpServerSpec, wrote: string[]) {
-  const out: { hint?: string; warning?: string } = {};
-  const plain = Object.entries({ ...(spec.headers || {}), ...(spec.env || {}) })
-    .filter(([k, v]) => wrote.includes(k) && SECRETISH.test(k) && !REF_ONLY.test(String(v)) && !String(v).includes('${'))
-    .map(([k]) => k);
-  if (plain.length) {
-    out.hint = `${plain.join(', ')} is stored as plain text in mcp.json. To keep a key out of the file, set an environment`
-      + ' variable for TinyWebUI and use "${NAME}" as the value instead.';
-  }
-  if (spec.url && spec.headers && new URL(spec.url).protocol === 'http:' && !/^(localhost|127\.|\[::1\])/.test(new URL(spec.url).hostname)) {
-    out.warning = 'This URL is plain http to another machine, so its headers travel unencrypted. Prefer https.';
   }
   return out;
 }
@@ -289,7 +147,7 @@ export function callManageMcp(args: ToolArgs, { mcp, chatId }: { mcp?: McpEditor
   }
 
   const name = args.name;
-  if (typeof name !== 'string' || !NAME.test(name)) return 'Error: "name" must be 1-32 letters, digits, "-" or "_".';
+  if (typeof name !== 'string' || !SERVER_NAME.test(name)) return 'Error: "name" must be 1-32 letters, digits, "-" or "_".';
   const exists = Object.hasOwn(servers, name);
 
   try {
@@ -297,14 +155,14 @@ export function callManageMcp(args: ToolArgs, { mcp, chatId }: { mcp?: McpEditor
     if (action === 'add') {
       if (exists) return `Error: a server named "${name}" already exists. Use update to change it.`;
       if (Object.keys(servers).length >= MAX_SERVERS) return `Error: at most ${MAX_SERVERS} servers can be configured.`;
-      servers[name] = build(args, null);
+      servers[name] = buildSpec(args, null);
       wrote = [...Object.keys(args.headers || {}), ...Object.keys(args.env || {})];
     } else if (!exists) {
       return `Error: no server named "${name}". Use list to see what is configured.`;
     } else if (action === 'update') {
       const fields = [...LOCAL_ONLY, ...REMOTE_ONLY, 'args'].filter((f) => args[f] !== undefined);
       if (!fields.length) return 'Error: update needs at least one field to change.';
-      servers[name] = build(args, servers[name]);
+      servers[name] = buildSpec(args, servers[name]);
       wrote = [...Object.keys(args.headers || {}), ...Object.keys(args.env || {})];
     } else if (action === 'remove') {
       delete servers[name];
