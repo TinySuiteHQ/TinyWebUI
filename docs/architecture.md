@@ -322,7 +322,10 @@ not part of `npm test`; run it before shipping a change to the page.
   says which list shows (it is not a page, so it is never "selected" beside
   one); the list; and at the foot the pages about your own things, Files and
   MCP, over your account (settings, log out). When Assistants, Files and MCP
-  were rows in one nav, two of them could look selected at once.
+  were rows in one nav, two of them could look selected at once. The account
+  row names the person by username, or the email's local part when there is
+  none, never the whole address; local accounts can change the username under
+  Account, while gateway and OIDC names stay with the provider.
 - **One control per job in the composer:** the paperclip attaches (files,
   images, a photo, files from earlier chats), Tools switches what the model
   may use and says how many are on, and the chip picks the model. One `+`

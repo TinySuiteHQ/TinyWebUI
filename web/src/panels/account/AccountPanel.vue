@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
- * Account: what is only this person's. Their own instructions (when an admin
- * lets people set them) and their password (local accounts only). Each saves
- * on its own; neither is part of the shared settings draft.
+ * Account: what is only this person's. Their username and password (local
+ * accounts only), and their own instructions (when an admin lets people set
+ * them). Each saves on its own; none is part of the shared settings draft.
  */
 import { useConfirmation } from '../../stores/confirmation.ts';
 import { computed, ref } from 'vue';
@@ -16,6 +16,31 @@ const session = useSession();
 
 const canInstruct = computed(() => Boolean(session.me.customize?.includes('instructions')));
 const ownPassword = computed(() => Boolean(session.me.hasPassword));
+
+/* ---------- username ---------- */
+
+const username = ref('');
+const savedUsername = ref('');
+const nameMsg = ref('');
+const nameBusy = ref(false);
+const nameDirty = computed(() => username.value.trim() !== savedUsername.value);
+
+function loadUsername() {
+  savedUsername.value = session.displayName;
+  username.value = savedUsername.value;
+  nameMsg.value = '';
+}
+
+async function saveUsername() {
+  nameBusy.value = true;
+  nameMsg.value = '';
+  try {
+    await api.post<void>('/api/me/name', { name: username.value.trim() });
+    await session.loadAccess();
+    loadUsername();
+    nameMsg.value = 'saved';
+  } catch (err) { nameMsg.value = err.message; } finally { nameBusy.value = false; }
+}
 
 /* ---------- instructions ---------- */
 
@@ -42,9 +67,12 @@ async function saveInstructions() {
 }
 
 async function canClose() {
-  if (!dirty.value) return true;
-  if (!await useConfirmation().ask({ title: 'Discard unsaved instructions?', label: 'Discard changes' })) return false;
-  loadInstructions();
+  const unsaved: string[] = [];
+  if (nameDirty.value) unsaved.push('username');
+  if (dirty.value) unsaved.push('instructions');
+  if (!unsaved.length) return true;
+  if (!await useConfirmation().ask({ title: `Discard your unsaved ${unsaved.join(' and ')}?`, label: 'Discard changes' })) return false;
+  if (dirty.value) loadInstructions();
   return true;
 }
 
@@ -68,7 +96,7 @@ async function changePassword() {
 }
 
 const { isOpen } = usePanel(PANEL.ACCOUNT, {
-  onOpen: () => { msg.value = ''; pwMsg.value = ''; loadInstructions(); },
+  onOpen: () => { msg.value = ''; pwMsg.value = ''; loadUsername(); loadInstructions(); },
   onClose: ({ swapping }) => { if (!swapping) useChat().focusTick++; },
   canClose
 });
@@ -78,6 +106,16 @@ const { isOpen } = usePanel(PANEL.ACCOUNT, {
   <section :id="PANEL.ACCOUNT" class="set-panel" :class="{ open: isOpen }" aria-label="Account">
     <div class="panel-head"><h2>Account</h2></div>
     <div class="settings-content">
+      <!-- Local accounts only; a gateway or OIDC account gets its name from there. -->
+      <form v-if="ownPassword" class="set-group mine" @submit.prevent="saveUsername">
+        <header><h3>Username</h3><p>Shown in the sidebar and people lists. You still sign in with your email.</p></header>
+        <div class="set-grid">
+          <div><label for="username">Username</label>
+            <input id="username" v-model="username" type="text" autocomplete="nickname" maxlength="60" required></div>
+        </div>
+        <div class="pw-actions"><button class="primary" type="submit" :disabled="nameBusy || !nameDirty">Save username</button>
+          <span class="pw-msg" :class="{ ok: nameMsg === 'saved' }" role="status">{{ nameMsg }}</span></div>
+      </form>
       <form v-if="canInstruct" class="set-group mine" @submit.prevent="saveInstructions">
         <header><h3>Personal instructions</h3><p>Applied to your chats after the system prompt.</p></header>
         <textarea v-model="instructions" rows="5" maxlength="4000" aria-label="My instructions" />

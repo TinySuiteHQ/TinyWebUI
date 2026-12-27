@@ -50,6 +50,7 @@ It comes pre-loaded with two TinySuite MCP servers, so a new install can already
 - **Long chats that stay affordable.** Cache-friendly prefixes, one-time compaction of large tool results, and per-round token statistics.
 - **Automations.** Cron-scheduled prompts that run in a chat of your choice.
 - **Private by default.** The first account becomes the administrator; later local accounts come from a single-use invitation, or, with `access.allowRequests: true` (off by default), ask from the sign-in page and wait for an admin to approve them. Teams can alternatively sign in with an OpenID Connect provider (Keycloak, Authentik, Entra ID, Google, ...) or put an SSO gateway in front ([docs/deploy.md](docs/deploy.md#7-without-a-gateway-openid-connect)).
+- **Local account usernames.** Local accounts can set a username shown in the sidebar and people lists. Sign-in still uses the email; gateway and OIDC accounts keep the name their provider gives them.
 - **Managed from files.** Version-controlled config that hot-reloads, refuses typos and has a fingerprint you can check against a running instance.
 - **Themes.** Fall Fairy and Cyber Grid are included. See [theme authoring](web/public/themes/README.md) to write your own.
 

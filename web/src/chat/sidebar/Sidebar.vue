@@ -84,8 +84,8 @@ const accountBtn = ref<HTMLButtonElement>();
 const accountOpen = ref(false);
 const accountPop = ref<InstanceType<typeof Popover>>();
 const user = computed(() => session.me.user);
-const accountName = computed(() => user.value?.name || user.value?.email || 'Settings');
-const initial = computed(() => (user.value?.name || user.value?.email || '?').trim().charAt(0).toUpperCase());
+const accountName = computed(() => session.displayName || 'Settings');
+const initial = computed(() => (session.displayName || '?').trim().charAt(0).toUpperCase());
 const hasSettings = computed(() => panels.sections.length > 0);
 // With nothing but settings behind it, the button opens them straight away.
 const hasMenu = computed(() => session.canLogout);
@@ -492,10 +492,6 @@ function rowKey(e: KeyboardEvent, go: () => void) {
         <Icon name="mcp" /><span>MCP</span>
       </button>
       <Popover v-if="accountOpen" ref="accountPop" side="left" class="account-menu" aria-label="Account">
-        <!-- The button already names you; only an email it does not show is worth a line here. -->
-        <div v-if="user?.name && user.email" class="account-who">
-          <span class="account-who-sub">{{ user.email }}</span>
-        </div>
         <button v-if="hasSettings" id="openSettings" type="button" class="pop-item" role="menuitem" @click="openSettings">
           <Icon name="settings" /><span class="pop-name">Settings</span>
           <span v-if="admin.waiting" class="adm-badge" :title="`${admin.waiting} waiting for approval`">{{ admin.waiting }}</span>

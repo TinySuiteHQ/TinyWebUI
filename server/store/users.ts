@@ -133,6 +133,12 @@ export class UserStore {
     return this.get(id);
   }
 
+  /** A local account setting the username it is shown by; the email login is untouched. */
+  setName(id: string, name: string): UserRow | null {
+    this.db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, id);
+    return this.get(id);
+  }
+
   /** The single approved admin account behind a 'single' password. */
   ensureOwner(id: string): void {
     const now = Date.now();

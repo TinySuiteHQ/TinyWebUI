@@ -143,6 +143,27 @@ test('a person changes their own password: current one first, same rule, other s
   assert.equal((await login('friend@example.com', 'brand new password')).status, 200);
 });
 
+test('a local user sets the username shown instead of their email', async () => {
+  const here = (await login('friend@example.com', 'brand new password')).cookie;
+  const me = (await call('/api/auth/me', { cookie: here })).data;
+  assert.equal(me.user.name, null);
+
+  const blank = await call('/api/me/name', { method: 'POST', cookie: here, body: { name: '   ' } });
+  assert.equal(blank.status, 400);
+  const long = await call('/api/me/name', { method: 'POST', cookie: here, body: { name: 'x'.repeat(61) } });
+  assert.equal(long.status, 400);
+
+  const saved = await call('/api/me/name', { method: 'POST', cookie: here, body: { name: '  Friend  ' } });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.name, 'Friend');
+  const after = (await call('/api/auth/me', { cookie: here })).data;
+  assert.equal(after.user.name, 'Friend');
+  assert.equal(after.user.email, 'friend@example.com', 'the sign-in identity is unchanged');
+  const listed = (await call('/api/admin/users', { cookie: adminCookie })).data.users;
+  assert.equal(listed.find((u) => u.email === 'friend@example.com').name, 'Friend');
+  assert.equal((await login('friend@example.com', 'brand new password')).status, 200, 'email sign-in still works');
+});
+
 test('an admin sets a password for someone locked out, under the same rule', async () => {
   const friendSession = (await login('friend@example.com', 'brand new password')).cookie;
   const listed = (await call('/api/admin/users', { cookie: adminCookie })).data.users;

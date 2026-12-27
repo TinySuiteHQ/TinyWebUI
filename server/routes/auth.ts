@@ -321,6 +321,24 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       return redirect(res, '/', [...done, sessionCookie(token, cfg.sessionSecret, { secure, ttlDays: cfg.sessionTtlDays })]);
     } },
 
+    // A local account's own username: what the sidebar and people lists call
+    // them. Sign-in still uses the email; gateway and OIDC names stay the
+    // provider's, so those accounts cannot rewrite theirs here.
+    { method: 'POST', path: /^\/api\/me\/name$/, feature: null, handle: async ({ req, res, auth }) => {
+      const cfg = config();
+      const user = auth.user;
+      if (cfg.authMode !== 'multiuser' || !user?.password_hash) {
+        return json(res, 404, { error: 'this account’s name comes from its sign-in provider' });
+      }
+      const { name } = await readJson(req);
+      const trimmed = typeof name === 'string' ? name.trim() : '';
+      if (!trimmed) return json(res, 400, { error: 'username cannot be blank' });
+      if (trimmed.length > 60) return json(res, 400, { error: 'username must be at most 60 characters' });
+      if (/[\u0000-\u001f\u007f]/.test(trimmed)) return json(res, 400, { error: 'username cannot contain control characters' });
+      const updated = store.users.setName(user.id, trimmed);
+      return json(res, 200, { name: updated?.name ?? trimmed });
+    } },
+
     // Changing your own password: the current one first, then the same rule as
     // everywhere. Wrong guesses count toward the login lockout, and every other
     // session of the account ends, so a stolen one stops working.
