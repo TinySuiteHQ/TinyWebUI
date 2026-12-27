@@ -51,6 +51,25 @@ export function isBundled(spec: McpServerSpec): boolean {
 }
 
 /**
+ * The bundled servers' stateless read tools. The current TinySuite packages
+ * do not advertise MCP's read-only hints on these, so the client would run
+ * every batch containing one sequentially. Running independent reads in one
+ * model round alongside each other is safe; they are still not declared
+ * idempotent, because search, scraping and memory can change between calls.
+ */
+const BUNDLED_READ_TOOLS = new Map<string, ReadonlySet<string>>([
+  [packageName(TINYSEARCH), new Set(['search', 'scrape_urls', 'get_current_datetime'])],
+  [packageName(TINYCONTEXT), new Set(['recall_memories', 'list_memories', 'get_memory'])]
+]);
+const NO_READ_TOOLS: ReadonlySet<string> = new Set();
+
+export function bundledReadOnlyTools(spec: McpServerSpec): ReadonlySet<string> {
+  if (!isBundled(spec)) return NO_READ_TOOLS;
+  const args = spec.args as string[];
+  return BUNDLED_READ_TOOLS.get(packageName(args[args.indexOf('--from') + 1]!)) ?? NO_READ_TOOLS;
+}
+
+/**
  * Whether a server is the TinySearch TinyWebUI ships. Unlike isBundled this
  * is a permission: only its results may put site icons in the store every
  * person's page reads (server/files/site_icons.ts), since it fetched them

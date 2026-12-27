@@ -45,6 +45,7 @@ It comes pre-loaded with two TinySuite MCP servers, so a new install can already
 - **Files and images from the model.** It writes reports, tables, pages and code as files you open and download, and generates images when an image model is configured. A reply that used web pages lists them with their sites' icons.
 - **Steer a turn while it runs.** Press Enter to reach the model at the next safe point, or Alt+Enter to hold a follow-up.
 - **MCP over stdio, Streamable HTTP or SSE.** Calls that can change something wait for your approval.
+- **Read-only tools run together.** Independent read-only TinySuite tool calls in the same model round run concurrently instead of one after another; writes and stateful browser tools stay sequential.
 - **Attachments.** Text and source files, PDFs, DOCX and images, phone photos included (HEIC too). An image goes to the model as the picture alone: turned the right way up, scaled to what a model reads, and stripped of its metadata (where it was taken, the camera, the times) before it leaves the browser, and again on the server.
 - **Hybrid local search** (BM25 plus a small on-device embedding model) over documents and past chats.
 - **Long chats that stay affordable.** Cache-friendly prefixes, one-time compaction of large tool results, and per-round token statistics.

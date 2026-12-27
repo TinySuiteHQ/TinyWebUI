@@ -31,7 +31,9 @@ browser ── page (Vue, web/) ──HTTP/SSE──▶ server (Node, server/) �
 2. `chat/llm.ts` builds what the model sees: the stored history, trimmed by
    compaction, plus the system prompt, the folder's instructions and the
    person's own. The model-facing core in `harness/` runs the loop: it calls
-   the provider, streams the reply, and runs tool calls through MCP.
+   the provider, streams the reply, and runs tool calls through MCP. Independent
+   read-only calls in one model round run concurrently; a write or stateful tool
+   keeps the batch sequential.
 3. Every event is stored as it happens and also broadcast. A viewer that
    arrives late (a reload, a second tab) replays the turn from the start and
    then follows it live. The page turns events into the transcript with one

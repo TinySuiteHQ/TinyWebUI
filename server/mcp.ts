@@ -10,7 +10,7 @@ import { logger } from './log.ts';
 import { expandRefs } from './config/refs.ts';
 // Types only from config.ts: loading it here would fix its file paths before a caller sets them.
 import type { McpServerSpec, McpServers } from './config/config.ts';
-import { isBundled, isBundledSearch, withCurrentFloor } from './config/bundled.ts';
+import { bundledReadOnlyTools, isBundled, isBundledSearch, withCurrentFloor } from './config/bundled.ts';
 import type { ToolDef } from './harness/types.ts';
 import type { ToolArgs, ToolContext, ToolHandler } from './tools/types.ts';
 import type { McpServerStatus } from '../shared/api.ts';
@@ -483,13 +483,16 @@ export class McpHub {
       quietClose(Promise.resolve(client));
       throw err;
     }
+    const bundledReads = bundledReadOnlyTools(spec);
     for (const t of tools.sort((a, b) => a.name.localeCompare(b.name))) {
       if (isHidden(spec, t.name)) continue;
       const flat = uniqueName(`${name}${SEP}${t.name}`, this.routes, RESERVED);
       this.routes.set(flat, { server: name, tool: t.name });
       // Both hints, not just readOnly: a read-only tool can still return
       // something new each time (a clock, a browser snapshot, a queue).
-      if (t.annotations?.readOnlyHint) this.readOnly.set(flat, true);
+      const bundledRead = bundledReads.has(t.name);
+      if (bundledRead || t.annotations?.readOnlyHint) this.readOnly.set(flat, true);
+      if (bundledRead) this.modes.set(flat, 'parallel');
       if (t.annotations?.readOnlyHint && t.annotations?.idempotentHint) this.idempotent.add(flat);
       this.tools.push({
         type: 'function',

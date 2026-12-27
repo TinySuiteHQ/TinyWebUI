@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { createConfigSource } from '../server/config/config.ts';
-import { isBundled, withCurrentFloor } from '../server/config/bundled.ts';
+import { bundledReadOnlyTools, isBundled, withCurrentFloor } from '../server/config/bundled.ts';
+import { McpHub } from '../server/mcp.ts';
 import { serversIdentityProblems } from '../server/access/mcp_identity.ts';
 import { serveProblems } from '../server/mcp_serve.ts';
 
@@ -100,6 +101,38 @@ test('the MCP page lists TinySuite servers as bundled, by package, not by name',
   assert.equal(isBundled({ command: 'npx', args: ['-y', 'tinysuite-search'] }), false);
   assert.equal(isBundled({ url: 'https://example.com/mcp' }), false);
   assert.equal(isBundled({ command: 'uvx', args: ['tinysuite-search'] }), false, 'no --from: the package is not named');
+});
+
+test('the bundled servers\' stateless read tools run alongside each other', () => {
+  const uvxFrom = (from) => ({ command: 'uvx', args: ['--python', '3.12', '--from', from, 'tinysearch'] });
+  assert.deepEqual([...bundledReadOnlyTools(uvxFrom('tinysuite-search[server]'))].sort(),
+    ['get_current_datetime', 'scrape_urls', 'search']);
+  assert.deepEqual([...bundledReadOnlyTools(uvxFrom('tinysuite-context[server]'))].sort(),
+    ['get_memory', 'list_memories', 'recall_memories']);
+  assert.ok(!bundledReadOnlyTools(uvxFrom('tinysuite-search[server]')).has('browser_act'), 'stateful browser calls stay sequential');
+  assert.equal(bundledReadOnlyTools({ command: 'node', args: ['server.js'] }).size, 0, 'only the servers we ship get the hint');
+  assert.equal(bundledReadOnlyTools(uvxFrom('tinysearch-fork[server]')).size, 0, 'a different package does not');
+});
+
+test('the hub applies those hints when it attaches a bundled server', async () => {
+  const spec = { command: 'uvx', args: ['--python', '3.12', '--from', 'tinysuite-search[server]', 'tinysearch'] };
+  const hub = new McpHub({ tinysearch: spec });
+  const client = {
+    listTools: async () => ({ tools: [
+      { name: 'search', inputSchema: { type: 'object' } },
+      { name: 'scrape_urls', inputSchema: { type: 'object' } },
+      { name: 'browser_act', inputSchema: { type: 'object' } }
+    ] })
+  };
+  hub.clients.set('tinysearch', client);
+  hub.open = async () => client;
+  hub.discoverManagement = async () => {};
+  await hub.attach('tinysearch', spec);
+  assert.equal(hub.executionMode('tinysearch__search'), 'parallel');
+  assert.equal(hub.executionMode('tinysearch__scrape_urls'), 'parallel');
+  assert.equal(hub.isReadOnly('tinysearch__search'), true);
+  assert.equal(hub.isIdempotent('tinysearch__search'), false, 'search results can change');
+  assert.equal(hub.executionMode('tinysearch__browser_act'), 'sequential');
 });
 
 // An mcp.json from an older TinyWebUI still launches what this one needs.
