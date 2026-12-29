@@ -602,6 +602,7 @@ export function configSchema() {
       label: { type: 'string', description: 'What people see in the picker.' },
       description: { type: 'string' },
       enabled: { type: 'boolean', description: 'false: keep the settings, hide and refuse the model.' },
+      discovered: { type: 'boolean', description: 'true when Discover added it; those entries may be removed when the endpoint stops listing them. false for a hand-added entry.' },
       ...(nested ? {} : { connector: { type: 'string', description: 'Older flat form: id of an entry in connectors. Prefer listing the model under that connector.' } }),
       images: { type: 'boolean', description: 'false: people cannot send this model images. Default true.' },
       tools: { type: 'boolean', description: 'false: the model is offered no tools. Default true.' },

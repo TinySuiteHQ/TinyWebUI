@@ -45,6 +45,10 @@
             "type": "boolean",
             "description": "false: keep the settings, hide and refuse the model."
           },
+          "discovered": {
+            "type": "boolean",
+            "description": "true when Discover added it; those entries may be removed when the endpoint stops listing them. false for a hand-added entry."
+          },
           "connector": {
             "type": "string",
             "description": "Older flat form: id of an entry in connectors. Prefer listing the model under that connector."
@@ -263,6 +267,10 @@
                 "enabled": {
                   "type": "boolean",
                   "description": "false: keep the settings, hide and refuse the model."
+                },
+                "discovered": {
+                  "type": "boolean",
+                  "description": "true when Discover added it; those entries may be removed when the endpoint stops listing them. false for a hand-added entry."
                 },
                 "images": {
                   "type": "boolean",

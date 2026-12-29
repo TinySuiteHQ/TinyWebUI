@@ -45,6 +45,7 @@ It comes pre-loaded with two TinySuite MCP servers, so a new install can already
 - **Files and images from the model.** It writes reports, tables, pages and code as files you open and download, and generates images when an image model is configured. A reply that used web pages lists them with their sites' icons.
 - **Steer a turn while it runs.** Press Enter to reach the model at the next safe point, or Alt+Enter to hold a follow-up.
 - **MCP over stdio, Streamable HTTP or SSE.** Calls that can change something wait for your approval.
+- **Model discovery and provider health.** Read an endpoint's model list, fill in the context windows it reports (including llama.cpp's served window), and add a max-output cap when one is known. A lightweight background check of each endpoint's free model listing shows Connected, Offline or Checking on the Models page and picks up catalog changes without a restart.
 - **Lookups run together.** Searches, page reads and memory lookups the model asks for at once run side by side instead of one after another, after any approval they need. Writes and browser tools stay one at a time.
 - **Attachments.** Text and source files, PDFs, DOCX and images, phone photos included (HEIC too). An image goes to the model as the picture alone: turned the right way up, scaled to what a model reads, and stripped of its metadata (where it was taken, the camera, the times) before it leaves the browser, and again on the server.
 - **Hybrid local search** (BM25 plus a small on-device embedding model) over documents and past chats.
@@ -78,6 +79,8 @@ Open <http://127.0.0.1:7777> and create the first account with a password of at 
 ```
 
 A connector that needs a key takes `"apiKey": "${NAME}"`, filled in from the environment, or the key typed into Settings.
+
+**Discover models** on a connection reads that endpoint's `/models` (and llama.cpp's `/props` when needed) and adds every model it lists with its served context window. A suggested **Max output tokens** is filled from the endpoint's own output limit, or a quarter of the window, capped at 8,192. A later discovery removes entries it added earlier when the endpoint no longer lists them; hand-added models are kept. The server also checks configured endpoints in the background with the same free `/models` request and runs that discovery on startup and when an endpoint comes back online.
 
 With accounts, a role decides what its people may use (features, models, what they may personalise) and, under Settings → People & roles, what their chats run with: its own prompt (which replaces the system prompt), default model, temperature, token and tool-turn limits, question timeout and tool approval. A value left blank keeps the global one. The prompt, temperature, token and tool-turn limits and tool approval can also be set for one model at a time, over the role's own. In the file these are `access.roles.<name>.settings` and `access.roles.<name>.modelSettings.<model id>`:
 

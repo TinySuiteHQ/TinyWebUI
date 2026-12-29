@@ -1724,6 +1724,11 @@ button.pop-item:active:not(:disabled) { transform: none; }
 .ep-head { display: flex; align-items: flex-start; gap: .75rem; }
 .ep-head > div { flex: 1; min-width: 0; }
 .ep-head p { margin: .125rem 0 0; color: var(--muted); font-size: var(--fs-small); overflow-wrap: anywhere; }
+.conn-health { display: inline-flex; align-items: center; gap: .35rem; margin-right: .45rem; color: var(--muted); }
+.conn-dot { width: .5rem; height: .5rem; border-radius: 50%; flex-shrink: 0; background: var(--faint); }
+.conn-health.is-online .conn-dot { background: var(--tool); }
+.conn-health.is-offline .conn-dot { background: var(--err); }
+.conn-health.is-checking .conn-dot { background: var(--faint); }
 .model-list { margin: .25rem -.5rem .5rem; display: flex; flex-direction: column; }
 .model-link {
   display: flex; align-items: center; gap: .75rem; width: 100%; padding: .5rem; text-align: left;
@@ -1738,14 +1743,17 @@ button.pop-item:active:not(:disabled) { transform: none; }
 .chip { padding: .0625rem .5rem; border: 1px solid var(--line); border-radius: var(--r-pill); font-size: var(--fs-meta); color: var(--muted); }
 .chip-default { border-color: currentColor; color: var(--fg); font-weight: 500; }
 .chev { color: var(--faint); }
-.add-model { margin-top: .25rem; }
+.ep-actions { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-top: .4rem; }
+.ep-actions .head-status { margin-left: 0; white-space: normal; text-align: left; }
 .ep-open { margin: .25rem 0 .75rem; }
 .ep-open small { display: block; }
 .ep-empty { margin: .25rem 0 .5rem; color: var(--muted); font-size: var(--fs-small); }
 /* A fresh instance: the first step of setting one up. */
 .ep-setup p { margin: .25rem 0 1rem; color: var(--muted); font-size: var(--fs-small); }
 .set-add { width: min(46rem, 100%); margin: 0 0 1.5rem; }
-.set-foot { width: min(46rem, 100%); margin: 0 0 1rem; padding-top: 1.25rem; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: .5rem; }
+.set-foot { width: min(46rem, 100%); margin: 0 0 1rem; padding-top: 1.25rem; border-top: 1px solid var(--line); display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; align-items: center; }
+.set-foot-actions { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; justify-content: flex-end; min-width: 0; margin-left: auto; }
+.set-foot-actions .head-status { margin-left: 0; white-space: normal; text-align: right; max-width: min(24rem, 60vw); }
 .danger { color: var(--err); }
 /* Editor fields inside the model and connector pages. */
 /* JSON fields: the extra request body, globally and per model. */

@@ -121,6 +121,7 @@ try {
   // Command-line flags beat the file; the file beats the built-in defaults.
   await start({
     ...opts,
+    providerWatch: opts.providerWatch ?? true,
     port: Number(flag('port', opts.port ?? process.env.PORT ?? 7777)),
     host: flag('host', opts.host ?? '127.0.0.1'),
   });

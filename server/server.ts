@@ -7,6 +7,7 @@ import { dirname } from 'node:path';
 
 import { createConfigSource, LockedError, ConfigError, configProblems, redactSecrets, type Config, type ConfigOptions, type ConfigSource, type McpServers, type McpServerSpec } from './config/config.ts';
 import { syncDeclared, themeFileProblems } from './config/declared.ts';
+import { ProviderWatch, PROVIDER_WATCH_INTERVAL_MS } from './config/provider_watch.ts';
 import { McpHub, missingCommand, type Principal } from './mcp.ts';
 import { serversIdentityProblems, claimValue, LOCAL_PRINCIPAL } from './access/mcp_identity.ts';
 import { isClosed, findEntry, effectiveConfig } from './config/models.ts';
@@ -43,7 +44,7 @@ import type { RetrievalMode } from './config/config.ts';
 import type { UserRole } from './store/users.ts';
 import type { ToolDef } from './harness/types.ts';
 import type { Route, RouteDeps, ToolsView } from './routes/types.ts';
-import type { ConfigReply, McpTestReply } from '../shared/api.ts';
+import type { ConfigReply, McpTestReply, ProviderHealthReply } from '../shared/api.ts';
 import { authRoutes } from './routes/auth.ts';
 import { settingsRoutes } from './routes/settings.ts';
 import { mcpRoutes } from './routes/mcp.ts';
@@ -86,6 +87,7 @@ export interface App {
   toolsFor(features: Set<string>): ToolDef[];
   ownerFeatures(userId: string | null): Set<string>;
   toolsView(): ToolsView;
+  providerHealth(): ProviderHealthReply;
   configFor(auth: Auth): ConfigReply;
   applyServers(servers: McpServers, also?: string[]): Promise<void>;
   testServer(name: string, spec: McpServerSpec, signal?: AbortSignal): Promise<McpTestReply>;
@@ -99,6 +101,11 @@ export interface StartOptions extends ConfigOptions {
   embedder?: Embedder;
   /** false: do not watch the config files for edits. */
   watch?: boolean;
+  /**
+   * Check configured model endpoints every few seconds and Discover models on
+   * startup and reconnect. The CLI enables it; tests opt in explicitly.
+   */
+  providerWatch?: boolean;
 }
 
 /** The HTTP server start() returns, with its reload and teardown. */
@@ -128,7 +135,8 @@ function routeTable(app: App, setupCodeRequired = () => false): Route[] {
     testServer: (name, spec, signal) => app.testServer(name, spec, signal),
     multiUser: () => app.multiUser(), modelFor: (userId, role, chat) => app.modelFor(userId, role, chat),
     instructionsFor: (userId) => app.instructionsFor(userId),
-    toolsFor: (features) => app.toolsFor(features), toolsView: () => app.toolsView(), configFor: (auth) => app.configFor(auth)
+    toolsFor: (features) => app.toolsFor(features), toolsView: () => app.toolsView(),
+    providerHealth: () => app.providerHealth(), configFor: (auth) => app.configFor(auth)
   };
   return [
     ...authRoutes(deps, setupCodeRequired), ...settingsRoutes(deps), ...mcpRoutes(deps), ...libraryRoutes(deps),
@@ -153,7 +161,7 @@ const PASS_IMAGE_METADATA = 'image-metadata-stripped';
  * createConfigSource: `config` (keys set here win and are locked in the UI),
  * `configFile` (a path, or false for none), `mcpServers`, `mcpFile`, `dbPath`.
  */
-export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: StartOptions = {}): Promise<TinyServer> {
+export async function start({ port = 7777, host = '127.0.0.1', providerWatch: watchProviders = false, ...sourceOpts }: StartOptions = {}): Promise<TinyServer> {
   const source = createConfigSource(sourceOpts);
   const initial = source.load();
   const problems = configProblems(initial);
@@ -199,6 +207,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
    * mutated, when settings are saved or files reload, so read them from here
    * at use time rather than holding on to them.
    */
+  let providerWatch: ProviderWatch | null = null;
   const app = {
     version: VERSION,
     source,
@@ -313,6 +322,10 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       };
     },
 
+    providerHealth: () => providerWatch?.status() ?? {
+      enabled: false, intervalMs: PROVIDER_WATCH_INTERVAL_MS, catalogRevision: 0, providers: {}
+    },
+
     configFor(auth) {
       const pub = source.public(app.cfg) satisfies ConfigReply;
       if (auth.features.has(FEATURE.SETTINGS) && auth.isAdmin) return pub;
@@ -359,6 +372,17 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
   app.runs = createRuns(app);
   app.scheduler = createScheduler(app);
   const { retrieval, runs, scheduler } = app;
+
+  if (watchProviders) {
+    providerWatch = new ProviderWatch({
+      config: () => app.cfg,
+      save: (patch, by) => { app.saveConfig(patch, by); },
+      writable: () => {
+        const locked = source.lockedKeys();
+        return !locked.has('models') && !locked.has('connectors');
+      }
+    });
+  }
 
   // The built-in tools are ours, not an MCP server's, but the model should not
   // be able to tell: they are registered onto the same hub and called the same way.
@@ -517,6 +541,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
   }) as TinyServer;
 
   await new Promise<void>((resolve) => server.listen(port, host, resolve));
+  providerWatch?.start();
   scheduler.arm();
   const origin = `http://${host.includes(':') ? `[${host}]` : host}:${(server.address() as AddressInfo).port}`;
   log.info(origin);
@@ -624,6 +649,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     // An update still connecting would otherwise finish after this and leave
     // its servers running.
     stopping = true;
+    await providerWatch?.stop();
     await updating;
     await app.hub.close();
     await Promise.allSettled([...retrieval.pending.values()]);

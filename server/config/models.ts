@@ -48,6 +48,8 @@ export interface ModelEntry {
   description?: string;
   enabled?: boolean;
   connector?: string;
+  /** Added by Discover; eligible to disappear when the endpoint stops listing it. False for a hand-added entry. */
+  discovered?: boolean;
   /** People may send this model images. On unless false. */
   images?: boolean;
   /** The model is offered tools. On unless false: off is for a model that cannot call them. */
@@ -97,7 +99,7 @@ export const THINKING_SEND: ThinkingSend[] = [...THINKING_SENDS];
 /** The older `tags` values, accepted so configs that list them still load. */
 export const LEGACY_TAGS = ['vision', 'reasoning', 'tools'];
 
-const ENTRY_KEYS = new Set(['id', 'model', 'label', 'description', 'enabled', 'connector', 'images', 'tools', 'mcpServers', 'tags', 'thinking', 'contextWindow', ...MODEL_OVERRIDES]);
+const ENTRY_KEYS = new Set(['id', 'model', 'label', 'description', 'enabled', 'connector', 'discovered', 'images', 'tools', 'mcpServers', 'tags', 'thinking', 'contextWindow', ...MODEL_OVERRIDES]);
 
 /**
  * The file keeps each model with the endpoint that serves it: top-level
@@ -342,6 +344,7 @@ export function modelProblems(cfg: Record<string, any>): string[] {
     if (e.reasoningReplay !== undefined && !REASONING_REPLAY.includes(e.reasoningReplay)) out.push(`${at}.reasoningReplay must be one of ${REASONING_REPLAY.join(', ')}`);
     if (e.cacheTtl !== undefined && !['5m', '1h'].includes(e.cacheTtl)) out.push(`${at}.cacheTtl must be 5m or 1h`);
     if (e.enabled !== undefined && typeof e.enabled !== 'boolean') out.push(`${at}.enabled must be true or false`);
+    if (e.discovered !== undefined && typeof e.discovered !== 'boolean') out.push(`${at}.discovered must be true or false`);
     if (e.connector !== undefined && typeof e.connector !== 'string') out.push(`${at}.connector must be a connector id`);
     if (e.tags !== undefined && !(Array.isArray(e.tags) && e.tags.every((t: string) => LEGACY_TAGS.includes(t)))) out.push(`${at}.tags must be a list from ${LEGACY_TAGS.join(', ')}`);
     for (const k of ['images', 'tools']) if (e[k] !== undefined && typeof e[k] !== 'boolean') out.push(`${at}.${k} must be true or false`);

@@ -133,6 +133,50 @@ export interface ToolBrief {
   parameters?: Record<string, unknown>;
 }
 
+/* ---------- model discovery: POST /api/connectors/discover ---------- */
+
+/** One model an OpenAI-compatible endpoint lists, with what it says about its context length. */
+export interface DiscoveredModel {
+  id: string;
+  label?: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  /** Whether its model list says it reads images; absent when it does not say. */
+  images?: boolean;
+}
+
+export interface DiscoverReply {
+  supported: boolean;
+  models: DiscoveredModel[];
+  error?: string;
+  /** Whether an HTTP request reached the endpoint at all (absent for some test doubles). */
+  reachable?: boolean;
+  /** The HTTP status when the endpoint answered. */
+  status?: number;
+}
+
+/* ---------- provider health: GET /api/connectors/health ---------- */
+
+/** A configured model endpoint's last heartbeat, which uses only its free model listing. */
+export interface ProviderHealth {
+  state: 'checking' | 'online' | 'offline';
+  /** Whether /models could be read; false when the endpoint is up but does not list models. */
+  discoverable?: boolean;
+  /** Why it is offline, or what an online endpoint did not answer. */
+  error?: string;
+  models?: number;
+  checkedAt?: number;
+}
+
+export interface ProviderHealthReply {
+  /** False when this server was started without the background provider watch. */
+  enabled: boolean;
+  intervalMs: number;
+  /** Increases when the background watch saves a newly discovered catalog. */
+  catalogRevision: number;
+  providers: Record<string, ProviderHealth>;
+}
+
 /* ---------- mcp.json: GET and POST /api/mcp ---------- */
 
 export interface McpFileReply {
@@ -228,6 +272,8 @@ export interface ModelEntryView {
   description?: string;
   enabled?: boolean;
   connector?: string;
+  /** True when Discover added it; those may be removed when the endpoint stops listing them. */
+  discovered?: boolean;
   images?: boolean;
   tools?: boolean;
   /** Tokens one request may hold; unset: read from the endpoint. */

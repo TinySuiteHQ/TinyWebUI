@@ -64,23 +64,23 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
   let acknowledged = '';
   const saving = ref(false);
 
-  async function save() {
+  async function save(): Promise<boolean> {
     const d = draft.value;
-    if (!d || saving.value) return;
+    if (!d || saving.value) return false;
     saving.value = true;
-    try { await saveDraft(d); } finally { saving.value = false; }
+    try { return await saveDraft(d); } finally { saving.value = false; }
   }
 
-  async function saveDraft(d: NonNullable<typeof draft.value>) {
+  async function saveDraft(d: NonNullable<typeof draft.value>): Promise<boolean> {
     const original = snapshot();
     const opts = () => ({ admin: admin.value, lockedKeys: config.lockedKeys });
     let next;
-    try { next = buildPatch(d, opts()); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return; }
+    try { next = buildPatch(d, opts()); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return false; }
     // The config as it is now, which may have moved since the page opened.
     // The draft is dirty, so this reload leaves it alone (see the watch below).
     await config.load();
-    if (config.loadError) { saveMsg.value = 'Refresh failed. Your edits are still here. Try saving again.'; return; }
-    if (draft.value !== d || snapshot() !== original) return;
+    if (config.loadError) { saveMsg.value = 'Refresh failed. Your edits are still here. Try saving again.'; return false; }
+    if (draft.value !== d || snapshot() !== original) return false;
     let patch = next;
     if (saved.value && saved.value !== 'invalid' && config.cfg) {
       const changed = changedPatch(next, JSON.parse(saved.value), buildPatch(fromConfig(config.cfg), opts()));
@@ -88,22 +88,23 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
       if (clash && clash !== acknowledged) {
         acknowledged = clash;
         saveMsg.value = `Changed elsewhere since this page opened: ${changed.clashes.map(keyWords).join(', ')}. Save again to replace those with yours, or Discard to see the current values.`;
-        return;
+        return false;
       }
       patch = changed.patch;
     }
     acknowledged = '';
-    try { if (Object.keys(patch).length) await api.post<void>('/api/config', patch); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return; }
+    try { if (Object.keys(patch).length) await api.post<void>('/api/config', patch); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return false; }
     await config.load();
     await session.loadAccess(); // a changed model changes what it can take
     await config.loadTools(); // the per-tool "default" labels follow the global settings
     if (config.loadError || !cfg.value) {
       saveMsg.value = 'Settings were saved. Refresh failed and the current values could not be verified.';
-      return;
+      return false;
     }
     if (draft.value === d && snapshot() === original) reset();
     else saved.value = JSON.stringify(buildPatch(fromConfig(cfg.value), opts()));
     saveMsg.value = dirty.value ? 'Saved. You have further edits.' : 'Saved';
+    return true;
   }
 
   /** Leaving the draft pages with edits asks, and on yes goes back to what is saved. */

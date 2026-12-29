@@ -5,12 +5,18 @@ import { ref, useId } from 'vue';
 import Icon from '../../ui/Icon.vue';
 import { api } from '../../core/api.ts';
 import type { ConnectorDraft, Draft } from '../settings/draft.ts';
+import { useSettingsDraft } from '../settings/draft_store.ts';
+import { discoverInto } from './discover.ts';
 
 const props = defineProps<{ draft: Draft, connector: ConnectorDraft, locked: boolean }>();
-const emit = defineEmits<{ remove: [], addModel: [connectorId: string] }>();
+const emit = defineEmits<{ remove: [], addModel: [connectorId: string], done: [] }>();
+const store = useSettingsDraft();
 const uid = useId();
 const fid = (key: string) => `${uid}-${key}`;
 const msg = ref('');
+const addMsg = ref('');
+const discoverMsg = ref('');
+const discovering = ref(false);
 const idEl = ref<HTMLInputElement>();
 let lastId = props.connector.id;
 
@@ -29,10 +35,31 @@ async function test() {
   } catch (err) { msg.value = err.message; }
 }
 
+async function discover() {
+  const id = props.connector.id.trim();
+  if (!id) { discoverMsg.value = 'give the connection an id first'; idEl.value?.focus(); return; }
+  discovering.value = true;
+  discoverMsg.value = 'listing models…';
+  try {
+    const result = await discoverInto(props.draft, {
+      connector: id, id, baseUrl: props.connector.baseUrl, apiKey: props.connector.apiKey
+    });
+    if (!result.ok) { discoverMsg.value = result.message; return; }
+    discoverMsg.value = 'saving…';
+    if (await store.save()) { emit('done'); return; }
+    discoverMsg.value = result.message;
+  } catch (err) {
+    discoverMsg.value = err.message;
+  } finally {
+    discovering.value = false;
+  }
+}
+
 // The second step of setting one up: the models people pick from it.
 function addModel() {
   const id = props.connector.id.trim();
-  if (!id) { msg.value = 'give the connection an id first'; idEl.value?.focus(); return; }
+  if (!id) { addMsg.value = 'give the connection an id first'; idEl.value?.focus(); return; }
+  addMsg.value = '';
   emit('addModel', id);
 }
 </script>
@@ -81,11 +108,22 @@ function addModel() {
           </span>
           <small>Asks the API for its models with what is typed here.</small>
         </div>
+        <div>
+          <label :for="fid('addModel')">Models</label>
+          <span class="set-inline-btn set-test">
+            <button :id="fid('addModel')" type="button" :disabled="locked" @click="addModel">Add a model</button>
+            <span class="head-status" role="status">{{ addMsg }}</span>
+          </span>
+          <small>Add one model by hand. Discover models, below, adds every model the endpoint lists, with its context window and a max-output cap. Existing entries keep their settings.</small>
+        </div>
       </div>
     </section>
     <div class="set-foot">
       <button type="button" class="danger" :disabled="locked" @click="emit('remove')">Remove connection</button>
-      <button type="button" class="primary with-icon" :disabled="locked" @click="addModel">Add a model<Icon name="arrowRight" /></button>
+      <div class="set-foot-actions">
+        <span class="head-status" role="status">{{ discoverMsg }}</span>
+        <button type="button" class="primary with-icon" :disabled="locked || discovering" @click="discover">Discover models<Icon name="arrowRight" /></button>
+      </div>
     </div>
   </div>
 </template>
