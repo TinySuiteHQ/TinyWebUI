@@ -7,7 +7,7 @@
  */
 import { CONFIG_OWNED } from '../store/assistants.ts';
 import { APPROVAL_PRESETS, AVATAR_COLORS, DEFAULT_CHAT_SEARCH, MEMORY_MODES, type AssistantDef } from '../../shared/assistant.ts';
-import { checkDefinition, accessProblems } from './definition.ts';
+import { checkDefinition, accessProblems, ASSISTANT_MODEL_SCHEMA } from './definition.ts';
 import { updateAssistant, type AssistantDefaults } from './assistant.ts';
 import type { Store } from '../store/index.ts';
 import type { PolicyConfig } from '../access/policy.ts';
@@ -64,6 +64,8 @@ export function assistantToolDef(): ToolDef {
                   color: { type: 'string', description: `One of ${AVATAR_COLORS.join(', ')}, or a hex colour like #3fa79c.` }
                 }
               },
+              model: { type: ['string', 'null'], description: 'A permitted catalog id, or null to inherit.' },
+              modelSettings: { ...ASSISTANT_MODEL_SCHEMA, type: ['object', 'null'], description: 'Replaces the model overrides as a group. Keep unchanged values from list. Null resets all.' },
               tools: { type: ['array', 'null'], items: { type: 'string' }, description: 'Server names or full tool names it may use; null for everything the user may use.' },
               approval: { type: 'string', enum: APPROVAL_PRESETS.filter((p) => p !== 'never') },
               memory: { type: 'string', enum: [...MEMORY_MODES], description: 'own: it remembers apart from the user\'s other assistants. none: it has no long-term memory.' },
@@ -109,6 +111,8 @@ const searches = (def: AssistantDef) => {
 };
 const line = (a: { id: string; shared: boolean; builtin: string | null; def: AssistantDef }) =>
   `- ${a.def.name} (id ${a.id}${a.builtin === CONFIG_OWNED ? ', set in the config file' : a.builtin ? ', built in' : a.shared ? ', shared' : ', yours'})${a.def.description ? `: ${a.def.description}` : ''}`
+  + (a.def.model ? `; model: ${a.def.model}` : '')
+  + (a.def.modelSettings ? `; modelSettings: ${JSON.stringify(a.def.modelSettings)}` : '')
   + `; tools: ${a.def.tools ? a.def.tools.join(', ') || 'none' : 'all'}; memory: ${a.def.memory ?? 'shared'}`
   + `; searches: ${searches(a.def)}; searchable by others: ${a.def.searchable ? 'yes' : 'no'}`;
 

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ALL_USERS, scope, ownerOf, type Scope } from './scope.ts';
 import { parseColumn } from './wire.ts';
 import type { DatabaseSync } from 'node:sqlite';
-import { threadSearchAs, type AssistantDef } from '../../shared/assistant.ts';
+import { RETIRED_APPROVAL, threadSearchAs, type AssistantDef } from '../../shared/assistant.ts';
 import type { ChatStore } from './chats.ts';
 
 /** `builtin` of a row the config file declares and owns (config/declared.ts). */
@@ -33,6 +33,7 @@ export interface Assistant {
 const read = (row: AssistantRow): Assistant => {
   // Checked field by field when it was stored; only its shape is trusted here.
   const def = parseColumn(row.def_json, 'object') as AssistantDef | undefined;
+  if (def && (def.approval as string | undefined) === RETIRED_APPROVAL) def.approval = 'workspace';
   return {
     id: row.id, userId: row.user_id, shared: row.shared === 1, builtin: row.builtin,
     def: def && typeof def.name === 'string' ? def : { name: 'Assistant' },

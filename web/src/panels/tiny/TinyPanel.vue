@@ -114,7 +114,7 @@ const { isOpen } = usePanel(PANEL.TINY, {
               <select id="assistantScreenshots" v-model="draft.form.assistantScreenshots" :disabled="locked('assistantScreenshots')">
                 <option value="true">Show while browsing</option><option value="false">Don't show</option>
               </select>
-              <small>Shows TinySearch browser previews when available.</small></div>
+              <small>Shows browser previews when available.</small></div>
           </div>
         </details>
 

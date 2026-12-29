@@ -17,6 +17,7 @@
  * policy.js.
  */
 import type { CacheMode, ExtraBody, ReasoningReplay, ThinkingLevel, ThinkingSend } from '../harness/types.ts';
+import type { AssistantModelSettings } from '../../shared/assistant.ts';
 import type { RoleSettings } from '../access/policy.ts';
 import { REASONING_REPLAYS, THINKING_CHOICES as SHARED_THINKING_CHOICES, THINKING_LEVELS, THINKING_SENDS, THINKING_WORD, type CacheTtl, type ThinkingChoice } from '../../shared/settings.ts';
 
@@ -228,6 +229,7 @@ export function thinkingFor(cfg: Partial<CatalogConfig>, key: string | null | un
  * `model` (picked before the turn, in modelFor) and the question timeout (read
  * when a question is asked) are applied where they are used instead.
  */
+const ASSISTANT_OVERRIDES = ['temperature', 'maxTokens', 'maxToolRounds', 'cacheMode', 'cacheTtl', 'reasoningReplay'] as const satisfies readonly (keyof AssistantModelSettings)[];
 const ROLE_OVERRIDES = ['systemPrompt', 'temperature', 'maxTokens', 'maxToolRounds', 'toolApproval'] as const satisfies readonly (keyof RoleSettings)[];
 
 /**
@@ -236,11 +238,15 @@ const ROLE_OVERRIDES = ['systemPrompt', 'temperature', 'maxTokens', 'maxToolRoun
  * over both. extraBody merges, so an entry can add a reasoning knob without
  * restating the gateway's routing.
  */
-export function effectiveConfig<C extends CatalogConfig & { baseUrl: string; apiKey: string; extraBody: ExtraBody }>(cfg: C, key?: string | null, role: RoleSettings = {}): C {
+export function effectiveConfig<C extends CatalogConfig & { baseUrl: string; apiKey: string; extraBody: ExtraBody }>(cfg: C, key?: string | null, role: RoleSettings = {}, assistant?: AssistantModelSettings): C {
   const out = entryConfig(cfg, key);
   const set = ROLE_OVERRIDES.filter((k) => role[k] !== undefined);
-  if (!set.length) return out;
+  if (!set.length && !assistant) return out;
   const withRole = { ...out };
+  // Only these fields can come from an assistant. Role settings still win.
+  if (assistant) for (const k of ASSISTANT_OVERRIDES) {
+    if (assistant[k] !== undefined) (withRole as Record<string, unknown>)[k] = assistant[k];
+  }
   for (const k of set) (withRole as Record<string, unknown>)[k] = role[k];
   return withRole;
 }

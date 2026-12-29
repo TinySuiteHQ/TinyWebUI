@@ -61,12 +61,15 @@ test('the rows follow the file: made once, changed in place, removed with their 
   assert.equal(first.fromConfig, true);
   assert.equal(first.chatTitle, 'Morning', 'it has a chat of its own');
 
-  at([{ ...CHEF, prompt: 'You bake.' }], [{ ...MORNING, name: 'Dawn', cron: '0 6 * * *' }]);
+  const modelSettings = { temperature: 0, maxTokens: 800, maxToolRounds: 3, thinking: 'high', cacheMode: 'auto', cacheTtl: '5m', reasoningReplay: 'omit' };
+  assert.equal(problems({ assistants: [{ ...CHEF, modelSettings }] }), '');
+  at([{ ...CHEF, modelSettings, prompt: 'You bake.' }], [{ ...MORNING, name: 'Dawn', cron: '0 6 * * *' }]);
   const [moved] = store.automations.list(null);
   assert.equal(moved.id, first.id);
   assert.equal(moved.chatId, first.chatId, 'renamed and rescheduled in the same chat');
   assert.equal(moved.name, 'Dawn');
   assert.notEqual(moved.nextRunAt, first.nextRunAt);
+  assert.deepEqual(store.assistants.fromConfig()[0].def.modelSettings, modelSettings);
   assert.equal(store.assistants.fromConfig()[0].def.prompt, 'You bake.');
 
   const thread = store.chats.threadFor(store.assistants.fromConfig()[0].id, 'Chef', null).chat;

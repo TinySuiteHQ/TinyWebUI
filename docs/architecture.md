@@ -120,8 +120,9 @@ place, `server/assistant/assistant.ts`, from its definition:
 - **What it may use.** Only the tools and MCP servers it names, out of what the
   person may use. The harness's own tools always stay.
 - **When it asks.** Workspace ask-all, explicit always-ask tools and role requirements apply
-  to every assistant. An assistant's preset sets the other calls. Tiny's preset, `browse`, reads and moves around pages freely and asks before it
-  types, chooses or presses keys in one.
+  to every assistant. An assistant's preset sets the other calls. Every
+  assistant, Tiny included, follows the workspace's rule unless its own says otherwise,
+  and a preset goes by what a tool declares, never by its name.
 - **What it remembers.** The person's shared memory, its own, or none. See below.
 - **What it can look up, and who can look it up.** See below.
 - **How it answers.** With progress updates on (Chat behaviour), what it says
@@ -139,6 +140,43 @@ field by field in `assistant/definition.ts` before it is stored, and an unknown
 field is named rather than dropped. An assistant shared with everyone takes
 permission to change the workspace; deleting one keeps its threads as
 ordinary chats, as private as they were.
+
+### Model settings for one assistant
+
+In the assistant editor, **Model** sets the catalog ID and optional overrides.
+The same fields go in an exported assistant JSON file. For a shared assistant
+managed by `tinywebui.config.json`, add a stable `id` and put the definition
+in `assistants`. For example, with a catalog entry named `fast`, the entry looks like this.
+
+```json
+{
+  "assistants": [
+    {
+      "id": "editor",
+      "name": "Editor",
+      "model": "fast",
+      "modelSettings": {
+        "temperature": 0.2,
+        "maxTokens": 1200,
+        "maxToolRounds": 4,
+        "thinking": "low",
+        "cacheMode": "auto",
+        "cacheTtl": "5m",
+        "reasoningReplay": "auto"
+      }
+    }
+  ]
+}
+```
+
+Omit any setting to inherit it. Overrides follow the assistant when the model
+changes. Role settings take priority. A model that does not offer the requested
+thinking level uses its own default. The assistant prompt adds to the system
+prompt. Connections, provider request fields and model capabilities stay in
+the workspace catalog.
+
+A PATCH replaces `modelSettings` as a group. Send `"modelSettings": null` to
+reset the group while keeping the selected model.
 
 ### What an assistant remembers
 

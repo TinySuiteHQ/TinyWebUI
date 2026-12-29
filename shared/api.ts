@@ -815,7 +815,8 @@ export interface ThemesReply {
   multiUser: boolean;
   custom: CustomThemeView[];
 }
-export interface ModelsReply { models: { id: string; name: string | null }[]; supported: boolean; catalog?: boolean; restricted?: boolean; error?: string }
+export interface ModelChoice { id: string; name: string | null; thinking?: MeReply['thinking'] }
+export interface ModelsReply { models: ModelChoice[]; supported: boolean; catalog?: boolean; restricted?: boolean; error?: string }
 export interface ConnectorTestReply { ok: boolean; error?: string; status?: number; models?: number | null }
 
 export interface ChatOutlineReply { questions: { seq: number; text: string | null }[] }

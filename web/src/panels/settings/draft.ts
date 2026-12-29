@@ -7,25 +7,14 @@
  */
 import { newId } from '../../core/id.ts';
 import * as SETTING from '../../../../shared/settings.ts';
+import { CACHE_MODES, CACHE_TTLS, REASONING_REPLAY, options } from '../../chat/composer/model_options.ts';
 import { LEVEL_NAMES } from '../../chat/composer/levels.ts';
 import type { ConfigReply, ConnectorView, ModelEntryView } from '../../../../shared/api.ts';
 
 /** What a Save posts to /api/config: the keys that change, each as the server checks it. */
 export type ConfigPatch = Record<string, unknown>;
 
-// The values come from shared/settings.ts, which the server validates
-// against; a label is required for each (Record<T, string>), so a value added
-// there does not compile here until it reads as something.
-const options = <T extends string>(values: readonly T[], labels: Record<T, string>): [string, string][] =>
-  values.map((v) => [v, labels[v]]);
-
-export const CACHE_MODES = options(SETTING.CACHE_MODES, {
-  auto: 'Automatic', implicit: 'Stable prefix only', explicit: 'Anthropic cache_control', rolling: 'OpenRouter automatic', off: 'Off'
-});
-export const CACHE_TTLS = options(SETTING.CACHE_TTLS, { '5m': '5 minutes', '1h': '1 hour' });
-export const REASONING_REPLAY = options(SETTING.REASONING_REPLAYS, {
-  auto: 'Automatic', omit: 'Never', reasoning_content: 'reasoning_content', reasoning_details: 'reasoning_details'
-});
+export { CACHE_MODES, CACHE_TTLS, REASONING_REPLAY };
 export const LEVELS = options(SETTING.THINKING_CHOICES, LEVEL_NAMES);
 export const TOOL_APPROVALS = options(SETTING.TOOL_APPROVALS, { writes: 'MCP tools that write', all: 'Every MCP tool call', off: 'Never ask' });
 // How the level reaches the provider; 'auto' guesses from the endpoint (thinkingStyle in harness/provider.ts).

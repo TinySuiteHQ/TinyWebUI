@@ -5,12 +5,27 @@
  * is a problem rather than silently dropped, so a typo in a file is named.
  */
 import {
-  APPROVAL_PRESETS, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, ASSISTANT_FILE, isCustomColor,
-  type AssistantDef, type AssistantAvatar
+  APPROVAL_PRESETS, RETIRED_APPROVAL, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, ASSISTANT_FILE, isCustomColor,
+  type AssistantDef, type AssistantAvatar, type AssistantModelSettings
 } from '../../shared/assistant.ts';
+import { CACHE_MODES, CACHE_TTLS, REASONING_REPLAYS, THINKING_CHOICES } from '../../shared/settings.ts';
 import { CHECK_IN_TIME, modelsFor, type PolicyConfig } from '../access/policy.ts';
 import { findEntry } from '../config/models.ts';
 import type { UserRole } from '../store/users.ts';
+
+// The config schema, manage_assistant and the input checker share the same allowlist.
+export const ASSISTANT_MODEL_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    temperature: { type: 'number', minimum: 0, maximum: 2 },
+    maxTokens: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    maxToolRounds: { type: 'integer', minimum: 1, maximum: 50 },
+    thinking: { enum: THINKING_CHOICES },
+    cacheMode: { enum: CACHE_MODES },
+    cacheTtl: { enum: CACHE_TTLS },
+    reasoningReplay: { enum: REASONING_REPLAYS }
+  } satisfies Record<keyof AssistantModelSettings, object>
+} as const;
 
 export const NAME_MAX = 40;
 export const DESCRIPTION_MAX = 200;
@@ -23,7 +38,7 @@ const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 // An emoji, maybe with modifiers and joiners: short, and nothing that could be markup.
 const EMOJI = /^[^\s<>&"'`\\]{1,16}$/u;
 
-const FIELDS = new Set(['name', 'description', 'avatar', 'prompt', 'model', 'tools', 'approval', 'memory', 'chatSearch', 'searchable', 'replyPass', 'noEmDashes', 'screenshots', 'checkIn']);
+const FIELDS = new Set(['name', 'description', 'avatar', 'prompt', 'model', 'modelSettings', 'tools', 'approval', 'memory', 'chatSearch', 'searchable', 'replyPass', 'noEmDashes', 'screenshots', 'checkIn']);
 // What a file carries around the definition itself.
 const FILE_FIELDS = new Set(['format', 'version']);
 
@@ -57,6 +72,27 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
   text('description', DESCRIPTION_MAX);
   text('prompt', PROMPT_MAX);
   text('model', 200);
+
+  if (has('modelSettings')) {
+    const settings = raw.modelSettings;
+    if (!isObject(settings)) problems.push('modelSettings must be an object');
+    else {
+      const fields = ASSISTANT_MODEL_SCHEMA.properties;
+      for (const [key, value] of Object.entries(settings)) {
+        const path = `modelSettings.${key}`;
+        if (!Object.hasOwn(fields, key)) { problems.push(`${path} is not an assistant model setting`); continue; }
+        const rule = fields[key as keyof AssistantModelSettings];
+        if ('enum' in rule) {
+          if (!rule.enum.some(v => v === value)) problems.push(`${path} must be one of ${rule.enum.join(', ')}`);
+        } else if (typeof value !== 'number' || !Number.isFinite(value) || value < rule.minimum || value > rule.maximum
+          || (rule.type === 'integer' && !Number.isInteger(value))) {
+          problems.push(`${path} must be a ${rule.type === 'integer' ? 'whole number' : 'number'} from ${rule.minimum} to ${rule.maximum}`);
+        }
+      }
+      // Every key and its value have been checked against the typed schema above.
+      if (!problems.length && Object.keys(settings).length) def.modelSettings = settings as AssistantModelSettings;
+    }
+  }
 
   if (has('avatar')) {
     const a = raw.avatar;
@@ -93,7 +129,9 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
   }
 
   if (has('approval')) {
-    if (!(APPROVAL_PRESETS as readonly unknown[]).includes(raw.approval)) problems.push(`approval must be one of ${APPROVAL_PRESETS.join(', ')}`);
+    // A config file, a backup or an exported assistant may still name it.
+    if (raw.approval === RETIRED_APPROVAL) def.approval = 'workspace';
+    else if (!(APPROVAL_PRESETS as readonly unknown[]).includes(raw.approval)) problems.push(`approval must be one of ${APPROVAL_PRESETS.join(', ')}`);
     else def.approval = raw.approval as AssistantDef['approval'];
   }
   if (has('memory')) {

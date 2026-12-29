@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ModelsReply } from '../../../../shared/api.ts';
+import type { ModelChoice, ModelsReply } from '../../../../shared/api.ts';
 /**
  * Making or changing an assistant: its face and name, who it is (the
  * prompt), the model it answers with, the tools it may use (out of the
@@ -13,11 +13,12 @@ import { api } from '../../core/api.ts';
 import { useAssistant } from '../../stores/assistant.ts';
 import {
   AVATAR_COLORS, APPROVAL_PRESETS, DEFAULT_ASSISTANT_PROMPT, DEFAULT_CHAT_SEARCH,
-  isCustomColor, type ApprovalPreset, type AssistantAvatar, type AssistantDef, type AvatarColor, type AvatarKind, type CustomColor, type MemoryMode
+  isCustomColor, type ApprovalPreset, type AssistantAvatar, type AssistantDef, type AssistantModelSettings, type AvatarColor, type AvatarKind, type CustomColor, type MemoryMode
 } from '../../../../shared/assistant.ts';
 import type { AssistantDetailReply, AssistantMemoryReply, AssistantToolsReply } from '../../../../shared/api.ts';
 import Modal from '../../ui/Modal.vue';
-import MultiPick from '../../ui/MultiPick.vue';
+import AssistantModel from './AssistantModel.vue';
+import AssistantTools from './AssistantTools.vue';
 import PersonaAvatar from './PersonaAvatar.vue';
 import IntegrationView from '../IntegrationView.vue';
 import Icon from '../../ui/Icon.vue';
@@ -30,7 +31,7 @@ const loading = ref(true);
 const saving = ref(false);
 const error = ref('');
 const original = ref<AssistantDetailReply | null>(null);
-const catalog = ref<{ id: string, name: string }[]>([]);
+const catalog = ref<ModelChoice[]>([]);
 const tools = ref<AssistantToolsReply>({ servers: [], builtins: [] });
 /** Whether that list could be read: until then nothing picked can be called missing. */
 const toolsRead = ref(false);
@@ -38,11 +39,10 @@ const armed = ref(false);
 
 const builtin = computed(() => Boolean(original.value?.builtin));
 const editable = computed(() => !original.value || original.value.editable);
-const naturalApproval = computed<ApprovalPreset>(() => (builtin.value ? 'browse' : 'workspace'));
 
 type Tri = 'default' | 'on' | 'off';
 const form = reactive({
-  name: '', description: '', prompt: '', model: '',
+  name: '', description: '', prompt: '', model: '', modelSettings: {} as AssistantModelSettings,
   kind: 'emoji' as AvatarKind, emoji: '🤖', image: '', color: 'blue' as AvatarColor,
   toolsAll: true, picked: new Set<string>(),
   approval: 'workspace' as ApprovalPreset, memory: 'shared' as MemoryMode,
@@ -70,12 +70,11 @@ function pickColor(e: Event) {
   if (isCustomColor(value)) form.color = ownColor.value = value;
 }
 
-const APPROVAL_WORDS: Record<ApprovalPreset, string> = {
-  browse: 'Browse freely, ask before typing into a page',
-  'ask-writes': 'Ask before anything that changes something',
-  'ask-all': 'Ask before every tool call',
-  workspace: 'As the workspace decides',
-  never: 'Never ask'
+const APPROVAL_WORDS: Record<ApprovalPreset, [string, string]> = {
+  workspace: ['Workspace default', 'Follow the approval rules set for your workspace.'],
+  'ask-writes': ['Ask before changes', 'Allow read-only tools. Ask before other calls, including ones with unknown effects.'],
+  'ask-all': ['Ask every time', 'Ask before each call to a connected server.'],
+  never: ['Allow automatically', 'Let connected tools run without asking whenever workspace rules permit.']
 };
 const approvals = computed(() => APPROVAL_PRESETS.filter((p) => p !== 'never' || assistants.canShare || form.approval === 'never'));
 const apart = computed(() => tools.value.servers.filter((s) => s.ownMemory).map((s) => s.name));
@@ -102,13 +101,14 @@ function fill(d: AssistantDef) {
   form.description = d.description ?? '';
   form.prompt = d.prompt ?? '';
   form.model = d.model ?? '';
+  form.modelSettings = { ...d.modelSettings };
   const a = d.avatar ?? { kind: 'emoji', emoji: '🤖' };
   form.kind = a.kind; form.color = a.color ?? 'slate'; form.emoji = a.emoji ?? '🤖';
   if (isCustomColor(a.color)) ownColor.value = a.color;
   form.image = a.image ?? '';
   form.toolsAll = d.tools == null;
   form.picked = new Set(d.tools ?? []);
-  form.approval = d.approval ?? naturalApproval.value;
+  form.approval = d.approval ?? 'workspace';
   form.memory = d.memory ?? 'shared';
   const search = { ...DEFAULT_CHAT_SEARCH, ...d.chatSearch };
   form.searchChats = search.chats; form.searchAssistants = search.assistants;
@@ -126,8 +126,9 @@ function toDef(): AssistantDef {
   if (form.description.trim()) d.description = form.description.trim();
   if (form.prompt.trim()) d.prompt = form.prompt;
   if (form.model) d.model = form.model;
+  if (Object.keys(form.modelSettings).length) d.modelSettings = { ...form.modelSettings };
   if (!form.toolsAll) d.tools = [...form.picked];
-  if (form.approval !== naturalApproval.value) d.approval = form.approval;
+  if (form.approval !== 'workspace') d.approval = form.approval;
   if (form.memory !== 'shared') d.memory = form.memory;
   if (form.searchChats !== DEFAULT_CHAT_SEARCH.chats || form.searchAssistants !== DEFAULT_CHAT_SEARCH.assistants) {
     d.chatSearch = { chats: form.searchChats, assistants: form.searchAssistants };
@@ -147,43 +148,6 @@ function patchOf(before: AssistantDef, after: AssistantDef): Record<string, unkn
   for (const k of keys) if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out[k] = after[k] === undefined ? null : after[k];
   return out;
 }
-
-/* ---------- tools ---------- */
-
-const serverOn = (name: string) => form.picked.has(name);
-const toolOn = (server: string, tool: string) => form.picked.has(server) || form.picked.has(tool);
-function toggleServer(name: string, on: boolean) {
-  const server = tools.value.servers.find((s) => s.name === name);
-  for (const t of server?.tools ?? []) form.picked.delete(t.name);
-  if (on) form.picked.add(name); else form.picked.delete(name);
-}
-function toggleTool(server: string, tool: string, on: boolean) {
-  const all = tools.value.servers.find((s) => s.name === server)?.tools.map((t) => t.name) ?? [];
-  if (form.picked.has(server)) {
-    // The whole server was on: it becomes each of its tools but this one.
-    form.picked.delete(server);
-    for (const t of all) if (t !== tool) form.picked.add(t);
-    return;
-  }
-  if (on) form.picked.add(tool); else form.picked.delete(tool);
-  if (all.length && all.every((t) => form.picked.has(t))) toggleServer(server, true);
-}
-const countOn = (server: string) => {
-  const s = tools.value.servers.find((x) => x.name === server);
-  if (!s) return 0;
-  return form.picked.has(server) ? s.tools.length : s.tools.filter((t) => form.picked.has(t.name)).length;
-};
-// The servers it has something of, and anything picked that is not available to this person now.
-const serverOptions = computed(() => tools.value.servers.map((s) => ({ value: s.name, note: `${s.tools.length} ${s.tools.length === 1 ? 'tool' : 'tools'}` })));
-const pickedServers = computed(() => {
-  const known = new Set([...tools.value.servers.flatMap((s) => [s.name, ...s.tools.map((t) => t.name)]), ...tools.value.builtins.map((b) => b.name)]);
-  return [...tools.value.servers.map((s) => s.name).filter((n) => countOn(n) || serverOn(n)), ...[...form.picked].filter((n) => !known.has(n))];
-});
-function pickServers(next: string[]) {
-  for (const n of pickedServers.value) if (!next.includes(n)) toggleServer(n, false);
-  for (const n of next) if (!pickedServers.value.includes(n)) toggleServer(n, true);
-}
-function toggleBuiltin(name: string, on: boolean) { if (on) form.picked.add(name); else form.picked.delete(name); }
 
 /* ---------- picture ---------- */
 
@@ -220,10 +184,10 @@ onMounted(async () => {
     const [found, toolList, models] = await Promise.all([
       props.id ? assistants.detail(props.id) : Promise.resolve(null),
       assistants.tools().then((t) => { toolsRead.value = true; return t; }).catch(() => ({ servers: [], builtins: [] } as AssistantToolsReply)),
-      api.get<ModelsReply>('/api/models').catch(() => ({ models: [], catalog: false }))
+      api.get<ModelsReply>('/api/models?assistant=1').catch(() => ({ models: [], catalog: false }))
     ]);
     tools.value = toolList;
-    catalog.value = models.catalog ? (models.models || []).map((m) => ({ id: m.id, name: m.name || m.id })) : [];
+    catalog.value = models.catalog ? models.models : [];
     original.value = found;
     if (found) fill(found.def);
     else form.color = AVATAR_COLORS[1 + Math.floor(Math.random() * (AVATAR_COLORS.length - 1))]!;
@@ -316,7 +280,8 @@ async function exportIt() {
     </div>
     <form v-show="!viewing" class="modal-body assistant-form" @submit.prevent="save" @invalid.capture="revealInvalid">
       <p v-if="loading" class="field-hint">Loading…</p>
-      <fieldset v-else :disabled="!editable || saving" class="assistant-fields">
+      <div v-else class="assistant-scroll">
+      <fieldset :disabled="!editable || saving" class="assistant-fields">
         <!-- Who it is -->
         <section class="assistant-section">
           <div class="assistant-identity">
@@ -359,59 +324,23 @@ async function exportIt() {
             <p class="field-hint">Added to the system prompt in its thread.
               {{ builtin ? 'Empty uses the workspace\'s persona for Tiny.' : 'It already knows to write like a messenger, react and keep it short.' }}</p>
           </div>
-          <details v-if="catalog.length" class="assistant-section">
-            <summary>Model <span class="meta">{{ catalog.find((item) => item.id === form.model)?.name || form.model || 'Default' }}</span></summary>
-            <div class="field">
-              <label class="field-label" for="assistantModel">Model</label>
-              <select id="assistantModel" v-model="form.model">
-                <option value="">Default (the workspace's, else the one picked in the composer)</option>
-                <option v-for="m in catalog" :key="m.id" :value="m.id">{{ m.name }}</option>
-                <option v-if="form.model && !catalog.some((m) => m.id === form.model)" :value="form.model">{{ form.model }} (not available to you)</option>
-              </select>
-            </div>
-          </details>
           <label v-if="!id && assistants.canShare" class="choice">
             <input v-model="form.shared" type="checkbox">
             <span><b>Share with everyone</b><small>Everyone in this workspace sees it and gets a thread of their own with it. Only people who may change the workspace can edit it.</small></span>
           </label>
         </section>
 
-        <!-- What it can do -->
+        <AssistantModel v-model:model="form.model" v-model:settings="form.modelSettings" :catalog="catalog" />
+        <AssistantTools v-model:all="form.toolsAll" v-model:picked="form.picked" :tools="tools" :loaded="toolsRead" />
         <details class="assistant-section">
-          <summary><span>Tools and permissions</span> <span class="meta">{{ form.toolsAll ? 'All available' : 'Selected tools' }}</span></summary>
-          <div class="assistant-tools-mode" role="radiogroup" aria-label="Tools">
-            <label class="choice"><input v-model="form.toolsAll" type="radio" :value="true"><span><b>Everything you can use</b><small>Including tools added later.</small></span></label>
-            <label class="choice"><input v-model="form.toolsAll" type="radio" :value="false"><span><b>Only these</b><small>The basics (asking you, tasks, reading attachments) always stay.</small></span></label>
-          </div>
-          <MultiPick v-if="!form.toolsAll" :model-value="pickedServers" :options="serverOptions" :disabled="!editable" :complete="toolsRead"
-                     label="MCP servers it can use" placeholder="Search servers…" missing="Not available to you right now" @update:model-value="pickServers" />
-          <div v-if="!form.toolsAll" class="assistant-tools">
-            <p v-if="!form.picked.size" class="field-hint">Nothing picked: it has only the basics.</p>
-            <details v-for="s in tools.servers.filter((x) => pickedServers.includes(x.name))" :key="s.name" class="assistant-server">
-              <summary>
-                <input type="checkbox" :checked="serverOn(s.name)" :indeterminate.prop="!serverOn(s.name) && countOn(s.name) > 0"
-                       :aria-label="`All of ${s.name}`" @click.stop @change="toggleServer(s.name, ($event.target as HTMLInputElement).checked)">
-                <span class="assistant-server-name">{{ s.name }}</span>
-                <span class="assistant-server-count">{{ countOn(s.name) }}/{{ s.tools.length }}</span>
-              </summary>
-              <label v-for="t in s.tools" :key="t.name" class="assistant-tool">
-                <input type="checkbox" :checked="toolOn(s.name, t.name)" @change="toggleTool(s.name, t.name, ($event.target as HTMLInputElement).checked)">
-                <span><code>{{ t.name.slice(s.name.length + 2) || t.name }}</code><small v-if="t.description">{{ t.description }}</small></span>
-              </label>
-            </details>
-            <div class="assistant-builtins">
-              <label v-for="b in tools.builtins" :key="b.name" class="assistant-tool">
-                <input type="checkbox" :checked="form.picked.has(b.name)" @change="toggleBuiltin(b.name, ($event.target as HTMLInputElement).checked)">
-                <span><code>{{ b.name }}</code><small v-if="b.description">{{ b.description }}</small></span>
-              </label>
-            </div>
-          </div>
+          <summary>Tool approvals <span class="meta">{{ APPROVAL_WORDS[form.approval][0] }}</span></summary>
           <div class="field">
-            <label class="field-label" for="assistantApproval">Approval</label>
-            <select id="assistantApproval" v-model="form.approval">
-              <option v-for="p in approvals" :key="p" :value="p">{{ APPROVAL_WORDS[p] }}</option>
+            <label class="field-label" for="assistantApproval">When connected tools need permission</label>
+            <select id="assistantApproval" v-model="form.approval" aria-describedby="approvalHelp">
+              <option v-for="p in approvals" :key="p" :value="p">{{ APPROVAL_WORDS[p][0] }}</option>
             </select>
-            <p class="field-hint">Which of its tool calls wait for you. Tools that change the app itself (MCP servers, assistants) always ask.</p>
+            <p id="approvalHelp" class="field-hint">{{ APPROVAL_WORDS[form.approval][1] }}</p>
+            <p class="field-hint">Required approvals still apply. Built-in tools have their own rules.</p>
           </div>
         </details>
         <details class="assistant-section assistant-privacy">
@@ -429,10 +358,10 @@ async function exportIt() {
           <div class="field">
             <span id="assistantSearchLabel" class="field-label">Chat history</span>
             <div role="group" aria-labelledby="assistantSearchLabel" class="assistant-tools-mode">
-              <label class="choice"><input v-model="form.searchChats" type="checkbox"><span><b>Search my chats</b><small>Can look up your ordinary conversations.</small></span></label>
-              <label class="choice"><input v-model="form.searchAssistants" type="checkbox"><span><b>Search other assistants</b><small>Can look up assistant conversations that permit searching.</small></span></label>
+              <label class="choice"><input v-model="form.searchChats" :disabled="noSearchTool" type="checkbox"><span><b>Search my chats</b><small>Can look up your ordinary conversations.</small></span></label>
+              <label class="choice"><input v-model="form.searchAssistants" :disabled="noSearchTool" type="checkbox"><span><b>Search other assistants</b><small>Can look up assistant conversations that permit searching.</small></span></label>
             </div>
-            <p v-if="noSearchTool && (form.searchChats || form.searchAssistants)" class="field-hint">Its selected tools leave out <code>search_chats</code>, so it cannot search until you add it under Tools and permissions.</p>
+            <p v-if="noSearchTool" class="field-hint">Enable “Search conversations” under Tools to use these settings.</p>
           </div>
           <div class="field">
             <span id="assistantPrivacyLabel" class="field-label">Conversation privacy</span>
@@ -449,9 +378,9 @@ async function exportIt() {
           <summary>Replies <span class="meta">{{ form.replyPass === 'on' ? 'Short replies' : form.replyPass === 'off' ? 'Full replies' : 'Workspace style' }}</span></summary>
           <div class="assistant-tri">
             <label for="assistantReplyPass">Short replies</label>
-            <select id="assistantReplyPass" v-model="form.replyPass"><option value="default">Default</option><option value="on">Rewrite a long answer as a text</option><option value="off">Send the answer as written</option></select>
+            <select id="assistantReplyPass" v-model="form.replyPass"><option value="default">Default</option><option value="on">Shorten long replies</option><option value="off">Keep full replies</option></select>
             <label for="assistantNoEmDashes">Em dashes</label>
-            <select id="assistantNoEmDashes" v-model="form.noEmDashes"><option value="default">Default</option><option value="on">Never: replace them</option><option value="off">Leave as written</option></select>
+            <select id="assistantNoEmDashes" v-model="form.noEmDashes"><option value="default">Default</option><option value="on">Replace</option><option value="off">Keep</option></select>
             <label for="assistantScreenshots">Page screenshots</label>
             <select id="assistantScreenshots" v-model="form.screenshots"><option value="default">Default</option><option value="on">Show while browsing</option><option value="off">Don't show</option></select>
           </div>
@@ -469,10 +398,11 @@ async function exportIt() {
               <textarea v-model="form.checkInPrompt" rows="2" maxlength="4000" aria-label="What to look for"
                         placeholder="What to look for (optional): e.g. new releases of the tools I use" />
             </template>
-            <p class="field-hint">It messages you only when it finds something worth it. Changes apply to your thread; each person's check-in is an automation of their own.</p>
+            <p class="field-hint">It messages you only when it finds something worth it. Each person has their own schedule.</p>
           </div>
         </details>
       </fieldset>
+      </div>
       <button v-if="original && apart.length && original.def.memory === 'own'" type="button" class="assistant-memories-open" @click="viewMemories">View its memories</button>
       <div v-if="armed && remembered !== 0" class="field">
         <span id="assistantFateLabel" class="field-label">{{ remembered === null ? 'It may have memories of its own' : `It has ${remembered} ${remembered === 1 ? 'memory' : 'memories'} of its own` }}</span>

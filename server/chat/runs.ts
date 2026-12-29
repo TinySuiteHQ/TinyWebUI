@@ -156,19 +156,19 @@ export function createRuns(app: RunsApp) {
     // Always sent when the model has a level. An endpoint that ignores it
     // answers as usual; one that rejects it has the field dropped for the
     // rest of this turn (post() in provider.ts). Nothing is remembered.
-    const think = thinkingFor(app.cfg, model, thinking);
+    const assistant = chatId ? assistantOf(chatId) : null;
+    const think = thinkingFor(app.cfg, model, assistant?.modelSettings?.thinking ?? thinking);
     // The role's settings for this model are looked up by its catalog id, which is how the role editor names it.
     const entry = findEntry(app.cfg, model ?? app.cfg.model);
     const modelId = entry?.id ?? model ?? app.cfg.model;
     const roleSettings = roleSettingsFor(app.cfg, role, modelId);
-    const base = { ...effectiveConfig(app.cfg, model, roleSettings), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
+    const base = { ...effectiveConfig(app.cfg, model, roleSettings, assistant?.modelSettings), thinkingLevel: think?.level ?? null, thinkingSend: think?.send, thinkingValue: think?.value ?? null,
       // Whether tools' pictures may reach this model; a model that turns out to refuse them anyway is handled in post().
       images: takesImages(entry) };
     // A chat moved into a folder, or a folder's prompt edited, counts from the
     // next turn on. The folder's comes last, as the most specific of the three.
     const row = chatId ? store.chats.byId(chatId) : null;
     const folderPrompt = row ? store.chats.folderPromptFor(row) : '';
-    const assistant = chatId ? assistantOf(chatId) : null;
     const cfg = { ...base, systemPrompt: [
       base.systemPrompt,
       assistant?.prompt ?? '',

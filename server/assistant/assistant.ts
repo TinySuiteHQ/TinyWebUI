@@ -9,8 +9,7 @@
  *  - It may use only the tools its definition names, out of what the person
  *    may (toolAllowed); the harness's own tools always stay.
  *  - Its approval preset decides before the workspace's rule does
- *    (approvalPolicy); 'browse' is Tiny's: it browses freely but asks before
- *    it types anything into a page.
+ *    (approvalPolicy). It goes by what a tool declares, never by its name.
  *  - With its own memory it reaches per-person servers as an identity of its
  *    own (the hub's principal, suffixed with the assistant's id).
  *  - After the work, one more request without tools turns the full answer
@@ -96,25 +95,6 @@ export function needsReply(draft: string, usedTools: boolean): boolean {
   return usedTools && text.length > MESSAGE_MAX;
 }
 
-const FREE = new Set(['search', 'scrape_urls', 'get_current_datetime', 'browser_navigate']);
-// Moving around a page runs; select and press ask with type, since each
-// enters something (Enter in a form submits it).
-const BROWSE = new Set(['look', 'click', 'hover', 'scroll', 'back', 'forward', 'wait_for', 'tabs', 'close']);
-
-/**
- * The assistant's own approval rule, over the deployment's: reading and
- * browsing run, typing into a page asks. A tool is matched by its own name
- * after the server prefix (tinysearch__browser_act -> browser_act), so it
- * holds whatever the search server is called. Anything else: null, the
- * deployment's policy decides.
- */
-export function assistantApproval(name: string, args: ToolArgs | undefined): 'ask' | 'auto' | null {
-  const tool = name.includes('__') ? name.slice(name.lastIndexOf('__') + 2) : name;
-  if (FREE.has(tool)) return 'auto';
-  if (tool === 'browser_act') return BROWSE.has(String(args?.action ?? '')) ? 'auto' : 'ask';
-  return null;
-}
-
 export function reactToolDef(): ToolDef {
   return {
     type: 'function',
@@ -154,6 +134,7 @@ export interface ResolvedAssistant {
   name: string;
   /** The model it always answers with, or null for the person's pick. */
   model: string | null;
+  modelSettings?: AssistantDef['modelSettings'];
   prompt: string;
   tools: string[] | null;
   approval: ApprovalPreset;
@@ -184,9 +165,10 @@ export function resolveAssistant(a: Assistant, cfg: AssistantDefaults): Resolved
     id: a.id,
     name: d.name,
     model: d.model || cfg.assistantModel || null,
+    modelSettings: d.modelSettings,
     prompt: personaPrompt(a, cfg),
     tools: d.tools ?? null,
-    approval: d.approval ?? (isTiny(a) ? 'browse' : 'workspace'),
+    approval: d.approval ?? 'workspace',
     memory: d.memory ?? 'shared',
     chatSearch: { ...DEFAULT_CHAT_SEARCH, ...d.chatSearch },
     replyPass: or(d.replyPass, cfg.assistantReplyPass),
@@ -215,7 +197,6 @@ export function toolAllowed(list: string[] | null, name: string, serverOf: (name
  */
 export function approvalPolicy(preset: ApprovalPreset, hub: ToolFacts): ((name: string, args: ToolArgs) => 'ask' | 'auto' | null) | null {
   if (preset === 'workspace') return null;
-  if (preset === 'browse') return assistantApproval;
   return (name, args) => {
     if (hub.isLocal?.(name)) return null;
     if (preset === 'never') return 'auto';

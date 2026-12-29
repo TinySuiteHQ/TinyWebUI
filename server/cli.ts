@@ -20,7 +20,7 @@ import { hiddenToolsProblems } from './mcp_hidden.ts';
 import { hashPassword } from './access/auth.ts';
 import { normalizeEmail } from './access/email.ts';
 import { audit } from './audit.ts';
-import { fromFile, toFile, accessProblems, NAME_MAX, DESCRIPTION_MAX, PROMPT_MAX, CHECK_IN_PROMPT_MAX } from './assistant/definition.ts';
+import { fromFile, toFile, accessProblems, ASSISTANT_MODEL_SCHEMA, NAME_MAX, DESCRIPTION_MAX, PROMPT_MAX, CHECK_IN_PROMPT_MAX } from './assistant/definition.ts';
 import { CONFIG_OWNED } from './store/assistants.ts';
 import { APPROVAL_PRESETS, ASSISTANT_FILE, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, type AssistantDef } from '../shared/assistant.ts';
 import type { UserRole, UserStatus } from './store/users.ts';
@@ -652,6 +652,7 @@ export function configSchema() {
           properties: { kind: { enum: AVATAR_KINDS }, color: { anyOf: [{ enum: AVATAR_COLORS }, { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }] }, emoji: { type: 'string' }, image: { type: 'string', description: 'A data: URL (png, jpeg or webp).' } }
         },
         model: { type: 'string', description: 'A catalog id it always answers with.' },
+        modelSettings: ASSISTANT_MODEL_SCHEMA,
         tools: { type: ['array', 'null'], items: { type: 'string' }, description: 'Server names, tool names or built-in tools; null or unset: all.' },
         approval: { enum: APPROVAL_PRESETS }, memory: { enum: MEMORY_MODES },
         chatSearch: {

@@ -7,6 +7,18 @@
  * two cannot drift.
  */
 
+import type { CacheMode, CacheTtl, ReasoningReplay, ThinkingChoice } from './settings.ts';
+
+export interface AssistantModelSettings {
+  temperature?: number;
+  maxTokens?: number;
+  maxToolRounds?: number;
+  thinking?: ThinkingChoice;
+  cacheMode?: CacheMode;
+  cacheTtl?: CacheTtl;
+  reasoningReplay?: ReasoningReplay;
+}
+
 /** chats.kind of a person's thread with an assistant (one per assistant per person). */
 export const ASSISTANT_KIND = 'assistant';
 
@@ -34,14 +46,15 @@ export interface AssistantAvatar {
 
 /**
  * Which of an assistant's tool calls wait for the person, over the workspace's rule:
- *  - browse      reading and browsing run, typing, choosing or pressing keys in a page asks; the rest as the workspace says (Tiny's)
  *  - ask-writes  anything not declared read-only asks
  *  - ask-all     every tool call asks
  *  - workspace   the workspace's own rule, unchanged
  *  - never       nothing asks (only someone who may change the workspace can choose it)
  */
-export const APPROVAL_PRESETS = ['browse', 'ask-writes', 'ask-all', 'workspace', 'never'] as const;
+export const APPROVAL_PRESETS = ['ask-writes', 'ask-all', 'workspace', 'never'] as const;
 export type ApprovalPreset = typeof APPROVAL_PRESETS[number];
+/** A preset that is gone: it knew one search server's tools by name. Definitions saved or exported with it follow the workspace. */
+export const RETIRED_APPROVAL = 'browse';
 
 /**
  * shared: the assistant knows what the person's other assistants know (one
@@ -86,6 +99,7 @@ export interface AssistantDef {
   prompt?: string;
   /** A catalog id it always answers with; empty for the workspace default, then the person's pick. */
   model?: string;
+  modelSettings?: AssistantModelSettings;
   /**
    * The tools it may use, out of what the person may: a server name (all its
    * tools), a tool's full name, or a built-in tool. Omitted or null: all of them.

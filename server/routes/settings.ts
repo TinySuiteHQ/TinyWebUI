@@ -1,5 +1,5 @@
 import { json, readJson, oneOf } from '../http.ts';
-import { isClosed, enabledEntries, publicEntry, findConnector } from '../config/models.ts';
+import { isClosed, enabledEntries, publicEntry, thinkingView, findConnector } from '../config/models.ts';
 import { modelsFor, SECRET_PATCH_KEYS } from '../access/policy.ts';
 import { audit } from '../audit.ts';
 import { setOverride } from '../config/approval.ts';
@@ -69,13 +69,16 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
     // The provider's own model list, for the composer's model picker. Not
     // every OpenAI-compatible endpoint serves /models, so a failure is an
     // answer too: the picker falls back to typing an id.
-    { method: 'GET', path: /^\/api\/models$/, feature: FEATURE.MODEL_PICKER, handle: async ({ res, auth }) => {
+    { method: 'GET', path: /^\/api\/models$/, feature: FEATURE.MODEL_PICKER, handle: async ({ res, auth, url }) => {
       const cfg = config();
       const allowed = modelsFor(cfg, auth.role);
       // A catalog is the whole list: its labels, never the provider's ids.
       if (isClosed(cfg)) {
         const entries = enabledEntries(cfg).filter((e) => allowed === '*' || allowed.includes(e.id));
-        return json(res, 200, { supported: true, restricted: true, catalog: true, models: entries.map(publicEntry) } satisfies ModelsReply);
+        const models = url.searchParams.has('assistant')
+          ? entries.map(e => ({ ...publicEntry(e), thinking: thinkingView(e.thinking) }))
+          : entries.map(publicEntry);
+        return json(res, 200, { supported: true, restricted: true, catalog: true, models } satisfies ModelsReply);
       }
       const all = await listModels();
       if (allowed === '*') return json(res, 200, all);
