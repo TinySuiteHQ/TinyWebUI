@@ -43,9 +43,10 @@ export type ApprovalPreset = typeof APPROVAL_PRESETS[number];
 /**
  * shared: the assistant knows what the person's other assistants know (one
  * identity on per-person servers such as TinyContext's memory). own: it
- * connects to them as an identity of its own, so it remembers apart.
+ * connects to them as an identity of its own, so it remembers apart. none: it
+ * is not offered the memory servers' tools at all.
  */
-export const MEMORY_MODES = ['shared', 'own'] as const;
+export const MEMORY_MODES = ['shared', 'own', 'none'] as const;
 export type MemoryMode = typeof MEMORY_MODES[number];
 
 /**

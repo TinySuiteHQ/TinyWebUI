@@ -654,7 +654,8 @@
           "memory": {
             "enum": [
               "shared",
-              "own"
+              "own",
+              "none"
             ]
           },
           "chatSearch": {

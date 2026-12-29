@@ -17,7 +17,7 @@ import { usePanel } from '../usePanel.ts';
 import { featureName, plural, roleLabel, roleSettingsSummary, when } from './admin_words.ts';
 import PersonRow from './PersonRow.vue';
 import RoleEditor from './RoleEditor.vue';
-import IntegrationView from '../mcp/IntegrationView.vue';
+import IntegrationView from '../../chat/IntegrationView.vue';
 import Markdown from '../../chat/Markdown.vue';
 import Icon from '../../ui/Icon.vue';
 

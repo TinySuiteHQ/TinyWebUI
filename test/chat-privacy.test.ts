@@ -181,7 +181,7 @@ test('automations do not carry a private conversation out, and can still be stop
   store.close();
 });
 
-test('a change of access asks every time, whatever was allowed before', () => {
+test('a change of access asks every time, whatever was allowed before', async () => {
   const update = (definition: object) => ({ action: 'update', id: 'a', definition });
   for (const d of [{ memory: 'shared' }, { chatSearch: { assistants: true } }, { searchable: true }, { tools: null }, { searchable: null }]) assert.ok(changesAccess(update(d)), JSON.stringify(d));
   assert.ok(changesAccess({ action: 'create', definition: { name: 'x', searchable: true } }));
@@ -195,10 +195,10 @@ test('a change of access asks every time, whatever was allowed before', () => {
 
   const store = new Store(':memory:');
   const a = store.assistants.create(DEFS.Therapist!, {}, null);
-  const deps = { store, cfg: () => ({ authMode: 'local' }), roleOf: () => null, userId: null, isRunning: () => false, automations: () => false, rearm: () => {} } as any;
-  callManageAssistant({ action: 'update', id: a.id, definition: { chatSearch: { assistants: true } } }, deps);
+  const deps = { store, cfg: () => ({ authMode: 'local' }), roleOf: () => null, userId: null, isRunning: () => false, automations: () => false, rearm: () => {}, ownMemory: async () => [] } as any;
+  await callManageAssistant({ action: 'update', id: a.id, definition: { chatSearch: { assistants: true } } }, deps);
   assert.deepEqual(store.assistants.byId(a.id)!.def.chatSearch, { chats: false, assistants: true });
-  assert.match(callManageAssistant({ action: 'list' }, deps), /Therapist .*searches: other assistants; searchable by others: no/);
+  assert.match(await callManageAssistant({ action: 'list' }, deps), /Therapist .*searches: other assistants; searchable by others: no/);
   store.close();
 });
 

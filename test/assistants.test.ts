@@ -173,35 +173,36 @@ test('a schema-20 database: its Tiny chat becomes Tiny\'s thread', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('manage_assistant makes, changes and deletes only the person\'s own', () => {
+test('manage_assistant makes, changes and deletes only the person\'s own', async () => {
   const store = new Store(':memory:');
   const running = new Set<string>();
   let rearmed = 0;
   const deps = {
     store, cfg: () => ({ authMode: 'local' }), roleOf: () => null, userId: null,
-    isRunning: (id: string) => running.has(id), automations: () => true, rearm: () => { rearmed++; }
+    isRunning: (id: string) => running.has(id), automations: () => true, rearm: () => { rearmed++; },
+    ownMemory: async () => [], forgetMemory: async () => {}
   };
-  const made = callManageAssistant({ action: 'create', definition: { name: 'Coach', prompt: 'You coach running.', tools: ['web'] } }, deps);
+  const made = await callManageAssistant({ action: 'create', definition: { name: 'Coach', prompt: 'You coach running.', tools: ['web'] } }, deps);
   assert.match(made, /^Created Coach \(id /);
   const id = /id ([\w-]+)/.exec(made)![1]!;
-  assert.match(callManageAssistant({ action: 'list' }, deps), /Coach \(id [\w-]+, yours\); tools: web; memory: shared/);
-  assert.equal(callManageAssistant({ action: 'update', id, definition: { memory: 'own', tools: null } }, deps), 'Updated Coach.');
+  assert.match(await callManageAssistant({ action: 'list' }, deps), /Coach \(id [\w-]+, yours\); tools: web; memory: shared/);
+  assert.equal(await callManageAssistant({ action: 'update', id, definition: { memory: 'own', tools: null } }, deps), 'Updated Coach.');
   assert.deepEqual([store.assistants.byId(id)!.def.memory, store.assistants.byId(id)!.def.tools], ['own', null]);
-  assert.match(callManageAssistant({ action: 'update', id: TINY_ID, definition: { name: 'x' } }, deps), /shared with the workspace/);
-  assert.match(callManageAssistant({ action: 'create', definition: { name: 'x', approval: 'never' } }, deps), /needs permission/);
-  assert.match(callManageAssistant({ action: 'create', definition: {} }, deps), /name is required/);
+  assert.match(await callManageAssistant({ action: 'update', id: TINY_ID, definition: { name: 'x' } }, deps), /shared with the workspace/);
+  assert.match(await callManageAssistant({ action: 'create', definition: { name: 'x', approval: 'never' } }, deps), /needs permission/);
+  assert.match(await callManageAssistant({ action: 'create', definition: {} }, deps), /name is required/);
 
   // A check-in changed by the model moves the thread's automation, as one changed on the page does.
   const thread = ensureThread(store, store.assistants.byId(id)!, null, { automations: true, timezone: 'UTC' });
-  assert.equal(callManageAssistant({ action: 'update', id, definition: { checkIn: { time: '07:30' } } }, deps), 'Updated Coach.');
+  assert.equal(await callManageAssistant({ action: 'update', id, definition: { checkIn: { time: '07:30' } } }, deps), 'Updated Coach.');
   assert.equal(store.automations.list(null).find((a) => a.chatId === thread.id)?.cron, '30 7 * * *');
   assert.equal(rearmed, 1, 'and the scheduler looks again');
 
   // Not while it is writing a reply.
   running.add(thread.id);
-  assert.match(callManageAssistant({ action: 'delete', id }, deps), /writing a reply/);
+  assert.match(await callManageAssistant({ action: 'delete', id }, deps), /writing a reply/);
   running.clear();
-  assert.match(callManageAssistant({ action: 'delete', id }, deps), /^Deleted Coach/);
+  assert.match(await callManageAssistant({ action: 'delete', id }, deps), /^Deleted Coach/);
   assert.equal(store.automations.list(null).length, 0, 'its check-in went with it');
 });
 
@@ -299,7 +300,7 @@ test('end to end: a custom assistant, its tools, approval and own memory; listed
   try {
     // What may be handed out: tools by server, and which servers keep data per person.
     const tools = (await json('GET', '/api/assistants/tools')).data;
-    assert.deepEqual(tools.servers.map((s: any) => [s.name, s.perPerson]), [['mem', true], ['web', false]]);
+    assert.deepEqual(tools.servers.map((s: any) => [s.name, s.ownMemory]), [['mem', true], ['web', false]]);
     assert.ok(tools.builtins.some((b: any) => b.name === 'manage_assistant'));
     assert.ok(!tools.builtins.some((b: any) => b.name === 'ask_user'), 'the harness\'s own are not a choice');
 

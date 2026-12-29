@@ -26,6 +26,8 @@ export const MANAGE_ASSISTANT = 'manage_assistant';
 const ACCESS_FIELDS = ['memory', 'chatSearch', 'searchable', 'tools'] as const;
 export function changesAccess(args: ToolArgs): boolean {
   const def = args?.definition;
+  // Deleting memories cannot be undone, so that asks every time too.
+  if (args?.action === 'delete') return args.memories === 'delete';
   return (args?.action === 'create' || args?.action === 'update') && Boolean(def) && typeof def === 'object'
     && ACCESS_FIELDS.some((k) => (def as Record<string, unknown>)[k] !== undefined);
 }
@@ -46,6 +48,7 @@ export function assistantToolDef(): ToolDef {
         properties: {
           action: { type: 'string', enum: ['list', 'create', 'update', 'delete'] },
           id: { type: 'string', description: 'update, delete: the assistant\'s id, from list.' },
+          memories: { type: 'string', enum: ['keep', 'delete'], description: 'delete: what happens to what it remembered on its own. Ask the user which.' },
           definition: {
             type: 'object',
             description: 'create: the whole assistant (name required); update: only the fields to change (null resets one to the default).',
@@ -63,7 +66,7 @@ export function assistantToolDef(): ToolDef {
               },
               tools: { type: ['array', 'null'], items: { type: 'string' }, description: 'Server names or full tool names it may use; null for everything the user may use.' },
               approval: { type: 'string', enum: APPROVAL_PRESETS.filter((p) => p !== 'never') },
-              memory: { type: 'string', enum: [...MEMORY_MODES], description: 'own: it remembers apart from the user\'s other assistants.' },
+              memory: { type: 'string', enum: [...MEMORY_MODES], description: 'own: it remembers apart from the user\'s other assistants. none: it has no long-term memory.' },
               chatSearch: {
                 type: 'object', description: 'What it may look up with search_chats.',
                 properties: {
@@ -91,6 +94,9 @@ export interface AssistantToolDeps {
   roleOf: (userId: string | null) => UserRole | null;
   /** Whether a reply is being written in a chat: an assistant is not deleted under one. */
   isRunning: (chatId: string) => boolean;
+  /** What an assistant remembered on its own (assistant/memory.ts). */
+  ownMemory: (userId: string | null, id: string) => Promise<{ count: number | null }[]>;
+  forgetMemory: (userId: string | null, id: string) => Promise<void>;
   /** Whether this person may have automations, which a check-in is. */
   automations: (userId: string | null) => boolean;
   /** A check-in was made, moved or removed: the scheduler looks again. */
@@ -106,7 +112,7 @@ const line = (a: { id: string; shared: boolean; builtin: string | null; def: Ass
   + `; tools: ${a.def.tools ? a.def.tools.join(', ') || 'none' : 'all'}; memory: ${a.def.memory ?? 'shared'}`
   + `; searches: ${searches(a.def)}; searchable by others: ${a.def.searchable ? 'yes' : 'no'}`;
 
-export function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, isRunning, automations, rearm, userId = null }: AssistantToolDeps & Pick<ToolContext, 'userId'>): string {
+export async function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, isRunning, ownMemory, forgetMemory, automations, rearm, userId = null }: AssistantToolDeps & Pick<ToolContext, 'userId'>): Promise<string> {
   const owner = userId ?? null;
   const action = String(args?.action ?? '');
   if (action === 'list') {
@@ -133,9 +139,17 @@ export function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, isRunn
   if (action === 'delete') {
     const thread = store.chats.findThread(found.id, owner);
     if (thread && isRunning(thread.id)) return `Error: ${found.def.name} is writing a reply right now; try again once it is done.`;
+    const memories = args?.memories;
+    if (memories === 'delete') {
+      try { await forgetMemory(owner, found.id); }
+      catch (err) { return `Error: its memories could not all be deleted (${(err as Error).message}), so ${found.def.name} was kept.`; }
+    } else if (memories !== 'keep') {
+      const count = (await ownMemory(owner, found.id)).reduce<number | null>((sum, s) => (sum === null || s.count === null ? null : sum + s.count), 0);
+      if (count !== 0) return `Error: ${found.def.name} ${count === null ? 'may have memories' : `has ${count} ${count === 1 ? 'memory' : 'memories'}`} of its own. Ask the user whether to keep or delete them, then say so in "memories".`;
+    }
     store.assistants.delete(found.id);
     rearm();
-    return `Deleted ${found.def.name}. Its conversation stays, as an ordinary chat.`;
+    return `Deleted ${found.def.name}${memories === 'delete' ? ' and its memories' : ''}. Its conversation stays, as an ordinary chat.`;
   }
   const { def, problems } = check(args?.definition, true);
   if (problems.length) return `Error: ${problems.join('; ')}`;

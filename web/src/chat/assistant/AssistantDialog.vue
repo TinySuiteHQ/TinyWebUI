@@ -15,10 +15,12 @@ import {
   AVATAR_COLORS, APPROVAL_PRESETS, DEFAULT_ASSISTANT_PROMPT, DEFAULT_CHAT_SEARCH,
   type ApprovalPreset, type AssistantAvatar, type AssistantDef, type AvatarColor, type AvatarKind, type MemoryMode
 } from '../../../../shared/assistant.ts';
-import type { AssistantDetailReply, AssistantToolsReply } from '../../../../shared/api.ts';
+import type { AssistantDetailReply, AssistantMemoryReply, AssistantToolsReply } from '../../../../shared/api.ts';
 import Modal from '../../ui/Modal.vue';
 import MultiPick from '../../ui/MultiPick.vue';
 import PersonaAvatar from './PersonaAvatar.vue';
+import IntegrationView from '../IntegrationView.vue';
+import Icon from '../../ui/Icon.vue';
 
 const props = defineProps<{ id: string | null }>();
 const emit = defineEmits<{ close: [], saved: [id: string] }>();
@@ -63,16 +65,23 @@ const APPROVAL_WORDS: Record<ApprovalPreset, string> = {
   never: 'Never ask'
 };
 const approvals = computed(() => APPROVAL_PRESETS.filter((p) => p !== 'never' || assistants.canShare || form.approval === 'never'));
-const perPerson = computed(() => tools.value.servers.filter((s) => s.perPerson).map((s) => s.name));
+const apart = computed(() => tools.value.servers.filter((s) => s.ownMemory).map((s) => s.name));
+const memoryServers = computed(() => tools.value.servers.filter((s) => s.memory).map((s) => s.name));
+/** What the memory choice comes to here: its own needs a server that can keep it apart. */
+const memoryUsed = computed<MemoryMode>(() => (form.memory === 'own' && !apart.value.length ? 'shared' : form.memory));
+const MEMORY_WORDS: Record<MemoryMode, { title: string, summary: string }> = {
+  shared: { title: 'Shared memory', summary: 'Uses shared memory.' },
+  own: { title: 'Own memory', summary: 'Keeps its own memory.' },
+  none: { title: 'No memory', summary: 'Has no long-term memory.' }
+};
 
 /** Its picked tools leave the search out, so the two search settings change nothing. */
 const noSearchTool = computed(() => !form.toolsAll && !form.picked.has('search_chats'));
 /** The access that results, in words: the settings only make sense together. */
 const accessSummary = computed(() => {
-  const memory = form.memory === 'own' && perPerson.value.length ? 'Keeps its own memory.' : 'Uses shared memory.';
   const found = noSearchTool.value ? [] : [form.searchChats && 'your ordinary chats', form.searchAssistants && 'other assistants that allow it'].filter(Boolean);
   const search = found.length ? `Can search ${found.join(' and ')}.` : 'Cannot search your other conversations.';
-  return `${memory} ${search} ${form.searchable ? 'Chats and assistants with permission can search this conversation.' : 'Nothing else can search this conversation.'}`;
+  return `${MEMORY_WORDS[memoryUsed.value].summary} ${search} ${form.searchable ? 'Chats and assistants with permission can search this conversation.' : 'Nothing else can search this conversation.'}`;
 });
 
 function fill(d: AssistantDef) {
@@ -233,12 +242,36 @@ async function save() {
   saving.value = false;
 }
 
+/* ---------- its own memory: looking through it, and what happens to it on delete ---------- */
+
+const memories = ref<AssistantMemoryReply['servers'] | null>(null);
+const memoryBusy = ref(false);
+const viewing = ref(false);
+/** Its memories go with it, or stay: asked only when it has some, and never answered for the person. */
+const fate = ref<'delete' | 'keep' | null>(null);
+/** How many it has, null when a server could not say. */
+const remembered = computed(() => (memories.value ?? []).reduce<number | null>((sum, s) => (sum === null || s.count === null ? null : sum + s.count), 0));
+const memoryViews = computed(() => (memories.value ?? []).flatMap((s) => s.views.filter((v) => v.kind === 'table').map((view) => ({ server: s.name, view }))));
+const memoryBase = (server: string, view: string) => {
+  const enc = encodeURIComponent;
+  return `/api/assistants/${enc(original.value!.id)}/memory/${enc(server)}/views/${enc(view)}`;
+};
+
+async function readMemories() {
+  if (!original.value || memoryBusy.value) return;
+  memoryBusy.value = true;
+  try { memories.value = (await assistants.memory(original.value.id)).servers; }
+  catch (err) { memories.value = [{ name: '', count: null, views: [], error: err.message }]; }
+  memoryBusy.value = false;
+}
+async function viewMemories() { viewing.value = true; await readMemories(); }
+
 async function remove() {
   if (!original.value) return;
-  if (!armed.value) { armed.value = true; return; }
+  if (!armed.value) { await readMemories(); armed.value = true; return; }
   saving.value = true;
-  try { await assistants.remove(original.value.id); emit('close'); }
-  catch (err) { error.value = err.message; armed.value = false; }
+  try { await assistants.remove(original.value.id, { memories: fate.value === 'delete' }); emit('close'); }
+  catch (err) { error.value = err.message; }
   saving.value = false;
 }
 
@@ -256,7 +289,17 @@ async function exportIt() {
 
 <template>
   <Modal id="assistantDialog" ref="modal" :dirty="dirty" class="assistant-dialog" labelledby="assistantDialogTitle" icon="tiny" :title="title" :subtitle="subtitle" @close="emit('close')">
-    <form class="modal-body assistant-form" @submit.prevent="save" @invalid.capture="revealInvalid">
+    <!-- Beside the form, not in it: the view has a form and a search box of its own. -->
+    <div v-if="viewing" class="modal-body assistant-memories">
+      <button type="button" class="int-back-row with-icon" @click="viewing = false"><Icon name="arrowLeft" />Back to {{ original?.name }}</button>
+      <p v-if="memoryBusy" class="field-hint">Loading…</p>
+      <template v-else>
+        <p v-for="s in memories?.filter((x) => x.error)" :key="s.name" class="int-error">Could not read its memories: {{ s.error }}</p>
+        <p v-if="!memoryViews.length && !memories?.some((s) => s.error)" class="empty">{{ remembered === 0 ? 'It has not remembered anything yet.' : 'This memory server has no page to show them on.' }}</p>
+        <IntegrationView v-for="m in memoryViews" :key="`${m.server}/${m.view.id}`" :view="m.view" :base="memoryBase(m.server, m.view.id)" />
+      </template>
+    </div>
+    <form v-show="!viewing" class="modal-body assistant-form" @submit.prevent="save" @invalid.capture="revealInvalid">
       <p v-if="loading" class="field-hint">Loading…</p>
       <fieldset v-else :disabled="!editable || saving" class="assistant-fields">
         <!-- Who it is -->
@@ -353,14 +396,16 @@ async function exportIt() {
           </div>
         </details>
         <details class="assistant-section assistant-privacy">
-          <summary>Memory &amp; privacy <span class="meta">{{ form.memory === 'own' && perPerson.length ? 'Own memory' : 'Shared memory' }}, {{ form.searchable ? 'searchable' : 'private' }}</span></summary>
+          <summary>Memory &amp; privacy <span class="meta">{{ MEMORY_WORDS[memoryUsed].title }}, {{ form.searchable ? 'searchable' : 'private' }}</span></summary>
           <div class="field">
             <span id="assistantMemoryLabel" class="field-label">Memory store</span>
             <div role="radiogroup" aria-labelledby="assistantMemoryLabel" class="assistant-tools-mode">
               <label class="choice"><input v-model="form.memory" type="radio" value="shared"><span><b>Shared</b><small>Uses your personal long-term memories.</small></span></label>
               <label class="choice"><input v-model="form.memory" type="radio" value="own"><span><b>Its own</b><small>Keeps separate long-term memories.</small></span></label>
+              <label class="choice"><input v-model="form.memory" type="radio" value="none"><span><b>None</b><small>Does not use long-term memory.</small></span></label>
             </div>
-            <p v-if="form.memory === 'own'" class="field-hint">{{ perPerson.length ? `Kept apart on ${perPerson.join(', ')}.` : 'Separate memory is not available here: no connected server keeps memory per person, so it uses the shared one.' }}</p>
+            <p v-if="form.memory === 'own'" class="field-hint">{{ apart.length ? `Kept apart on ${apart.join(', ')}.` : 'Separate memory is not available here: no connected server can keep it apart, so it uses the shared one.' }}</p>
+            <p v-else-if="form.memory === 'none'" class="field-hint">{{ memoryServers.length ? `It is not given the tools of ${memoryServers.join(', ')}.` : 'No connected server is known to hold memories, so this changes nothing now.' }}</p>
           </div>
           <div class="field">
             <span id="assistantSearchLabel" class="field-label">Chat history</span>
@@ -375,7 +420,7 @@ async function exportIt() {
             <div role="group" aria-labelledby="assistantPrivacyLabel" class="assistant-tools-mode">
               <label class="choice"><input v-model="form.searchable" type="checkbox"><span><b>Allow others to search this conversation</b><small>Makes this thread available to chats and assistants with permission to search it.</small></span></label>
             </div>
-            <p v-if="!form.searchable && (form.memory === 'shared' || !perPerson.length)" class="field-hint">This conversation is excluded from chat search. Information saved to shared memory remains available to other assistants.</p>
+            <p v-if="!form.searchable && memoryUsed === 'shared'" class="field-hint">This conversation is excluded from chat search. Information saved to shared memory remains available to other assistants.</p>
           </div>
           <p class="assistant-access" aria-live="polite">{{ accessSummary }}</p>
         </details>
@@ -409,9 +454,17 @@ async function exportIt() {
           </div>
         </details>
       </fieldset>
+      <button v-if="original && apart.length && original.def.memory === 'own'" type="button" class="assistant-memories-open" @click="viewMemories">View its memories</button>
+      <div v-if="armed && remembered !== 0" class="field">
+        <span id="assistantFateLabel" class="field-label">{{ remembered === null ? 'It may have memories of its own' : `It has ${remembered} ${remembered === 1 ? 'memory' : 'memories'} of its own` }}</span>
+        <div role="radiogroup" aria-labelledby="assistantFateLabel" class="assistant-tools-mode">
+          <label class="choice"><input v-model="fate" type="radio" value="delete"><span><b>Delete them too</b><small>{{ original?.shared ? 'Everyone\'s memories with it, not only yours. ' : '' }}This can't be undone.</small></span></label>
+          <label class="choice"><input v-model="fate" type="radio" value="keep"><span><b>Keep them</b><small>They stay on the memory server, but no page here shows them and nothing uses them.</small></span></label>
+        </div>
+      </div>
       <p v-if="error" class="organize-error" role="alert">{{ error }}</p>
       <div class="dialog-actions">
-        <button v-if="original?.deletable" type="button" class="danger" :disabled="saving" @click="remove">{{ armed ? 'Delete: sure?' : 'Delete' }}</button>
+        <button v-if="original?.deletable" type="button" class="danger" :disabled="saving || memoryBusy || (armed && remembered !== 0 && !fate)" @click="remove">{{ armed ? 'Delete it' : 'Delete' }}</button>
         <button v-if="original" type="button" class="quiet" title="Save it as a file, to keep or to create again elsewhere" @click="exportIt">Export</button>
         <button type="button" @click="modal?.requestClose()">{{ editable ? 'Cancel' : 'Close' }}</button>
         <button v-if="editable" type="submit" class="primary" :disabled="saving || loading">{{ id ? 'Save' : 'Create' }}</button>

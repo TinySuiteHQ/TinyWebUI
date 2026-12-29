@@ -18,7 +18,7 @@ import { PANEL, usePanels } from '../../stores/panels.ts';
 import { usePanel } from '../usePanel.ts';
 import { TOOL_APPROVALS } from '../settings/draft.ts';
 import { onCount, useToolActions } from './tool_actions.ts';
-import IntegrationView from './IntegrationView.vue';
+import IntegrationView from '../../chat/IntegrationView.vue';
 import ServerTools from './ServerTools.vue';
 import ToolRow from './ToolRow.vue';
 import LongError from './LongError.vue';

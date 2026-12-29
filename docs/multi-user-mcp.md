@@ -99,6 +99,9 @@ TinyWebUI starts over HTTP with `serve` (above). A stdio server is a single
 process, and every user of a multi-user deployment shares it, including
 whatever data it keeps.
 
+A memory server other than TinyContext should also say `"memory": true`, so an
+assistant set to no memory is not given its tools.
+
 `tinywebui validate` checks these rules. A server with an invalid `identity`
 is not connected at all, rather than connected without it.
 

@@ -3,14 +3,15 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { StreamableHTTPClientTransport, StreamableHTTPError } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 import { SSEClientTransport } from '@modelcontextprotocol/sdk/client/sse.js';
-import { statSync } from 'node:fs';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { mkdirSync, rmSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
 import type { Stream } from 'node:stream';
 import { logger } from './log.ts';
 import { expandRefs } from './config/refs.ts';
 // Types only from config.ts: loading it here would fix its file paths before a caller sets them.
 import type { McpServerSpec, McpServers } from './config/config.ts';
-import { bundledParallelTools, isBundled, isBundledSearch, withCurrentFloor } from './config/bundled.ts';
+import { bundledParallelTools, isBundled, isBundledContext, isBundledSearch, isMemoryServer, withCurrentFloor } from './config/bundled.ts';
 import type { ToolDef } from './harness/types.ts';
 import type { ToolArgs, ToolContext, ToolHandler } from './tools/types.ts';
 import type { McpServerStatus } from '../shared/api.ts';
@@ -160,6 +161,8 @@ interface Pooled { client: Promise<Client>; lastUsed: number; resolved?: Client 
 // a server keeps at most this many (the least recently used goes first).
 export const POOL_IDLE_MS = 10 * 60_000;
 export const POOL_MAX = 200;
+// An assistant's own memory on a stdio TinyContext is a whole process, so far fewer of those.
+export const OWN_PROCESS_MAX = 8;
 // How long a management read may take before the panel says the server is slow.
 export const MANAGE_TIMEOUT_MS = 10_000;
 
@@ -198,6 +201,12 @@ function part(c: any): string {
   // Non-text output is named rather than silently reduced to a bare type the model can't read.
   return `[${c.type}${c.mimeType ? ` ${c.mimeType}` : ''} omitted: tool results can only carry text]`;
 }
+
+/**
+ * Whose connection management traffic goes over: the server-wide one, a
+ * person's, or that of one of their assistants with memory of its own.
+ */
+export type ManageAs = { shared: true } | { userId: string | null | undefined; persona?: string };
 
 /** What a per-person server is told for one of the person's assistants that keeps a memory of its own. */
 export const personaPrincipal = (person: string, assistantId: string) => `${person}#assistant:${assistantId}`;
@@ -428,7 +437,8 @@ export class McpHub {
   problems(name: string, spec: McpServerSpec): string[] {
     return [
       ...identityProblems(name, spec), ...serveProblems(name, spec), ...hiddenToolsProblems(name, spec),
-      ...(spec.siteIcons !== undefined && typeof spec.siteIcons !== 'boolean' ? [`siteIcons must be true or false`] : [])
+      ...(spec.siteIcons !== undefined && typeof spec.siteIcons !== 'boolean' ? [`siteIcons must be true or false`] : []),
+      ...(spec.memory !== undefined && typeof spec.memory !== 'boolean' ? [`memory must be true or false`] : [])
     ];
   }
 
@@ -641,7 +651,12 @@ export class McpHub {
    * own for a bound server's user views, the shared one otherwise (a bound
    * server's shared connection is the discovery one, never a user's).
    */
-  async managementClient(server: string, as: { shared: true } | { userId: string | null | undefined }): Promise<Client> {
+  async managementClient(server: string, as: ManageAs): Promise<Client> {
+    if ('persona' in as && as.persona) {
+      // Never the shared store in its place: what is asked for here may be to delete it.
+      if (!this.keepsApart(server)) throw new Error(`"${server}" does not keep an assistant's memory apart`);
+      return this.clientFor(server, as.userId, as.persona);
+    }
     if ('shared' in as || !this.isBound(server)) {
       if (this.dead.has(server)) return this.reconnect(server);
       const client = this.clients.get(server);
@@ -652,7 +667,7 @@ export class McpHub {
   }
 
   /** One resource's text, read as `as`. Reads repeat safely, so a dropped connection is retried once. */
-  async readResourceAs(server: string, uri: string, as: { shared: true } | { userId: string | null | undefined }): Promise<string> {
+  async readResourceAs(server: string, uri: string, as: ManageAs): Promise<string> {
     const read = async () => {
       const client = await this.managementClient(server, as);
       try {
@@ -661,7 +676,7 @@ export class McpHub {
         if (typeof first?.text !== 'string') throw new McpError(-32603, 'the resource has no text content');
         return first.text;
       } catch (err) {
-        if (!(err instanceof McpError) && this.isBound(server) && !('shared' in as)) this.retire(server, client);
+        if (!(err instanceof McpError) && !('shared' in as) && (this.isBound(server) || as.persona)) this.retire(server, client);
         throw err;
       }
     };
@@ -672,7 +687,7 @@ export class McpHub {
   }
 
   /** One of the server's own tools, called as `as`: a management action. */
-  async callToolAs(server: string, tool: string, args: Record<string, unknown>, as: { shared: true } | { userId: string | null | undefined }): Promise<{ text: string; isError: boolean }> {
+  async callToolAs(server: string, tool: string, args: Record<string, unknown>, as: ManageAs): Promise<{ text: string; isError: boolean }> {
     const client = await this.managementClient(server, as);
     const res = await client.callTool({ name: tool, arguments: args }, undefined, { timeout: MANAGE_TIMEOUT_MS * 3 });
     const text = ((res.content || []) as { type: string; text?: string }[]).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
@@ -684,6 +699,47 @@ export class McpHub {
     return Boolean(this.servers[server]?.identity);
   }
 
+  /** True when this server holds long-term memories (isMemoryServer). */
+  isMemory(server: string): boolean {
+    return isMemoryServer(this.servers[server]);
+  }
+
+  /**
+   * A TinyContext started over stdio (a no-login install) is one process with
+   * one database, and takes no identity. An assistant with its own memory gets
+   * a process of its own there, on a database of its own; the person's stays
+   * where it is.
+   */
+  splitsByProcess(server: string): boolean {
+    const spec = this.servers[server];
+    return isBundledContext(spec) && !spec!.identity && !spec!.serve && this.dataDir !== null;
+  }
+
+  /** True when an assistant with memory of its own is kept apart on this server. */
+  keepsApart(server: string): boolean {
+    return this.isBound(server) || this.splitsByProcess(server);
+  }
+
+  /** The database of one assistant's own memory on a stdio TinyContext, for one person. */
+  ownStorePath(server: string, userId: string | null | undefined, persona: string): string {
+    const person = this.principal(userId, 'id');
+    if (!person || !this.dataDir) throw new Error(`"${server}" has no person to keep this assistant's memory for`);
+    const name = createHash('sha256').update(`${server}\n${personaPrincipal(person, persona)}`).digest('hex').slice(0, 40);
+    return join(this.dataDir, 'mcp', 'tinycontext', 'assistants', `${name}.db`);
+  }
+
+  /** Deletes that database, its process stopped first. */
+  async deleteOwnStore(server: string, userId: string | null | undefined, persona: string): Promise<void> {
+    const path = this.ownStorePath(server, userId, persona);
+    const pool = this.pools.get(server);
+    const entry = pool?.get(path);
+    if (entry) {
+      pool!.delete(path);
+      try { await (await entry.client).close(); } catch { /* never opened, or already gone */ }
+    }
+    for (const suffix of ['', '-wal', '-shm']) rmSync(path + suffix, { force: true });
+  }
+
   /**
    * The connection a call to `server` goes out on for this user: the shared
    * one for an ordinary server, the user's own for a bound one -- opened on
@@ -692,17 +748,25 @@ export class McpHub {
    */
   async clientFor(server: string, userId: string | null | undefined, persona: string | null = null): Promise<Client> {
     const spec = this.servers[server];
-    if (!spec?.identity) {
+    const split = persona !== null && this.splitsByProcess(server);
+    if (!spec?.identity && !split) {
       if (this.dead.has(server)) return this.reconnect(server);
       const client = this.clients.get(server);
       if (!client) throw new Error(`server "${server}" is not connected`);
       return client;
     }
     if (!this.clients.has(server) && !this.dead.has(server)) throw new Error(`server "${server}" is not connected`);
-    const person = this.principal(userId, spec.identity.claim || 'id');
-    // An assistant with memory of its own is a separate identity of the same
-    // person: the server keeps its data apart, and it gets its own connection.
-    const value = person && persona ? personaPrincipal(person, persona) : person;
+    let value: string | null;
+    let launch = spec!;
+    if (split) {
+      value = this.ownStorePath(server, userId, persona);
+      launch = { ...spec, env: { ...spec!.env, TINYCONTEXT_MEMORY_DB_PATH: value } };
+    } else {
+      const person = this.principal(userId, spec!.identity!.claim || 'id');
+      // An assistant with memory of its own is a separate identity of the same
+      // person: the server keeps its data apart, and it gets its own connection.
+      value = person && persona ? personaPrincipal(person, persona) : person;
+    }
     if (!value) throw new Error(`"${server}" keeps data per user and this call has no signed-in user to act for, so it was not sent`);
     let pool = this.pools.get(server);
     if (!pool) this.pools.set(server, pool = new Map());
@@ -715,9 +779,10 @@ export class McpHub {
       entry = pool.get(value); // another call may have reopened it meanwhile
     }
     if (!entry) {
-      this.evictOldest(pool);
+      this.evictOldest(pool, split ? OWN_PROCESS_MAX : POOL_MAX);
+      if (split) mkdirSync(dirname(value), { recursive: true, mode: 0o700 });
       const fresh: Pooled = { client: null as unknown as Promise<Client>, lastUsed: Date.now() };
-      const client = this.connectClient(server, spec, value).then((c) => {
+      const client = this.connectClient(server, launch, split ? null : value).then((c) => {
         c.onclose = () => { this.deadPooled.add(c); };
         fresh.resolved = c;
         return c;
@@ -744,8 +809,8 @@ export class McpHub {
   }
 
   /** Makes room in a full pool by closing its least recently used connection. */
-  evictOldest(pool: Map<string, Pooled>): void {
-    while (pool.size >= POOL_MAX) {
+  evictOldest(pool: Map<string, Pooled>, max = POOL_MAX): void {
+    while (pool.size >= max) {
       let oldest: [string, Pooled] | null = null;
       for (const pair of pool) if (!oldest || pair[1].lastUsed < oldest[1].lastUsed) oldest = pair;
       pool.delete(oldest![0]);
@@ -972,7 +1037,7 @@ export class McpHub {
     const route = this.routes.get(flatName);
     if (!route) return `Error: unknown tool "${flatName}"`;
     const sinks: PictureSinks = { onImage: ctx?.onImage ?? null, onModelImage: ctx?.onModelImage ?? null };
-    if (this.isBound(route.server)) return this.callBound(route, flatName, args, ctx?.userId, sinks, ctx?.persona ?? null);
+    if (this.isBound(route.server) || (ctx?.persona && this.splitsByProcess(route.server))) return this.callBound(route, flatName, args, ctx?.userId, sinks, ctx?.persona ?? null);
     let client = this.clients.get(route.server)!;
     // Known dead before the call: reconnecting first is always safe, since
     // nothing has been sent yet.

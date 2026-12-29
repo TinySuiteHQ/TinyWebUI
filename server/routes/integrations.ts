@@ -19,6 +19,10 @@
  *   the oversight of chats in routes/admin.ts. A server everyone shares has no
  *   one user's data, so it is listed there without views. This is the only
  *   way to anyone else's data: the panel above is always the caller's own.
+ * - An assistant's own memory (/api/assistants/<id>/memory): the caller's
+ *   `user` views on the assistant's connection, with its actions. Only on a
+ *   memory server that keeps the assistant apart, so it can never show or
+ *   change the shared memory under the assistant's name.
  *
  * The browser never learns tool names or resource URIs; it names a server, a
  * view and an action by id, and gets back plain, bounded data.
@@ -34,13 +38,15 @@ import {
   type Manifest, type View
 } from '../management.ts';
 import { nameOf } from '../access/policy.ts';
-import type { McpHub } from '../mcp.ts';
+import type { ManageAs, McpHub } from '../mcp.ts';
+import { ownMemory } from '../assistant/memory.ts';
+import type { ServerResponse } from 'node:http';
 import type { Route, RouteContext, RouteDeps } from './types.ts';
-import type { ActionReply, AdminConnectorsReply, IntegrationServer, IntegrationsReply, OverseenServer } from '../../shared/api.ts';
+import type { ActionReply, AssistantMemoryReply, AdminConnectorsReply, IntegrationServer, IntegrationsReply, OverseenServer } from '../../shared/api.ts';
 
 const log = logger('integrations');
 
-type As = { shared: true } | { userId: string | null };
+type As = ManageAs;
 
 // Manifests are re-read at most this often per server and caller: they can
 // differ by caller, and change when a server restarts with other settings.
@@ -64,7 +70,7 @@ export function integrationsRoutes({ config, hub, multiUser, store }: Pick<Route
     const h = hub();
     let byKey = cache.get(h);
     if (!byKey) cache.set(h, byKey = new Map());
-    const key = `${server}\n${'shared' in as ? '*' : as.userId ?? ''}`;
+    const key = `${server}\n${'shared' in as ? '*' : `${as.userId ?? ''}\n${as.persona ?? ''}`}`;
     const hit = byKey.get(key);
     if (hit && Date.now() - hit.at < MANIFEST_TTL_MS) return hit.manifest;
     const uri = h.manifests.get(server);
@@ -145,6 +151,40 @@ export function integrationsRoutes({ config, hub, multiUser, store }: Pick<Route
     return view;
   }
 
+  /** One of an assistant's own memory views, on its own connection. */
+  async function memoryView(id: string, server: string, viewId: string, auth: SignedIn): Promise<{ view: View; as: As }> {
+    if (!store.assistants.get(id, auth.userId)) throw new HttpError(404, 'no such assistant');
+    const h = hub();
+    if (!h.servers[server]) throw new HttpError(404, 'no such server');
+    if (!h.isMemory(server) || !h.keepsApart(server)) throw new HttpError(403, 'this server does not keep an assistant\'s memory apart');
+    const as: As = { userId: typeof auth.userId === 'string' ? auth.userId : null, persona: id };
+    const view = (await manifestAs(server, as)).views.find((v) => v.id === viewId && v.scope === 'user');
+    if (!view) throw new HttpError(404, 'no such view');
+    return { view, as };
+  }
+
+  const sendView = async (res: ServerResponse, server: string, { view, as }: { view: View; as: As }, query: URLSearchParams) =>
+    json(res, 200, shapeViewData(view, parseJson(await hub().readResourceAs(server, viewUri(view, query), as))));
+  const sendItem = async (res: ServerResponse, server: string, { view, as }: { view: View; as: As }, id: string) =>
+    json(res, 200, shapeDetail(view, parseJson(await hub().readResourceAs(server, detailUri(view, id), as))));
+
+  async function act({ req, res, auth }: RouteContext<SignedIn>, server: string, { view, as }: { view: View; as: As }, actionId: string, assistant?: string) {
+    const body = await readJson(req);
+    const action = view.actions.find((a) => a.id === actionId);
+    if (!action) throw new HttpError(404, 'no such action');
+    // Destructive means the person said yes to this exact action, not
+    // that the browser happened to send the request.
+    if (action.destructive && body.confirm !== true) return json(res, 400, { error: 'confirm_required', confirm: action.confirm });
+    const args = actionArgs(action, action.target === 'row' ? body.row : null, body.input);
+    const result = await hub().callToolAs(server, action.tool, args, as);
+    // Who did what to which server; never the arguments, which are data.
+    audit('integration.action', { by: actor(auth), server, view: view.id, action: action.id, ok: !result.isError, ...(assistant ? { assistant } : {}) });
+    cache.get(hub())?.clear();
+    const message = result.text.slice(0, 2000);
+    if (result.isError) return json(res, 422, { ok: false, message, error: serverMessage(message) || 'the server refused' });
+    return json(res, 200, { ok: true, message } satisfies ActionReply);
+  }
+
   // Oversight reads; it never acts, so the page is not even told the actions.
   const readOnly = (view: View) => ({ ...publicView(view), actions: [] });
 
@@ -197,36 +237,38 @@ export function integrationsRoutes({ config, hub, multiUser, store }: Pick<Route
     } },
 
     { method: 'GET', path: /^\/api\/integrations\/([^/]+)\/views\/([^/]+)$/, feature: FEATURE.INTEGRATIONS,
-      handle: guarded(async ({ res, url, auth, params: [server, viewId] }) => {
-        const { view, as } = await openView(name(server), name(viewId), auth);
-        const text = await hub().readResourceAs(name(server), viewUri(view, url.searchParams), as);
-        return json(res, 200, shapeViewData(view, parseJson(text)));
-      }) },
+      handle: guarded(async ({ res, url, auth, params: [server, viewId] }) =>
+        sendView(res, name(server), await openView(name(server), name(viewId), auth), url.searchParams)) },
 
     { method: 'GET', path: /^\/api\/integrations\/([^/]+)\/views\/([^/]+)\/items\/([^/]+)$/, feature: FEATURE.INTEGRATIONS,
-      handle: guarded(async ({ res, auth, params: [server, viewId, id] }) => {
-        const { view, as } = await openView(name(server), name(viewId), auth);
-        const text = await hub().readResourceAs(name(server), detailUri(view, name(id)), as);
-        return json(res, 200, shapeDetail(view, parseJson(text)));
-      }) },
+      handle: guarded(async ({ res, auth, params: [server, viewId, id] }) =>
+        sendItem(res, name(server), await openView(name(server), name(viewId), auth), name(id))) },
 
     { method: 'POST', path: /^\/api\/integrations\/([^/]+)\/views\/([^/]+)\/actions\/([^/]+)$/, feature: FEATURE.INTEGRATIONS,
-      handle: guarded(async ({ req, res, auth, params: [server, viewId, actionId] }) => {
-        const body = await readJson(req);
-        const { view, as } = await openView(name(server), name(viewId), auth);
-        const action = view.actions.find((a) => a.id === name(actionId));
-        if (!action) throw new HttpError(404, 'no such action');
-        // Destructive means the person said yes to this exact action, not
-        // that the browser happened to send the request.
-        if (action.destructive && body.confirm !== true) return json(res, 400, { error: 'confirm_required', confirm: action.confirm });
-        const args = actionArgs(action, action.target === 'row' ? body.row : null, body.input);
-        const result = await hub().callToolAs(name(server), action.tool, args, as);
-        // Who did what to which server; never the arguments, which are data.
-        audit('integration.action', { by: actor(auth), server: name(server), view: view.id, action: action.id, ok: !result.isError });
-        cache.get(hub())?.clear();
-        const message = result.text.slice(0, 2000);
-        if (result.isError) return json(res, 422, { ok: false, message, error: serverMessage(message) || 'the server refused' });
-        return json(res, 200, { ok: true, message } satisfies ActionReply);
+      handle: guarded(async (ctx) => {
+        const [server, viewId, actionId] = ctx.params.map(name);
+        return act(ctx, server, await openView(server, viewId, ctx.auth), actionId);
+      }) },
+
+    // What one assistant remembers apart, for the person asking. Read on the assistant's own page, so chat is enough.
+    { method: 'GET', path: /^\/api\/assistants\/([\w.-]+)\/memory$/, feature: FEATURE.CHAT, handle: guarded(async ({ res, auth, params: [id] }) => {
+      if (!store.assistants.get(id, auth.userId)) return json(res, 404, { error: 'no such assistant' });
+      const servers = await ownMemory(hub(), typeof auth.userId === 'string' ? auth.userId : null, id);
+      return json(res, 200, { servers: servers.map((s) => ({ ...s, views: s.views.map(publicView) })) } satisfies AssistantMemoryReply);
+    }) },
+
+    { method: 'GET', path: /^\/api\/assistants\/([\w.-]+)\/memory\/([^/]+)\/views\/([^/]+)$/, feature: FEATURE.CHAT,
+      handle: guarded(async ({ res, url, auth, params: [id, server, viewId] }) =>
+        sendView(res, name(server), await memoryView(id, name(server), name(viewId), auth), url.searchParams)) },
+
+    { method: 'GET', path: /^\/api\/assistants\/([\w.-]+)\/memory\/([^/]+)\/views\/([^/]+)\/items\/([^/]+)$/, feature: FEATURE.CHAT,
+      handle: guarded(async ({ res, auth, params: [id, server, viewId, item] }) =>
+        sendItem(res, name(server), await memoryView(id, name(server), name(viewId), auth), name(item))) },
+
+    { method: 'POST', path: /^\/api\/assistants\/([\w.-]+)\/memory\/([^/]+)\/views\/([^/]+)\/actions\/([^/]+)$/, feature: FEATURE.CHAT,
+      handle: guarded(async (ctx) => {
+        const [id, server, viewId, actionId] = ctx.params.map(name);
+        return act(ctx, server, await memoryView(id, server, viewId, ctx.auth), actionId, id);
       }) },
 
     { method: 'GET', path: /^\/api\/admin\/users\/([\w-]+)\/integrations$/, feature: FEATURE.OVERSIGHT,

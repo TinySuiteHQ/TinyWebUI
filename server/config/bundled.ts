@@ -82,6 +82,20 @@ export function isBundledSearch(spec: McpServerSpec | undefined): boolean {
   return packageName(args[args.indexOf('--from') + 1]!) === packageName(TINYSEARCH);
 }
 
+/** Whether a server is the TinyContext TinyWebUI ships. */
+export function isBundledContext(spec: McpServerSpec | undefined): boolean {
+  if (!spec || !isBundled(spec)) return false;
+  const args = spec.args as string[]; // isBundled checked them, --from included
+  return packageName(args[args.indexOf('--from') + 1]!) === packageName(TINYCONTEXT);
+}
+
+/**
+ * Whether a server holds long-term memories: TinyContext, or one marked
+ * `"memory": true` in mcp.json (or, with false, one that is not to count).
+ * An assistant set to no memory is given none of its tools.
+ */
+export const isMemoryServer = (spec: McpServerSpec | undefined): boolean => spec?.memory ?? isBundledContext(spec);
+
 // "name[extras]>=1.2.3" and nothing else: any other specifier is a pin someone chose.
 const FLOOR = /^([A-Za-z0-9._-]+)(\[[^\]]*\])?\s*>=\s*(\d+(?:\.\d+)*)$/;
 const FLOORS = new Map([TINYSEARCH, TINYCONTEXT].map((req) => {

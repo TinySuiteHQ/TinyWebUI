@@ -122,8 +122,7 @@ place, `server/assistant/assistant.ts`, from its definition:
 - **When it asks.** Workspace ask-all, explicit always-ask tools and role requirements apply
   to every assistant. An assistant's preset sets the other calls. Tiny's preset, `browse`, reads and moves around pages freely and asks before it
   types, chooses or presses keys in one.
-- **What it remembers.** With a memory of its own, per-person MCP servers see it
-  as a separate identity of the same person, so its data stays apart.
+- **What it remembers.** The person's shared memory, its own, or none. See below.
 - **What it can look up, and who can look it up.** See below.
 - **How it answers.** With progress updates on (Chat behaviour), what it says
   beside its tool calls while it works arrives as messages of their own, as a
@@ -140,6 +139,28 @@ field by field in `assistant/definition.ts` before it is stored, and an unknown
 field is named rather than dropped. An assistant shared with everyone takes
 permission to change the workspace; deleting one keeps its threads as
 ordinary chats, as private as they were.
+
+### What an assistant remembers
+
+`memory` in its definition says which long-term memories it uses. A server
+counts as a memory server when it is the bundled TinyContext or marked
+`"memory": true` in `mcp.json` (`isMemoryServer()` in `config/bundled.ts`).
+
+- **`shared`** (the default): it connects as the person, like any chat.
+- **`own`**: per-person servers see it as a separate identity of the same person
+  (`personaPrincipal()`). A no-login install's TinyContext runs over stdio and
+  takes no identity, so there the assistant gets a process of its own with its
+  own database under `mcp/tinycontext/assistants/`; the person's `memories.db`
+  is not moved. `McpHub.keepsApart()` says whether a server can do either. One
+  that cannot is used as shared, and the dialog says so.
+- **`none`**: `turnSetup()` offers it none of the memory servers' tools.
+
+Its own memories are looked through and deleted on its own connection
+(`/api/assistants/:id/memory`, `assistant/memory.ts`). That path refuses a server
+that cannot keep the assistant apart instead of falling back to the shared store,
+since the request may be to delete. Deleting an assistant asks what happens to
+its memories when it has some. Kept ones stay on the server, but nothing uses or
+shows them. If deleting them fails, the assistant is kept so it can be tried again.
 
 ### Which conversations a model may read
 

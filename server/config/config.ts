@@ -144,6 +144,8 @@ export interface McpServerSpec {
   serve?: ServeSpec;
   /** The admin's word that this server's site icons may be shown to everyone (see siteIconsTrusted in mcp.ts). */
   siteIcons?: boolean;
+  /** This server holds long-term memories, so an assistant without memory is not given it (see isMemoryServer in bundled.ts). */
+  memory?: boolean;
   disabled?: boolean;
   /** This server's tools never offered, by the server's own names (see mcp_hidden.ts). */
   hiddenTools?: string[];

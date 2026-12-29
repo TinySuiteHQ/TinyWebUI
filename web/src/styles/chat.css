@@ -668,6 +668,11 @@ button.live-shot:active:not(:disabled) { transform: none; }
 .messenger-status { min-height: 1.15em; }
 .assistant-section summary { cursor: pointer; font-weight: 600; }
 .assistant-privacy .field + .field { margin-top: 1rem; }
+/* Its memories take the form's place in the dialog, laid out by the dialog's width. */
+.assistant-memories { container-type: inline-size; padding-bottom: 1.125rem; }
+.assistant-memories .int-table td + td { overflow-wrap: break-word; }
+.modal-body > button.assistant-memories-open, .assistant-memories > button.int-back-row { align-self: flex-start; margin-left: 0; }
+.assistant-form .dialog-actions { flex-wrap: wrap; }
 .assistant-access { margin: 1rem 0 0; font-size: var(--fs-ui); line-height: 1.45; }
 .assistant-section[open] > summary { margin-bottom: .75rem; }
 .thread-search { width: min(100% - 1rem, 42rem); align-self: center; }

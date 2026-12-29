@@ -42,7 +42,8 @@ server/
   automations/   scheduled runs: automation.ts (tool + cron), scheduler.ts
   assistant/     assistants, the personas people talk to in a messenger thread each:
                  assistant.ts (resolving one for a run: prompt, tools, approval preset,
-                 own-memory identity, check-in; react), definition.ts (checks a definition
+                 own-memory identity, check-in; react), memory.ts (what one remembered on its own:
+                 counted, and deleted with it), definition.ts (checks a definition
                  from outside, the assistant file), assistant_tool.ts (manage_assistant),
                  chat_access.ts (which other conversations a turn may read)
   files/         turning uploads into text or wire-safe images
@@ -74,7 +75,8 @@ web/             the page: Vue 3 + TS, built by Vite (vite.config.ts) into dist/
                  its run, queue, held input), attachments, panels (PANEL), ui, theme, admin,
                  viewer (the file open in the in-app viewer), context (how full the open
                  chat's context is), tools (what the open chat may use and leaves out)
-  src/chat/      ChatView.vue (the chat screen), Markdown.vue (also used by panels), and
+  src/chat/      ChatView.vue (the chat screen), Markdown.vue and IntegrationView.vue (an MCP server's
+                 management view; both also used by panels), and
                  sidebar/ (chat list with forks under their originals, folders and their
                  instructions (FolderDialog), account menu),
                  transcript/ (turns, activity, approvals, questions, outline, HistoryDialog: what an

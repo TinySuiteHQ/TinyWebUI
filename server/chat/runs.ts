@@ -180,10 +180,13 @@ export function createRuns(app: RunsApp) {
     // A model scoped to some MCP servers gets only their tools, plus the built-ins.
     const serverOf = (name: string) => app.hub.serverOf(name);
     const scoped = mcpServersOf(entry);
+    const withoutMemory = (name: string) => { const server = serverOf(name); return server !== null && app.hub.isMemory(server); };
     // What it may read of the person's other chats; with nothing to search, it is not offered the search.
     const searchAs = searchAccess(assistant, app.cfg);
     const available = usesTools(entry)
       ? tools.filter((t) => t.function.name !== SEARCH_CHATS || searchAs.length > 0)
+        // An assistant without memory gets nothing of the servers that hold it.
+        .filter((t) => !(assistant?.memory === 'none' && withoutMemory(t.function.name)))
         .filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT))
         .filter((t) => {
           if (!scoped) return true;
@@ -217,7 +220,7 @@ export function createRuns(app: RunsApp) {
     }
     // One that is down has no tools to list, but someone may be looking for it here.
     const down = usesTools(entry) ? app.hub.inventory().servers.filter((s) => s.status === 'error' && (!scoped || scoped.includes(s.name))
-      && (!persona?.tools || persona.tools.includes(s.name))).map((s) => s.name) : [];
+      && !(persona?.memory === 'none' && app.hub.isMemory(s.name)) && (!persona?.tools || persona.tools.includes(s.name))).map((s) => s.name) : [];
     return {
       builtins, prefs: prefs ?? store.chats.toolPrefs(chat?.id ?? null), modelTools: usesTools(entry),
       offForEveryone: app.hub.tools.filter((t) => app.cfg.disabledTools?.includes(t.function.name)).length,

@@ -308,9 +308,18 @@ export interface AssistantDetailReply extends AssistantListing {
 
 /** GET /api/assistants/tools: what an assistant may be given, out of what this person may use. */
 export interface AssistantToolsReply {
-  /** perPerson: the server keeps data per person (memory), so an assistant with its own memory is kept apart there. */
-  servers: { name: string; perPerson: boolean; tools: { name: string; description?: string }[] }[];
+  /**
+   * memory: it holds long-term memories, so an assistant with none is not given it.
+   * ownMemory: an assistant with its own memory is kept apart there.
+   */
+  servers: { name: string; memory: boolean; ownMemory: boolean; tools: { name: string; description?: string }[] }[];
   builtins: { name: string; description?: string }[];
+}
+
+/** GET /api/assistants/:id/memory: what an assistant remembers apart from the person's shared memory, by server. */
+export interface AssistantMemoryReply {
+  /** count: null when the server does not say. views: to look through it, as on the MCP page. */
+  servers: { name: string; count: number | null; views: ViewInfo[]; error: string | null }[];
 }
 
 export interface ConfigReply {

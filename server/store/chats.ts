@@ -296,6 +296,11 @@ export class ChatStore {
    * may find them stays as it was: a private conversation does not open up
    * because its assistant went.
    */
+  /** Unscoped: everyone's threads with one assistant, for deleting it. */
+  threadsWith(assistantId: string): { id: string; user_id: string | null }[] {
+    return this.db.prepare('SELECT id, user_id FROM chats WHERE assistant_id = ?').all(assistantId) as { id: string; user_id: string | null }[];
+  }
+
   releaseThreads(assistantId: string): void {
     const ids = this.db.prepare('SELECT id FROM chats WHERE assistant_id = ?').all(assistantId) as { id: string }[];
     for (const { id } of ids) this.automations.deleteForChat(id, { source: AUTOMATION_SOURCE.ASSISTANT });

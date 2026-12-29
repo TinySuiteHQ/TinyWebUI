@@ -33,6 +33,7 @@ import { rasterType } from './files/image_type.ts';
 import { stripMetadata } from './files/image_metadata.ts';
 import { reactToolDef, callReact } from './assistant/assistant.ts';
 import { assistantToolDef, callManageAssistant, changesAccess } from './assistant/assistant_tool.ts';
+import { ownMemory, forgetOwnMemory } from './assistant/memory.ts';
 import { overrideFor } from './config/approval.ts';
 import { Retrieval } from './retrieval/retrieval.ts';
 import { loadEmbedder, resolveRetrieval, defaultModelsDir, type Embedder } from './retrieval/embedding.ts';
@@ -392,7 +393,9 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       // Makes and changes the person's own assistants: asks before anything but "list".
       .registerLocal(assistantToolDef(), (args, ctx) => callManageAssistant(args, {
         ...ctx, store, cfg: () => app.cfg, roleOf: (id) => (id ? store.users.get(id)?.role ?? null : null),
-        isRunning: (chatId) => runs.isRunning(chatId), automations: (id) => app.ownerFeatures(id).has(FEATURE.AUTOMATIONS),
+        isRunning: (chatId) => runs.isRunning(chatId),
+        ownMemory: (id, assistant) => ownMemory(app.hub, id, assistant), forgetMemory: (id, assistant) => forgetOwnMemory(app.hub, id, assistant),
+        automations: (id) => app.ownerFeatures(id).has(FEATURE.AUTOMATIONS),
         rearm: () => app.scheduler.arm()
       }), {
         readOnly: (args) => args?.action === 'list',

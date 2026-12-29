@@ -96,7 +96,7 @@ async function seed(dbPath) {
     store.chats.deliver(filed.id, store.messages.add(filed.id, { role: 'assistant', content: 'An unread report' }));
     const chef = store.assistants.create({
       name: 'Chef Luigi the patient Italian cook', description: 'Recipes from whatever is in the fridge, in metric units, with wine pairings',
-      avatar: { kind: 'emoji', emoji: '🍳', color: 'amber' }, prompt: 'You cook.', tools: ['search_chats'], checkIn: { time: '08:00' }
+      avatar: { kind: 'emoji', emoji: '🍳', color: 'amber' }, prompt: 'You cook.', tools: ['search_chats'], memory: 'own', checkIn: { time: '08:00' }
     }, {}, null);
     const thread = store.chats.threadFor(chef.id, chef.def.name, null).chat;
     store.messages.add(thread.id, { role: 'user', content: 'What can I make with eggs, spinach and a very old piece of parmesan that has been in there for weeks?' });
@@ -259,6 +259,34 @@ async function folderMenu(page, shape) {
 }
 
 /** Each returns false when the state does not exist at this size (nothing is checked then). */
+/**
+ * Chef's dialog where a memory server keeps its memories apart. No server here
+ * does, so the page is told of one; `act` runs with that in place.
+ */
+async function chefMemories(page, shape, act) {
+  const view = { id: 'memories', title: 'Memories', kind: 'table', scope: 'user', pageSize: 50, rowKey: 'id', hasDetail: false,
+    params: [{ name: 'q', label: 'Search', type: 'text', maxLength: 200 }, { name: 'sort', label: 'Order', type: 'enum', values: ['relevance', 'recent', 'stale'] }],
+    columns: [{ key: 'content', label: 'Memory', format: 'text' }, { key: 'kind', label: 'Type', format: 'text' }, { key: 'at', label: 'Saved', format: 'datetime' }, { key: 'n', label: 'Recalled', format: 'number' }],
+    actions: [{ id: 'delete', label: 'Delete', target: 'row', input: null, destructive: true, confirm: 'Delete?' }] };
+  const rows = ['Cooks for four on weekdays and wants everything in metric units', `https://example.com/${'long-address-'.repeat(12)}`, 'Allergic to hazelnuts']
+    .map((content, i) => ({ id: `m${i}`, content, kind: 'episodic', at: '2026-10-28T10:00:00Z', n: 1200 + i }));
+  const answers = [
+    ['**/api/assistants/tools', { builtins: [], servers: [{ name: 'tinycontext', memory: true, ownMemory: true, tools: [] }] }],
+    ['**/api/assistants/*/memory', { servers: [{ name: 'tinycontext', count: 3, views: [view], error: null }] }],
+    ['**/api/assistants/*/memory/*/views/*', { rows, total: 3, offset: 0, limit: 50, hasMore: false, notice: null }]
+  ];
+  for (const [url, body] of answers) await page.route((u) => new RegExp(`^${url.replace('**', '').replaceAll('*', '[^/]+')}$`).test(u.pathname), (r) => r.fulfill({ json: body }));
+  try {
+    await openSidebarItem(page, shape, '#open-assistants');
+    await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
+    await page.click('.messenger-info');
+    await page.waitForSelector('dialog[open] .assistant-fields');
+    await act();
+    await settle(page);
+  } finally { await page.unrouteAll({ behavior: 'wait' }); }
+  return true;
+}
+
 const STATES = [
   { name: 'empty chat', run: async () => true },
   { name: 'empty chat, model menu', run: async (page) => { await page.click('.composer-model'); return true; } },
@@ -530,6 +558,15 @@ const STATES = [
       return true;
     }
   },
+  { name: 'assistant memories', run: (page, shape) => chefMemories(page, shape, async () => {
+    await page.click('.assistant-memories-open');
+    await page.waitForSelector('.assistant-memories .int-table');
+  }) },
+  { name: 'assistant delete, with memories', run: (page, shape) => chefMemories(page, shape, async () => {
+    await page.click('dialog[open] .dialog-actions .danger');
+    await page.locator('dialog[open] input[value=keep]').check();
+    await page.locator('dialog[open] input[value=keep]').scrollIntoViewIfNeeded();
+  }) },
   {
     name: 'assistant memory and privacy',
     run: async (page, shape) => {

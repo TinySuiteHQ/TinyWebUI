@@ -3,8 +3,10 @@ import { FEATURE } from '../../shared/features.ts';
 import { isReaction, splitReplyNote, quoteOf, CORE_TOOLS, TINY_ID, type AssistantDef } from '../../shared/assistant.ts';
 import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
 import { ensureThread, updateAssistant } from '../assistant/assistant.ts';
+import { forgetOwnMemory } from '../assistant/memory.ts';
 import { checkDefinition, accessProblems, toFile } from '../assistant/definition.ts';
 import { ownerOf } from '../store/scope.ts';
+import { isBundled } from '../config/bundled.ts';
 import { audit } from '../audit.ts';
 import { actor } from '../access/auth_gate.ts';
 import type { Route, RouteDeps } from './types.ts';
@@ -65,7 +67,7 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
       return json(res, 200, reply satisfies AssistantsReply);
     } },
 
-    // What an assistant may be given: the person's tools by server, and which servers keep data per person (memory).
+    // What an assistant may be given: the person's tools by server, and which servers hold memory.
     { method: 'GET', path: /^\/api\/assistants\/tools$/, feature: FEATURE.CHAT, handle: ({ res, auth }) => {
       const h = hub();
       const servers = new Map<string, { name: string; description?: string }[]>();
@@ -77,7 +79,11 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
         else servers.set(server, [...(servers.get(server) ?? []), row]);
       }
       return json(res, 200, {
-        servers: [...servers].sort(([a], [b]) => a.localeCompare(b)).map(([name, tools]) => ({ name, perPerson: h.isBound(name), tools })),
+        servers: [...servers].sort(([a], [b]) => a.localeCompare(b)).map(([name, tools]) => ({
+          name, memory: h.isMemory(name),
+          // A server marked as no memory, or the bundled search, may keep its data apart too, but that is no memory.
+          ownMemory: h.keepsApart(name) && (h.isMemory(name) || (h.servers[name]?.memory === undefined && !isBundled(h.servers[name]!))), tools
+        })),
         // The harness's own are always there, so they are not a choice.
         builtins: builtins.filter((b) => !(CORE_TOOLS as readonly string[]).includes(b.name))
       } satisfies AssistantToolsReply);
@@ -130,7 +136,8 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
       return json(res, 200, detail(saved, auth) satisfies AssistantDetailReply);
     } },
 
-    { method: 'DELETE', path: /^\/api\/assistants\/([\w.-]+)$/, feature: FEATURE.CHAT, handle: ({ res, auth, params: [id] }) => {
+    // ?memories=delete also deletes what it remembered on its own, for everyone who has a thread with it.
+    { method: 'DELETE', path: /^\/api\/assistants\/([\w.-]+)$/, feature: FEATURE.CHAT, handle: async ({ res, url, auth, params: [id] }) => {
       const a = store.assistants.get(id, auth.userId);
       if (!a) return json(res, 404, { error: 'no such assistant' });
       if (fromConfig(a)) return json(res, 409, inFile);
@@ -138,6 +145,15 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
       if (!editable(a, auth)) return json(res, 403, { error: 'not yours to delete' });
       const thread = store.chats.findThread(a.id, auth.userId);
       if (thread && runs.isRunning(thread.id)) return json(res, 409, { error: 'a reply is still being written: stop it first' });
+      const forget = url.searchParams.get('memories') === 'delete';
+      if (forget) {
+        const threads = store.chats.threadsWith(a.id);
+        if (threads.some((t) => runs.isRunning(t.id))) return json(res, 409, { error: 'a reply is still being written: stop it first' });
+        // First, and the assistant only after: a failure leaves it there to try again.
+        try { for (const owner of new Set([ownerOf(auth.userId), ...threads.map((t) => t.user_id)])) await forgetOwnMemory(hub(), owner, a.id); }
+        catch (err) { return json(res, 502, { error: `Its memories could not all be deleted (${(err as Error).message}), so it was kept. Try again, or keep its memories.` }); }
+        audit('assistant.forget', { by: actor(auth), id: a.id });
+      }
       store.assistants.delete(a.id);
       if (a.shared) audit('assistant.delete', { by: actor(auth), id: a.id, name: a.def.name });
       scheduler.arm();
