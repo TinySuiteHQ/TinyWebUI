@@ -13,7 +13,7 @@ import { api } from '../../core/api.ts';
 import { useAssistant } from '../../stores/assistant.ts';
 import {
   AVATAR_COLORS, APPROVAL_PRESETS, DEFAULT_ASSISTANT_PROMPT, DEFAULT_CHAT_SEARCH,
-  type ApprovalPreset, type AssistantAvatar, type AssistantDef, type AvatarColor, type AvatarKind, type MemoryMode
+  isCustomColor, type ApprovalPreset, type AssistantAvatar, type AssistantDef, type AvatarColor, type AvatarKind, type CustomColor, type MemoryMode
 } from '../../../../shared/assistant.ts';
 import type { AssistantDetailReply, AssistantMemoryReply, AssistantToolsReply } from '../../../../shared/api.ts';
 import Modal from '../../ui/Modal.vue';
@@ -57,6 +57,19 @@ const avatar = computed<AssistantAvatar>(() => ({
   ...(form.kind === 'emoji' ? { emoji: form.emoji } : {}), ...(form.kind === 'image' ? { image: form.image } : {})
 }));
 
+/** The colour of their own, remembered while the dialog is open: a palette colour picked over it does not lose it. */
+const ownColor = ref<CustomColor | null>(null);
+/** Before the picker opens: it starts from their own colour, else from the palette one that is picked. */
+function openColor(e: Event) {
+  const input = e.target as HTMLInputElement;
+  if (ownColor.value) form.color = ownColor.value;
+  else input.value = getComputedStyle(input).getPropertyValue('--persona').trim();
+}
+function pickColor(e: Event) {
+  const value = (e.target as HTMLInputElement).value;
+  if (isCustomColor(value)) form.color = ownColor.value = value;
+}
+
 const APPROVAL_WORDS: Record<ApprovalPreset, string> = {
   browse: 'Browse freely, ask before typing into a page',
   'ask-writes': 'Ask before anything that changes something',
@@ -90,7 +103,9 @@ function fill(d: AssistantDef) {
   form.prompt = d.prompt ?? '';
   form.model = d.model ?? '';
   const a = d.avatar ?? { kind: 'emoji', emoji: '🤖' };
-  form.kind = a.kind; form.color = a.color ?? 'slate'; form.emoji = a.emoji ?? '🤖'; form.image = a.image ?? '';
+  form.kind = a.kind; form.color = a.color ?? 'slate'; form.emoji = a.emoji ?? '🤖';
+  if (isCustomColor(a.color)) ownColor.value = a.color;
+  form.image = a.image ?? '';
   form.toolsAll = d.tools == null;
   form.picked = new Set(d.tools ?? []);
   form.approval = d.approval ?? naturalApproval.value;
@@ -330,6 +345,10 @@ async function exportIt() {
             <div class="assistant-colors" role="radiogroup" aria-label="Colour">
               <label v-for="c in AVATAR_COLORS" :key="c" class="assistant-color" :class="`persona-c-${c}`" :title="c">
                 <input v-model="form.color" type="radio" :value="c" :aria-label="c"><span />
+              </label>
+              <label class="assistant-color assistant-color-own" :class="[isCustomColor(form.color) ? 'picked' : `persona-c-${form.color}`, { set: ownColor }]"
+                     :style="ownColor ? { '--own': ownColor } : undefined" title="Your own colour">
+                <input type="color" :value="ownColor ?? '#8c94a3'" aria-label="Your own colour" @click="openColor" @input="pickColor"><span><Icon v-if="!ownColor" name="plus" size=".875rem" /></span>
               </label>
             </div>
           </div>

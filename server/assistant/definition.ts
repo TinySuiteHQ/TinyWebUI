@@ -5,7 +5,7 @@
  * is a problem rather than silently dropped, so a typo in a file is named.
  */
 import {
-  APPROVAL_PRESETS, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, ASSISTANT_FILE,
+  APPROVAL_PRESETS, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, ASSISTANT_FILE, isCustomColor,
   type AssistantDef, type AssistantAvatar
 } from '../../shared/assistant.ts';
 import { CHECK_IN_TIME, modelsFor, type PolicyConfig } from '../access/policy.ts';
@@ -67,7 +67,8 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
       if (!(AVATAR_KINDS as readonly unknown[]).includes(a.kind)) problems.push(`avatar.kind must be one of ${AVATAR_KINDS.join(', ')}`);
       else out.kind = a.kind as AssistantAvatar['kind'];
       if (a.color !== undefined) {
-        if (!(AVATAR_COLORS as readonly unknown[]).includes(a.color)) problems.push(`avatar.color must be one of ${AVATAR_COLORS.join(', ')}`);
+        if (isCustomColor(a.color)) out.color = a.color.toLowerCase() as AssistantAvatar['color'];
+        else if (!(AVATAR_COLORS as readonly unknown[]).includes(a.color)) problems.push(`avatar.color must be one of ${AVATAR_COLORS.join(', ')}, or a colour like #3fa79c`);
         else out.color = a.color as AssistantAvatar['color'];
       }
       if (out.kind === 'emoji') {

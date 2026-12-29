@@ -14,12 +14,15 @@ export const ASSISTANT_KIND = 'assistant';
 export const ASSISTANT_NAME = 'Tiny';
 export const TINY_ID = 'tiny';
 
-/** The face an assistant shows: the Tiny bunny, an emoji or a small picture, on a colour from the palette. */
+/** The face an assistant shows: the Tiny bunny, an emoji or a small picture, on a colour from the palette or one of the person's own. */
 export const AVATAR_KINDS = ['tiny', 'emoji', 'image'] as const;
 export type AvatarKind = typeof AVATAR_KINDS[number];
 /** Named, not hex: each is a CSS token (--persona-<name>), so a theme can retune them. */
 export const AVATAR_COLORS = ['slate', 'blue', 'teal', 'green', 'amber', 'orange', 'rose', 'violet'] as const;
-export type AvatarColor = typeof AVATAR_COLORS[number];
+/** A colour of the person's own, as a colour input gives it. Kept as it is under every theme. */
+export type CustomColor = `#${string}`;
+export const isCustomColor = (v: unknown): v is CustomColor => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+export type AvatarColor = typeof AVATAR_COLORS[number] | CustomColor;
 export interface AssistantAvatar {
   kind: AvatarKind;
   color?: AvatarColor;

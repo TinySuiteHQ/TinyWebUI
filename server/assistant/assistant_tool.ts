@@ -61,7 +61,7 @@ export function assistantToolDef(): ToolDef {
                 properties: {
                   kind: { type: 'string', enum: ['emoji', 'tiny'] },
                   emoji: { type: 'string' },
-                  color: { type: 'string', enum: [...AVATAR_COLORS] }
+                  color: { type: 'string', description: `One of ${AVATAR_COLORS.join(', ')}, or a hex colour like #3fa79c.` }
                 }
               },
               tools: { type: ['array', 'null'], items: { type: 'string' }, description: 'Server names or full tool names it may use; null for everything the user may use.' },

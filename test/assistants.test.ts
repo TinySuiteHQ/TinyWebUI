@@ -32,6 +32,9 @@ test('a definition is checked field by field, and a typo is named', () => {
   for (const p of ['"nam" is not an assistant setting', 'name is required', 'avatar.image must be a data: URL', 'approval must be one of',
     'tools must be a list', 'checkIn.time must be a time', 'replyPass must be true, false, or null']) assert.ok(bad.includes(p), p);
   assert.match(checkDefinition({ name: 'x', avatar: { kind: 'emoji', emoji: '<b>' } }).problems.join(), /one emoji/);
+  // A colour of one's own is a plain hex colour, since it goes into a style.
+  assert.equal(checkDefinition({ name: 'x', avatar: { kind: 'tiny', color: '#FF00AA' } }).def.avatar!.color, '#ff00aa');
+  for (const color of ['#fff', 'red', '#ff00aa;x', 'url(#ff00aa)', 7]) assert.match(checkDefinition({ name: 'x', avatar: { kind: 'tiny', color } }).problems.join(), /avatar\.color/, String(color));
   assert.deepEqual(checkDefinition({ prompt: 'p' }, { partial: true }), { def: { prompt: 'p' }, problems: [] }, 'a patch needs no name');
   assert.deepEqual(checkDefinition({ checkIn: null, tools: null }, { partial: true }).def, { checkIn: null, tools: null });
 

@@ -649,7 +649,7 @@ export function configSchema() {
         name: { type: 'string', maxLength: NAME_MAX }, description: { type: 'string', maxLength: DESCRIPTION_MAX }, prompt: { type: 'string', maxLength: PROMPT_MAX },
         avatar: {
           type: 'object', additionalProperties: false, required: ['kind'],
-          properties: { kind: { enum: AVATAR_KINDS }, color: { enum: AVATAR_COLORS }, emoji: { type: 'string' }, image: { type: 'string', description: 'A data: URL (png, jpeg or webp).' } }
+          properties: { kind: { enum: AVATAR_KINDS }, color: { anyOf: [{ enum: AVATAR_COLORS }, { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }] }, emoji: { type: 'string' }, image: { type: 'string', description: 'A data: URL (png, jpeg or webp).' } }
         },
         model: { type: 'string', description: 'A catalog id it always answers with.' },
         tools: { type: ['array', 'null'], items: { type: 'string' }, description: 'Server names, tool names or built-in tools; null or unset: all.' },

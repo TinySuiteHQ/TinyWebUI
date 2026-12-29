@@ -343,7 +343,8 @@ button.thread-media-row:active:not(:disabled) { transform: none; }
 }
 
 /* ---- assistants (PersonaAvatar, AssistantList, AssistantDialog): each has
-   a colour from a fixed set of tokens. The bunny takes it as its fill; an
+   a colour from a fixed set of tokens, or one
+   of the person's own (persona-c-custom, set by PersonaAvatar). The bunny takes it as its fill; an
    emoji or a picture sits in a round tile of it. ---- */
 :root {
   --persona-slate: #8c94a3; --persona-blue: #6c93e6; --persona-teal: #3fa79c; --persona-green: #5aa66e;
@@ -394,7 +395,8 @@ button.thread-media-row:active:not(:disabled) { transform: none; }
 .persona-row-unread { width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: var(--accent); }
 
 dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); overflow: auto; }
-.assistant-fields { margin: 0; padding: 0 .125rem 0 0; border: 0; min-width: 0; max-height: calc(100dvh - 15rem); overflow: auto; display: flex; flex-direction: column; gap: 1.25rem; }
+/* It scrolls, so it clips: the gutter leaves room for the rings drawn outside a control (a picked colour, focus). */
+.assistant-fields { margin: 0 -.5rem; padding: 0 .5rem; border: 0; min-width: 0; max-height: calc(100dvh - 15rem); overflow: auto; display: flex; flex-direction: column; gap: 1.25rem; }
 .assistant-section { display: flex; flex-direction: column; gap: .875rem; }
 .assistant-section + .assistant-section { padding-top: 1.125rem; border-top: 1px solid var(--line); }
 .assistant-section h3 { margin: 0; font-size: var(--fs-ui); font-weight: 600; }
@@ -412,7 +414,12 @@ dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); over
 .assistant-color { display: inline-flex; cursor: pointer; }
 .assistant-color input { position: absolute; opacity: 0; pointer-events: none; }
 .assistant-color span { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--persona); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%); }
-.assistant-color input:checked + span { box-shadow: 0 0 0 2px var(--raise), 0 0 0 4px var(--fg); }
+.assistant-color-own { position: relative; }
+/* Over the swatch, unseen: the browser opens its colour picker where the input is. */
+.assistant-color-own input { inset: 0; width: 100%; height: 100%; padding: 0; border: 0; cursor: pointer; pointer-events: auto; }
+.assistant-color-own span { display: grid; place-items: center; background: none; box-shadow: none; border: 1px dashed var(--muted); color: var(--muted); }
+.assistant-color-own.set span { border: 0; background: var(--own); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%); }
+.assistant-color input:checked + span, .assistant-color-own.picked span { box-shadow: 0 0 0 2px var(--raise), 0 0 0 4px var(--fg); }
 .assistant-color input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 4px; }
 .assistant-tools-mode { display: flex; flex-direction: column; gap: .5rem; }
 .assistant-tools { display: flex; flex-direction: column; gap: .25rem; padding: .5rem; border: 1px solid var(--line); border-radius: var(--r-sm); max-height: 18rem; overflow: auto; }
@@ -432,7 +439,7 @@ dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); over
    transform is about the feet (fill-box, bottom centre), so it lands. ---- */
 .tiny { display: block; overflow: visible; }
 .tiny-fill { fill: var(--tiny); }
-.tiny-lids ellipse { fill: #fff; }
+.tiny-lids ellipse { fill: var(--tiny-eyes, #fff); }
 .tiny-shadow { fill: rgb(20 33 61 / 16%); transform-box: fill-box; transform-origin: center; }
 .tiny-body { transform-box: fill-box; transform-origin: 50% 100%; }
 .tiny-eyes {
@@ -680,6 +687,8 @@ button.live-shot:active:not(:disabled) { transform: none; }
 .thread-search-bar input { flex: 1; min-width: 0; }
 .thread-search-bar .icon-btn { flex: none; }
 .thread-search-count { padding-inline: .25rem; font-variant-numeric: tabular-nums; }
+/* Opened from the thread's header, it is inside it: the header's limits on its own title are not for this one. */
+.assistant-dialog .modal-titles h2 { max-width: none; overflow: visible; white-space: normal; }
 ::highlight(thread-matches) { background-color: #ffe28c; color: #281a08; }
 ::highlight(thread-current-match) { background-color: #ffad52; color: #281a08; text-decoration: underline; }
 .thread-media-filter { margin: .5rem; min-width: 0; }
