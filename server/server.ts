@@ -32,7 +32,7 @@ import { imageGenerationOn } from './files/image_generation.ts';
 import { rasterType } from './files/image_type.ts';
 import { stripMetadata } from './files/image_metadata.ts';
 import { reactToolDef, callReact } from './assistant/assistant.ts';
-import { assistantToolDef, callManageAssistant } from './assistant/assistant_tool.ts';
+import { assistantToolDef, callManageAssistant, changesAccess } from './assistant/assistant_tool.ts';
 import { overrideFor } from './config/approval.ts';
 import { Retrieval } from './retrieval/retrieval.ts';
 import { loadEmbedder, resolveRetrieval, defaultModelsDir, type Embedder } from './retrieval/embedding.ts';
@@ -397,6 +397,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       }), {
         readOnly: (args) => args?.action === 'list',
         gated: (args) => args?.action !== 'list',
+        alwaysAsk: changesAccess,
         executionMode: 'sequential'
       })
       .registerLocal(automationToolDef(), (args, ctx) => {

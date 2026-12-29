@@ -251,6 +251,7 @@ export class McpHub {
   idempotent: Set<string>;
   readOnly: Map<string, Flag>;
   gated: Map<string, Flag>;
+  asksAlways: Map<string, (args: ToolArgs) => boolean>;
   modes: Map<string, ExecutionMode>;
   errors: string[];
   install: Map<string, Install>;
@@ -315,6 +316,8 @@ export class McpHub {
     // Local tools that change the deployment itself and so ask every time,
     // unlike the other built-ins: name -> true, or a function of the arguments.
     this.gated = new Map();
+    // Built-in calls no "always allow" covers.
+    this.asksAlways = new Map();
     // Explicit 'parallel' | 'sequential' overrides for tools whose safety to
     // run alongside others is known better than the hints above say.
     this.modes = new Map();
@@ -339,13 +342,14 @@ export class McpHub {
    * Registered after connect() so locals always land at the end of the block,
    * keeping the tool list byte-identical between runs.
    */
-  registerLocal(def: ToolDef, handler: ToolHandler, { readOnly = false, idempotent = readOnly === true, executionMode = null, gated = false }:
-    { readOnly?: Flag; idempotent?: boolean; executionMode?: ExecutionMode | null; gated?: Flag } = {}): this {
+  registerLocal(def: ToolDef, handler: ToolHandler, { readOnly = false, idempotent = readOnly === true, executionMode = null, gated = false, alwaysAsk = null }:
+    { readOnly?: Flag; idempotent?: boolean; executionMode?: ExecutionMode | null; gated?: Flag; alwaysAsk?: ((args: ToolArgs) => boolean) | null } = {}): this {
     // Servers connect first, and their tools are named around RESERVED; a built-in
     // missing from it could share a name with one of theirs. Fails at startup, not in a chat.
     if (!RESERVED.has(def.function.name)) throw new Error(`built-in tool "${def.function.name}" is missing from RESERVED in server/mcp.ts`);
     this.locals.set(def.function.name, handler);
     if (gated) this.gated.set(def.function.name, gated);
+    if (alwaysAsk) this.asksAlways.set(def.function.name, alwaysAsk);
     if (executionMode) this.modes.set(def.function.name, executionMode);
     if (readOnly) this.readOnly.set(def.function.name, readOnly);
     if (idempotent) this.idempotent.add(def.function.name);
@@ -940,6 +944,11 @@ export class McpHub {
   isGated(flatName: string, args?: ToolArgs): boolean {
     const v = this.gated.get(flatName);
     return typeof v === 'function' ? Boolean(v(args || {})) : Boolean(v);
+  }
+
+  /** True when this call asks the person every time, whatever was allowed before. */
+  alwaysAsks(flatName: string, args?: ToolArgs): boolean {
+    return this.asksAlways.get(flatName)?.(args || {}) ?? false;
   }
 
   /** True when this call is declared to change nothing. */

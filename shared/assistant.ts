@@ -49,6 +49,26 @@ export const MEMORY_MODES = ['shared', 'own'] as const;
 export type MemoryMode = typeof MEMORY_MODES[number];
 
 /**
+ * chats.search_as: who may find a conversation with search_chats (or read what
+ * its automations wrote). chat: whoever may search ordinary chats; assistant:
+ * whoever may search assistants' conversations; none: nobody. It limits
+ * models; the person's own search in the sidebar finds everything.
+ */
+export const SEARCH_AS = { CHAT: 'chat', ASSISTANT: 'assistant', NONE: 'none' } as const;
+export type SearchAs = typeof SEARCH_AS[keyof typeof SEARCH_AS];
+
+/** What an assistant may look for in the person's other conversations. */
+export interface ChatSearch {
+  /** Their ordinary chats. */
+  chats: boolean;
+  /** Their conversations with other assistants, where those allow it (searchable). */
+  assistants: boolean;
+}
+export const DEFAULT_CHAT_SEARCH: ChatSearch = { chats: true, assistants: false };
+/** How a thread with an assistant can be found, from its definition. */
+export const threadSearchAs = (def: { searchable?: boolean }): SearchAs => (def.searchable === true ? SEARCH_AS.ASSISTANT : SEARCH_AS.NONE);
+
+/**
  * An assistant, as it is stored, sent and written to a file. Every field but
  * the name is optional; what is left out falls back to the workspace's
  * assistant defaults (assistant* in the config) or to the built-in.
@@ -69,6 +89,10 @@ export interface AssistantDef {
   tools?: string[] | null;
   approval?: ApprovalPreset;
   memory?: MemoryMode;
+  /** What it may look for with search_chats; a part left out is at its default (DEFAULT_CHAT_SEARCH). */
+  chatSearch?: Partial<ChatSearch>;
+  /** Whether chats and assistants with permission to search assistants can find its conversation. Default false. */
+  searchable?: boolean;
   /** Long answers rewritten as a short text, em dashes replaced, page pictures shown: null or left out for the workspace default. */
   replyPass?: boolean | null;
   noEmDashes?: boolean | null;
@@ -121,10 +145,10 @@ export const DEFAULT_ASSISTANT_PROMPT = [
   '',
   'Knowing them: you know this person, and your memory is how. Before you answer anything that',
   'depends on who they are (plans, preferences, people, projects, "what\'s up"), recall what you',
-  'remember about them with your memory tools, and search their other chats (search_chats) when',
-  'memory is thin. When they tell you something lasting about themselves (a preference, a goal, a',
-  'person, a routine, something they track), save it to memory without being asked. Use what you',
-  'know naturally, the way a friend would, without listing it back to them.',
+  'remember about them with your memory tools, if you have them, and search their other chats when',
+  'memory is thin, if you have search_chats. When they tell you something lasting about themselves',
+  '(a preference, a goal, a person, a routine, something they track), save it to memory without',
+  'being asked. Use what you know naturally, the way a friend would, without listing it back to them.',
   '',
   'Their automations (manage_automation, action list) are one more thing you can look at and tell',
   'them about when they ask or it helps; they are not what you know them by.',

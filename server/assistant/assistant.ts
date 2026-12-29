@@ -21,7 +21,7 @@
  */
 import {
   ASSISTANT_KIND, ASSISTANT_NAME, DEFAULT_ASSISTANT_PROMPT, REACTIONS, NOTHING_TODAY, CORE_TOOLS, TINY_ID, isReaction, messengerFrame,
-  type ApprovalPreset, type AssistantDef, type MemoryMode
+  DEFAULT_CHAT_SEARCH, threadSearchAs, type ApprovalPreset, type AssistantDef, type ChatSearch, type MemoryMode
 } from '../../shared/assistant.ts';
 import { validateSchedule } from '../automations/automation.ts';
 import { mergeDefinition } from './definition.ts';
@@ -45,12 +45,12 @@ export function dailyPrompt(name: string, focus = ''): string {
     `Daily check-in for the user, from ${name}, their assistant.`,
     '',
     focus.trim()
-      ? `What to look for: ${focus.trim()}\n\nFirst learn what they care about right now: recall what you remember about them with your memory tools, and search_chats for what they have asked you about recently. Then look for something new and specific about it. Browse to check it.`
+      ? `What to look for: ${focus.trim()}\n\nFirst learn what they care about right now: recall what you remember about them with your memory tools, and search_chats for what they have asked about recently (whichever of these you have). Then look for something new and specific about it. Browse to check it.`
       : [
         'Find one thing genuinely worth telling them today. First learn what they care about right now:',
         'recall what you remember about them with your memory tools (their interests, plans, what they',
-        'track), then search_chats for what they have asked about and worked on recently. Then look on',
-        'the web for something new and specific about those interests: a release, a price drop, news, an',
+        'track), then search_chats for what they have asked about and worked on recently, whichever of',
+        'these you have. Then look on the web for something new and specific about those interests: a release, a price drop, news, an',
         'event, an answer to something they were stuck on. Browse to check it.'
       ].join('\n'),
     '',
@@ -158,6 +158,7 @@ export interface ResolvedAssistant {
   tools: string[] | null;
   approval: ApprovalPreset;
   memory: MemoryMode;
+  chatSearch: ChatSearch;
   replyPass: boolean;
   plain: boolean;
   screenshots: boolean;
@@ -187,6 +188,7 @@ export function resolveAssistant(a: Assistant, cfg: AssistantDefaults): Resolved
     tools: d.tools ?? null,
     approval: d.approval ?? (isTiny(a) ? 'browse' : 'workspace'),
     memory: d.memory ?? 'shared',
+    chatSearch: { ...DEFAULT_CHAT_SEARCH, ...d.chatSearch },
     replyPass: or(d.replyPass, cfg.assistantReplyPass),
     plain: or(d.noEmDashes, cfg.assistantNoEmDashes),
     screenshots: or(d.screenshots, cfg.assistantScreenshots)
@@ -253,7 +255,7 @@ function schedule(cron: string, timezone: string | undefined) {
  * moved or deleted in Settings.
  */
 export function ensureThread(store: Store, a: Assistant, userId: Scope, { timezone, automations, cfg = {} }: { timezone?: string; automations: boolean; cfg?: AssistantDefaults }) {
-  const { chat, created } = store.chats.threadFor(a.id, a.def.name, userId);
+  const { chat, created } = store.chats.threadFor(a.id, a.def.name, userId, threadSearchAs(a.def));
   const daily = checkInOf(a, cfg);
   if (created && automations && daily) {
     createCheckIn(store, chat, daily, timezone);

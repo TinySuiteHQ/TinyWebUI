@@ -3,8 +3,8 @@ import type { ModelsReply } from '../../../../shared/api.ts';
 /**
  * Making or changing an assistant: its face and name, who it is (the
  * prompt), the model it answers with, the tools it may use (out of the
- * person's own), which calls wait for approval, whether it shares the
- * person's memory, how it writes, and its daily check-in. Anything left at
+ * person's own), which calls wait for approval, which memory it uses, what it
+ * may search and who may search it, how it writes, and its daily check-in. Anything left at
  * its default follows the workspace's assistant settings. A save sends only
  * what changed; a new one opens its thread.
  */
@@ -12,7 +12,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { api } from '../../core/api.ts';
 import { useAssistant } from '../../stores/assistant.ts';
 import {
-  AVATAR_COLORS, APPROVAL_PRESETS, DEFAULT_ASSISTANT_PROMPT,
+  AVATAR_COLORS, APPROVAL_PRESETS, DEFAULT_ASSISTANT_PROMPT, DEFAULT_CHAT_SEARCH,
   type ApprovalPreset, type AssistantAvatar, type AssistantDef, type AvatarColor, type AvatarKind, type MemoryMode
 } from '../../../../shared/assistant.ts';
 import type { AssistantDetailReply, AssistantToolsReply } from '../../../../shared/api.ts';
@@ -44,6 +44,7 @@ const form = reactive({
   kind: 'emoji' as AvatarKind, emoji: '🤖', image: '', color: 'blue' as AvatarColor,
   toolsAll: true, picked: new Set<string>(),
   approval: 'workspace' as ApprovalPreset, memory: 'shared' as MemoryMode,
+  searchChats: DEFAULT_CHAT_SEARCH.chats, searchAssistants: DEFAULT_CHAT_SEARCH.assistants, searchable: false,
   replyPass: 'default' as Tri, noEmDashes: 'default' as Tri, screenshots: 'default' as Tri,
   checkIn: 'off' as Tri, checkInTime: '09:00', checkInPrompt: '',
   shared: false
@@ -64,6 +65,16 @@ const APPROVAL_WORDS: Record<ApprovalPreset, string> = {
 const approvals = computed(() => APPROVAL_PRESETS.filter((p) => p !== 'never' || assistants.canShare || form.approval === 'never'));
 const perPerson = computed(() => tools.value.servers.filter((s) => s.perPerson).map((s) => s.name));
 
+/** Its picked tools leave the search out, so the two search settings change nothing. */
+const noSearchTool = computed(() => !form.toolsAll && !form.picked.has('search_chats'));
+/** The access that results, in words: the settings only make sense together. */
+const accessSummary = computed(() => {
+  const memory = form.memory === 'own' && perPerson.value.length ? 'Keeps its own memory.' : 'Uses shared memory.';
+  const found = noSearchTool.value ? [] : [form.searchChats && 'your ordinary chats', form.searchAssistants && 'other assistants that allow it'].filter(Boolean);
+  const search = found.length ? `Can search ${found.join(' and ')}.` : 'Cannot search your other conversations.';
+  return `${memory} ${search} ${form.searchable ? 'Chats and assistants with permission can search this conversation.' : 'Nothing else can search this conversation.'}`;
+});
+
 function fill(d: AssistantDef) {
   form.name = d.name;
   form.description = d.description ?? '';
@@ -75,6 +86,9 @@ function fill(d: AssistantDef) {
   form.picked = new Set(d.tools ?? []);
   form.approval = d.approval ?? naturalApproval.value;
   form.memory = d.memory ?? 'shared';
+  const search = { ...DEFAULT_CHAT_SEARCH, ...d.chatSearch };
+  form.searchChats = search.chats; form.searchAssistants = search.assistants;
+  form.searchable = d.searchable === true;
   const tri = (v: boolean | null | undefined): Tri => (v === true ? 'on' : v === false ? 'off' : 'default');
   form.replyPass = tri(d.replyPass); form.noEmDashes = tri(d.noEmDashes); form.screenshots = tri(d.screenshots);
   form.checkIn = d.checkIn ? 'on' : d.checkIn === undefined && builtin.value ? 'default' : 'off';
@@ -91,6 +105,10 @@ function toDef(): AssistantDef {
   if (!form.toolsAll) d.tools = [...form.picked];
   if (form.approval !== naturalApproval.value) d.approval = form.approval;
   if (form.memory !== 'shared') d.memory = form.memory;
+  if (form.searchChats !== DEFAULT_CHAT_SEARCH.chats || form.searchAssistants !== DEFAULT_CHAT_SEARCH.assistants) {
+    d.chatSearch = { chats: form.searchChats, assistants: form.searchAssistants };
+  }
+  if (form.searchable) d.searchable = true;
   const tri = (v: Tri) => (v === 'on' ? true : v === 'off' ? false : undefined);
   for (const k of ['replyPass', 'noEmDashes', 'screenshots'] as const) { const v = tri(form[k]); if (v !== undefined) d[k] = v; }
   if (form.checkIn === 'on') d.checkIn = { time: form.checkInTime, ...(form.checkInPrompt.trim() ? { prompt: form.checkInPrompt.trim() } : {}) };
@@ -334,16 +352,32 @@ async function exportIt() {
             <p class="field-hint">Which of its tool calls wait for you. Tools that change the app itself (MCP servers, assistants) always ask.</p>
           </div>
         </details>
-        <details class="assistant-section">
-          <summary>Memory <span class="meta">{{ form.memory === 'own' ? 'Remembers separately' : 'Shares memory' }}</span></summary>
+        <details class="assistant-section assistant-privacy">
+          <summary>Memory &amp; privacy <span class="meta">{{ form.memory === 'own' && perPerson.length ? 'Own memory' : 'Shared memory' }}, {{ form.searchable ? 'searchable' : 'private' }}</span></summary>
           <div class="field">
-            <span id="assistantMemoryLabel" class="field-label">Memory</span>
+            <span id="assistantMemoryLabel" class="field-label">Memory store</span>
             <div role="radiogroup" aria-labelledby="assistantMemoryLabel" class="assistant-tools-mode">
-              <label class="choice"><input v-model="form.memory" type="radio" value="shared"><span><b>Shared</b><small>It knows what your other assistants know about you.</small></span></label>
-              <label class="choice"><input v-model="form.memory" type="radio" value="own"><span><b>Its own</b><small>It remembers apart from the others.</small></span></label>
+              <label class="choice"><input v-model="form.memory" type="radio" value="shared"><span><b>Shared</b><small>Uses your personal long-term memories.</small></span></label>
+              <label class="choice"><input v-model="form.memory" type="radio" value="own"><span><b>Its own</b><small>Keeps separate long-term memories.</small></span></label>
             </div>
-            <p class="field-hint">{{ perPerson.length ? `Kept apart on ${perPerson.join(', ')}, which keep data per person.` : 'No server here keeps memory per person, so this changes nothing yet.' }}</p>
+            <p v-if="form.memory === 'own'" class="field-hint">{{ perPerson.length ? `Kept apart on ${perPerson.join(', ')}.` : 'Separate memory is not available here: no connected server keeps memory per person, so it uses the shared one.' }}</p>
           </div>
+          <div class="field">
+            <span id="assistantSearchLabel" class="field-label">Chat history</span>
+            <div role="group" aria-labelledby="assistantSearchLabel" class="assistant-tools-mode">
+              <label class="choice"><input v-model="form.searchChats" type="checkbox"><span><b>Search my chats</b><small>Can look up your ordinary conversations.</small></span></label>
+              <label class="choice"><input v-model="form.searchAssistants" type="checkbox"><span><b>Search other assistants</b><small>Can look up assistant conversations that permit searching.</small></span></label>
+            </div>
+            <p v-if="noSearchTool && (form.searchChats || form.searchAssistants)" class="field-hint">Its selected tools leave out <code>search_chats</code>, so it cannot search until you add it under Tools and permissions.</p>
+          </div>
+          <div class="field">
+            <span id="assistantPrivacyLabel" class="field-label">Conversation privacy</span>
+            <div role="group" aria-labelledby="assistantPrivacyLabel" class="assistant-tools-mode">
+              <label class="choice"><input v-model="form.searchable" type="checkbox"><span><b>Allow others to search this conversation</b><small>Makes this thread available to chats and assistants with permission to search it.</small></span></label>
+            </div>
+            <p v-if="!form.searchable && (form.memory === 'shared' || !perPerson.length)" class="field-hint">This conversation is excluded from chat search. Information saved to shared memory remains available to other assistants.</p>
+          </div>
+          <p class="assistant-access" aria-live="polite">{{ accessSummary }}</p>
         </details>
 
         <!-- How it writes, and when it writes first -->

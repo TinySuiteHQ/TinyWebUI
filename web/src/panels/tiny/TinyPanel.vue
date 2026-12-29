@@ -78,6 +78,11 @@ const { isOpen } = usePanel(PANEL.TINY, {
                 <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option>
               </select>
               <small>Assistants can override this in their own settings.</small></div>
+            <div><label for="chatSearchAssistants">Ordinary chats can search assistants</label>
+              <select id="chatSearchAssistants" v-model="draft.form.chatSearchAssistants" :disabled="locked('chatSearchAssistants')">
+                <option value="false">No</option><option value="true">If the assistant allows it</option>
+              </select>
+              <small>Each person's chats search only their own conversations.</small></div>
           </div>
         </section>
 

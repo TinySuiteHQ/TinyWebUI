@@ -1,5 +1,7 @@
 import { isNothingToday } from '../../shared/assistant.ts';
 import { randomUUID } from 'node:crypto';
+import { searchAccess } from '../assistant/chat_access.ts';
+import { SEARCH_CHATS } from '../tools/chat_search_tool.ts';
 import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
 import { previewContext } from './context.ts';
@@ -178,8 +180,11 @@ export function createRuns(app: RunsApp) {
     // A model scoped to some MCP servers gets only their tools, plus the built-ins.
     const serverOf = (name: string) => app.hub.serverOf(name);
     const scoped = mcpServersOf(entry);
+    // What it may read of the person's other chats; with nothing to search, it is not offered the search.
+    const searchAs = searchAccess(assistant, app.cfg);
     const available = usesTools(entry)
-      ? tools.filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT))
+      ? tools.filter((t) => t.function.name !== SEARCH_CHATS || searchAs.length > 0)
+        .filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT))
         .filter((t) => {
           if (!scoped) return true;
           const server = serverOf(t.function.name);
@@ -189,7 +194,7 @@ export function createRuns(app: RunsApp) {
     const offered = available.filter((t) => !leavesOut(prefs, t.function.name, serverOf(t.function.name)));
     // A server's instructions explain its tools: without any of them they are prompt spent on nothing.
     const mcpServers = [...new Set(offered.flatMap((t) => serverOf(t.function.name) ?? []))];
-    return { base, cfg, entry, available, offered, mcpServers, scoped, assistant, roleApproval: roleSettings.toolApproval };
+    return { base, cfg, entry, available, offered, mcpServers, scoped, assistant, searchAs, roleApproval: roleSettings.toolApproval };
   }
 
   /**
@@ -361,7 +366,7 @@ export function createRuns(app: RunsApp) {
     // Not awaited: the run outlives the request that started it.
     void (async () => {
       try {
-        const { base, cfg, entry, offered, mcpServers, assistant, roleApproval } = turnSetup({ chatId: chat.id, tools, model, instructions, thinking, role });
+        const { base, cfg, entry, offered, mcpServers, assistant, searchAs, roleApproval } = turnSetup({ chatId: chat.id, tools, model, instructions, thinking, role });
         // Turned off in settings: its threads stay, but nothing new runs in them.
         if (assistant && app.cfg.assistantEnabled === false) throw new Error('Assistants are turned off in settings.');
         // Snapshot discovery before kicking off the probe. This turn never waits for it.
@@ -369,7 +374,7 @@ export function createRuns(app: RunsApp) {
         if (!entry?.contextWindow && cfg.baseUrl) void windowFor(cfg, entry);
         const reply = await runChat({
           contextWindow, cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, mcpServers, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
-          workspaceAll: app.cfg.toolApproval === 'all', roleApproval,
+          workspaceAll: app.cfg.toolApproval === 'all', roleApproval, searchAs,
           assistant: assistant && {
             policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
             replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null

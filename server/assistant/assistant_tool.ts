@@ -6,7 +6,7 @@
  * changed on its page by someone who may.
  */
 import { CONFIG_OWNED } from '../store/assistants.ts';
-import { APPROVAL_PRESETS, AVATAR_COLORS, MEMORY_MODES, type AssistantDef } from '../../shared/assistant.ts';
+import { APPROVAL_PRESETS, AVATAR_COLORS, DEFAULT_CHAT_SEARCH, MEMORY_MODES, type AssistantDef } from '../../shared/assistant.ts';
 import { checkDefinition, accessProblems } from './definition.ts';
 import { updateAssistant, type AssistantDefaults } from './assistant.ts';
 import type { Store } from '../store/index.ts';
@@ -16,6 +16,19 @@ import type { findEntry } from '../config/models.ts';
 import type { ToolArgs, ToolContext, ToolDef } from '../tools/types.ts';
 
 export const MANAGE_ASSISTANT = 'manage_assistant';
+
+/**
+ * A call that says what an assistant may read or who may read it: its memory,
+ * its search, whether its conversation can be found, and its tools (the search
+ * and the memory server are among them). It asks every time, narrowing or not,
+ * so no assistant widens its own access on an old "always allow".
+ */
+const ACCESS_FIELDS = ['memory', 'chatSearch', 'searchable', 'tools'] as const;
+export function changesAccess(args: ToolArgs): boolean {
+  const def = args?.definition;
+  return (args?.action === 'create' || args?.action === 'update') && Boolean(def) && typeof def === 'object'
+    && ACCESS_FIELDS.some((k) => (def as Record<string, unknown>)[k] !== undefined);
+}
 
 export function assistantToolDef(): ToolDef {
   return {
@@ -51,6 +64,14 @@ export function assistantToolDef(): ToolDef {
               tools: { type: ['array', 'null'], items: { type: 'string' }, description: 'Server names or full tool names it may use; null for everything the user may use.' },
               approval: { type: 'string', enum: APPROVAL_PRESETS.filter((p) => p !== 'never') },
               memory: { type: 'string', enum: [...MEMORY_MODES], description: 'own: it remembers apart from the user\'s other assistants.' },
+              chatSearch: {
+                type: 'object', description: 'What it may look up with search_chats.',
+                properties: {
+                  chats: { type: 'boolean', description: 'The user\'s ordinary chats. Default true.' },
+                  assistants: { type: 'boolean', description: 'Conversations with other assistants that are searchable. Default false.' }
+                }
+              },
+              searchable: { type: 'boolean', description: 'true: chats and assistants that may search assistants can find its conversation. Default false.' },
               checkIn: {
                 type: ['object', 'null'],
                 properties: { time: { type: 'string', description: 'HH:MM, 24-hour' }, prompt: { type: 'string', description: 'What to look for each day.' } }
@@ -76,9 +97,14 @@ export interface AssistantToolDeps {
   rearm: () => void;
 }
 
+const searches = (def: AssistantDef) => {
+  const s = { ...DEFAULT_CHAT_SEARCH, ...def.chatSearch };
+  return [s.chats && 'ordinary chats', s.assistants && 'other assistants'].filter(Boolean).join(' and ') || 'nothing';
+};
 const line = (a: { id: string; shared: boolean; builtin: string | null; def: AssistantDef }) =>
   `- ${a.def.name} (id ${a.id}${a.builtin === CONFIG_OWNED ? ', set in the config file' : a.builtin ? ', built in' : a.shared ? ', shared' : ', yours'})${a.def.description ? `: ${a.def.description}` : ''}`
-  + `; tools: ${a.def.tools ? a.def.tools.join(', ') || 'none' : 'all'}; memory: ${a.def.memory ?? 'shared'}`;
+  + `; tools: ${a.def.tools ? a.def.tools.join(', ') || 'none' : 'all'}; memory: ${a.def.memory ?? 'shared'}`
+  + `; searches: ${searches(a.def)}; searchable by others: ${a.def.searchable ? 'yes' : 'no'}`;
 
 export function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, isRunning, automations, rearm, userId = null }: AssistantToolDeps & Pick<ToolContext, 'userId'>): string {
   const owner = userId ?? null;

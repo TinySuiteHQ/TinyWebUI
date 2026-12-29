@@ -3,6 +3,7 @@ import type { Automation, AutomationPatch } from '../store/automations.ts';
 import type { Scope } from '../store/scope.ts';
 import type { ToolArgs, ToolContext, ToolDef } from '../tools/types.ts';
 import { AUTOMATION_SOURCE } from '../store/automations.ts';
+import { mayRead } from '../assistant/chat_access.ts';
 
 /** Starts a run now, or queues it behind the chat's current one (scheduler.trigger). */
 export type TriggerAutomation = (automation: Automation, userId: Scope) => Promise<{ runId: string; status: string; chatId: string }>;
@@ -83,8 +84,8 @@ export function automationToolDef(): ToolDef {
   };
 }
 
-export async function manageAutomation(args: ToolArgs, { store, chatId, triggerAutomation, unattended = false }:
-  Pick<ToolContext, 'store' | 'chatId'> & { triggerAutomation?: TriggerAutomation; unattended?: boolean }): Promise<string> {
+export async function manageAutomation(args: ToolArgs, { store, chatId, searchAs, triggerAutomation, unattended = false }:
+  Pick<ToolContext, 'store' | 'chatId' | 'searchAs'> & { triggerAutomation?: TriggerAutomation; unattended?: boolean }): Promise<string> {
   const action = String(args?.action || '');
   // A scheduled run has nobody watching it. Letting it start more runs is how
   // one trigger becomes an endless self-requeueing loop, and how text injected
@@ -95,7 +96,17 @@ export async function manageAutomation(args: ToolArgs, { store, chatId, triggerA
   }
   const chat = chatId ? store.chats.byId(chatId) : null;
   const userId = chat?.user_id ?? null;
-  if (action === 'list') return JSON.stringify(store.automations.list(userId));
+  // What an automation is told and what it last wrote are content of the chat it
+  // posts into. In a conversation this turn may not read (chat_access.ts), only
+  // its name and schedule show, and it cannot be told or made to do something.
+  const readable = (a: Automation) => mayRead(searchAs, store.chats.byId(a.chatId), chatId);
+  const view = (a: Automation) => {
+    if (readable(a)) return a;
+    const { prompt: _prompt, lastResult: _result, ...rest } = a;
+    return { ...rest, private: 'In a conversation this one may not read: its prompt and result are left out.' };
+  };
+  const PRIVATE = 'Error: this automation belongs to a conversation this one may not read, so it can only be paused, rescheduled, renamed or deleted from here.';
+  if (action === 'list') return JSON.stringify(store.automations.list(userId).map(view));
   if (action === 'create') {
     if (!chat) throw new Error('automation creation requires a current chat');
     const fields = cleanFields(args, { requireAll: true });
@@ -112,18 +123,20 @@ export async function manageAutomation(args: ToolArgs, { store, chatId, triggerA
   if (action === 'trigger') {
     const automation = store.automations.get(args.id, userId);
     if (!automation) throw new Error('no such automation');
+    if (!readable(automation)) return PRIVATE;
     if (!triggerAutomation) throw new Error('manual triggering is unavailable');
     return JSON.stringify(await triggerAutomation(automation, userId));
   }
   if (action === 'update') {
     const current = store.automations.get(args.id, userId);
     if (!current) throw new Error('no such automation');
+    if (args.prompt !== undefined && !readable(current)) return PRIVATE;
     const fields = cleanFields(args);
     if (args.cron !== undefined || args.timezone !== undefined) {
       Object.assign(fields, validateSchedule(fields.cron ?? current.cron, fields.timezone ?? current.timezone));
     }
     const row = store.automations.update(args.id, fields, userId);
-    return row ? JSON.stringify(row) : 'Error: no such automation';
+    return row ? JSON.stringify(view(row)) : 'Error: no such automation';
   }
   throw new Error('action must be list, create, update, delete, or trigger');
 }

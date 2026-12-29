@@ -657,6 +657,23 @@
               "own"
             ]
           },
+          "chatSearch": {
+            "type": "object",
+            "additionalProperties": false,
+            "description": "What search_chats finds for it: the person's ordinary chats (default true), and conversations with other assistants that are searchable (default false).",
+            "properties": {
+              "chats": {
+                "type": "boolean"
+              },
+              "assistants": {
+                "type": "boolean"
+              }
+            }
+          },
+          "searchable": {
+            "type": "boolean",
+            "description": "true: chats and assistants that may search assistants can find its conversations. Default false."
+          },
           "replyPass": {
             "type": [
               "boolean",
@@ -794,6 +811,10 @@
     },
     "assistantCheckIn": {
       "type": "string",
+      "x-change": "editable (UI writes it back here)"
+    },
+    "chatSearchAssistants": {
+      "type": "boolean",
       "x-change": "editable (UI writes it back here)"
     },
     "authMode": {

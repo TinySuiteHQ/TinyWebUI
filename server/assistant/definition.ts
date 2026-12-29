@@ -23,7 +23,7 @@ const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 // An emoji, maybe with modifiers and joiners: short, and nothing that could be markup.
 const EMOJI = /^[^\s<>&"'`\\]{1,16}$/u;
 
-const FIELDS = new Set(['name', 'description', 'avatar', 'prompt', 'model', 'tools', 'approval', 'memory', 'replyPass', 'noEmDashes', 'screenshots', 'checkIn']);
+const FIELDS = new Set(['name', 'description', 'avatar', 'prompt', 'model', 'tools', 'approval', 'memory', 'chatSearch', 'searchable', 'replyPass', 'noEmDashes', 'screenshots', 'checkIn']);
 // What a file carries around the definition itself.
 const FILE_FIELDS = new Set(['format', 'version']);
 
@@ -38,7 +38,11 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
   const def: Partial<AssistantDef> = {};
   if (!isObject(raw)) return { def, problems: ['an assistant must be a JSON object'] };
   for (const key of Object.keys(raw)) if (!FIELDS.has(key) && !FILE_FIELDS.has(key)) problems.push(`"${key}" is not an assistant setting`);
-  const has = (k: string) => raw[k] !== undefined;
+  // A PATCH puts an optional setting back to its default with null (mergeDefinition
+  // drops it); for tools and checkIn null is a value, read with the field below.
+  const cleared = (k: string) => partial && raw[k] === null && k !== 'name' && k !== 'tools' && k !== 'checkIn';
+  if (partial) for (const k of FIELDS) if (cleared(k)) (def as Record<string, unknown>)[k] = null;
+  const has = (k: string) => raw[k] !== undefined && !cleared(k);
   const text = (k: 'name' | 'description' | 'prompt' | 'model', max: number) => {
     if (!has(k)) return;
     if (typeof raw[k] !== 'string') { problems.push(`${k} must be text`); return; }
@@ -95,6 +99,23 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
     if (!(MEMORY_MODES as readonly unknown[]).includes(raw.memory)) problems.push(`memory must be one of ${MEMORY_MODES.join(', ')}`);
     else def.memory = raw.memory as AssistantDef['memory'];
   }
+  if (has('chatSearch')) {
+    const c = raw.chatSearch;
+    if (!isObject(c)) problems.push('chatSearch must be { "chats"?: true or false, "assistants"?: true or false }');
+    else {
+      const out: NonNullable<AssistantDef['chatSearch']> = {};
+      for (const [k, v] of Object.entries(c)) {
+        if (k !== 'chats' && k !== 'assistants') problems.push(`chatSearch.${k} is not a chat search setting`);
+        else if (typeof v !== 'boolean') problems.push(`chatSearch.${k} must be true or false`);
+        else out[k] = v;
+      }
+      def.chatSearch = out;
+    }
+  }
+  if (has('searchable')) {
+    if (typeof raw.searchable !== 'boolean') problems.push('searchable must be true or false');
+    else def.searchable = raw.searchable;
+  }
   for (const k of ['replyPass', 'noEmDashes', 'screenshots'] as const) {
     if (!has(k)) continue;
     if (raw[k] !== null && typeof raw[k] !== 'boolean') problems.push(`${k} must be true, false, or null for the workspace default`);
@@ -118,10 +139,12 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
 /**
  * A stored definition with a checked PATCH over it. null means "back to the
  * default", which a stored definition says by leaving the field out; for
- * tools (all of them) and checkIn (none) null is itself the value.
+ * tools (all of them) and checkIn (none) null is itself the value. chatSearch
+ * merges by part: naming one switch must not put the other back to its default.
  */
 export function mergeDefinition(current: AssistantDef, patch: Partial<AssistantDef>): AssistantDef {
   const next = { ...current, ...patch } as AssistantDef & Record<string, unknown>;
+  if (patch.chatSearch && current.chatSearch) next.chatSearch = { ...current.chatSearch, ...patch.chatSearch };
   for (const k of Object.keys(next)) if (next[k] === null && k !== 'tools' && k !== 'checkIn') delete next[k];
   return next;
 }

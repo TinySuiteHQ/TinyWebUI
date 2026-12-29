@@ -88,6 +88,8 @@ async function seed(dbPath) {
     // Enough chats that the list scrolls, so the last row's menu meets the list's bottom edge.
     const day = 24 * 3600 * 1000;
     for (let i = 1; i <= 16; i++) store.chats.create({ title: `Another chat ${i} with a title long enough to be cut`, createdAt: Date.now() - i * day });
+    // The last row's menu at its longest: a chat others may not search says so.
+    store.chats.setSearchable(store.chats.list(200, ALL_USERS).at(-1).id, false, ALL_USERS);
     const filed = store.chats.create({ title: 'A chat in a folder' });
     store.chats.organize(filed.id, { folder: 'Research' }, ALL_USERS);
     // Assistants: one with a long name and description, a thread with a long message, so rows and the header must truncate.
@@ -228,7 +230,11 @@ function audit() {
 
 // ---------- the states, each from a fresh load ----------
 
-const settle = (page) => page.waitForTimeout(250);
+/** Still: a moment for the page to draw, then whatever is sliding or fading in has arrived (spinners never do, so they are not waited for). */
+async function settle(page) {
+  await page.waitForTimeout(250);
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().endTime === Infinity));
+}
 /** On a phone the sidebar is a drawer, and on a desktop it may be collapsed: either way #menu brings it out. */
 async function showSidebar(page, { narrow, collapsed }) {
   if (narrow || collapsed) { await page.click('#menu'); await settle(page); }
@@ -520,6 +526,20 @@ const STATES = [
       await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
       await page.click('.messenger-info');
       await page.waitForSelector('dialog[open] .assistant-fields');
+      await settle(page);
+      return true;
+    }
+  },
+  {
+    name: 'assistant memory and privacy',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.click('#newAssistant');
+      await page.waitForSelector('dialog[open] .assistant-fields');
+      await page.locator('.assistant-privacy > summary').click();
+      // Its own memory, with no server here that keeps one per person: the longest wording.
+      await page.locator('.assistant-privacy input[value=own]').check();
+      await page.locator('.assistant-privacy .assistant-access').scrollIntoViewIfNeeded();
       await settle(page);
       return true;
     }

@@ -144,7 +144,8 @@ export function fromConfig(cfg: ConfigReply): Draft {
     assistantReplyPass: String(cfg.assistantReplyPass !== false),
     assistantNoEmDashes: String(cfg.assistantNoEmDashes !== false),
     assistantScreenshots: String(cfg.assistantScreenshots !== false),
-    assistantCheckIn: str(cfg.assistantCheckIn, '09:00')
+    assistantCheckIn: str(cfg.assistantCheckIn, '09:00'),
+    chatSearchAssistants: String(cfg.chatSearchAssistants === true)
   };
   return {
     form,
@@ -278,6 +279,7 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
       assistantNoEmDashes: f.assistantNoEmDashes === 'true',
       assistantScreenshots: f.assistantScreenshots === 'true',
       assistantCheckIn: (f.assistantCheckIn || '').trim(),
+      chatSearchAssistants: f.chatSearchAssistants === 'true',
       ...catalog
     });
   }

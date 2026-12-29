@@ -667,6 +667,8 @@ button.live-shot:active:not(:disabled) { transform: none; }
 .messenger-identity .messenger-face { width: 2.5rem; height: 2.5rem; }
 .messenger-status { min-height: 1.15em; }
 .assistant-section summary { cursor: pointer; font-weight: 600; }
+.assistant-privacy .field + .field { margin-top: 1rem; }
+.assistant-access { margin: 1rem 0 0; font-size: var(--fs-ui); line-height: 1.45; }
 .assistant-section[open] > summary { margin-bottom: .75rem; }
 .thread-search { width: min(100% - 1rem, 42rem); align-self: center; }
 .thread-search-bar { display: flex; align-items: center; gap: .25rem; padding: .4rem 0; }

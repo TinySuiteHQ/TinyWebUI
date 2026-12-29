@@ -654,6 +654,11 @@ export function configSchema() {
         model: { type: 'string', description: 'A catalog id it always answers with.' },
         tools: { type: ['array', 'null'], items: { type: 'string' }, description: 'Server names, tool names or built-in tools; null or unset: all.' },
         approval: { enum: APPROVAL_PRESETS }, memory: { enum: MEMORY_MODES },
+        chatSearch: {
+          type: 'object', additionalProperties: false, description: "What search_chats finds for it: the person's ordinary chats (default true), and conversations with other assistants that are searchable (default false).",
+          properties: { chats: { type: 'boolean' }, assistants: { type: 'boolean' } }
+        },
+        searchable: { type: 'boolean', description: 'true: chats and assistants that may search assistants can find its conversations. Default false.' },
         replyPass: orDefault, noEmDashes: orDefault, screenshots: orDefault,
         checkIn: {
           type: ['object', 'null'], additionalProperties: false, required: ['time'],

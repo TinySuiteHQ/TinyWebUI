@@ -9,7 +9,7 @@
  * still read as loose JSON, api.ts's default, and move here as their area is
  * next touched.
  */
-import type { AssistantAvatar, AssistantDef } from './assistant.ts';
+import type { AssistantAvatar, AssistantDef, SearchAs } from './assistant.ts';
 import type { ToolPrefs } from './tool_prefs.ts';
 import type { AuthMode, CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingLevel, ThinkingSend, ToolApproval } from './settings.ts';
 
@@ -350,6 +350,7 @@ export interface ConfigReply {
   assistantNoEmDashes?: boolean;
   assistantScreenshots?: boolean;
   assistantCheckIn?: string;
+  chatSearchAssistants?: boolean;
   compactionMaxTokens?: number;
   expandCharBudget?: number;
   timezone?: string;
@@ -549,6 +550,8 @@ export interface ChatListReply {
   chats: {
     id: string; title: string; folder: string | null; updated_at: number; running: boolean;
     unread: boolean; unreadThrough: number; parent_id: string | null; pinned_at: number | null;
+    /** Who may find it with search_chats (SEARCH_AS in shared/assistant.ts). */
+    search_as: SearchAs;
   }[];
   unreadCount: number;
   unreadFolders: Record<string, number>;
@@ -785,7 +788,7 @@ export interface ChatDetailReply {
 export interface ChatQuestionsReply { seqs: number[] }
 export interface ChatQueueReply { ok: true; items: ChatQueueItem[] }
 export interface ChatForkReply { chat: { id: string; title: string; parent_id: string | null }; documents: number }
-export interface ChatRenameReply { title: string; pinned: boolean }
+export interface ChatRenameReply { title: string; pinned: boolean; searchable: boolean }
 export interface FoldersReply { folders: string[]; prompts: Record<string, string> }
 export interface FolderReply { folder: string }
 export interface SearchReply { results: SearchHitView[] }

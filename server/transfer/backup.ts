@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
 import { validateSchedule } from '../automations/automation.ts';
 import { checkDefinition } from '../assistant/definition.ts';
-import { TINY_ID, isReaction, type AssistantDef } from '../../shared/assistant.ts';
+import { SEARCH_AS, TINY_ID, isReaction, threadSearchAs, type AssistantDef, type SearchAs } from '../../shared/assistant.ts';
 import { renameOutputNotes } from '../../shared/output_note.ts';
 import { cleanName, fileTypeOf, MAX_FILE_CHARS } from '../tools/output_tool.ts';
 import { GENERATED_IMAGE_MAX, rasterType } from '../files/image_type.ts';
@@ -75,6 +75,8 @@ interface BackupChat {
   pinnedAt?: number | null;
   /** A thread with an assistant: that assistant's id (one of the file's own, or 'tiny'). */
   assistantId?: string;
+  /** Who may find it with search_chats; absent from older files, whose threads and their forks come in closed. */
+  searchAs?: SearchAs;
   /** The model it runs on (a catalog entry id); absent from older files. */
   model?: string | null;
   /** The tools it leaves out; absent when none, and from older files. */
@@ -152,6 +154,7 @@ export function chatRecord(store: Store, chat: ChatRow): BackupChat {
     id: chat.id, title: chat.title, createdAt: chat.created_at, updatedAt: chat.updated_at,
     folder: chat.folder || null, tags: (parsed(chat.tags_json) as string[] | null) || [],
     ...(chat.assistant_id ? { assistantId: chat.assistant_id } : {}),
+    searchAs: chat.search_as,
     ...(chat.model ? { model: chat.model } : {}),
     ...(hasToolPrefs(prefs) ? { toolPrefs: prefs } : {}),
     ...(outputs.length ? { outputs } : {}),
@@ -318,7 +321,7 @@ function readOutputs(v: unknown, where: string): OutputRecord[] {
   });
 }
 
-type ReadChat = Omit<RestoredChat, 'id' | 'parentId' | 'assistantId' | 'outputs'> & { originalId: string; originalParent: string | null; assistantId: string | null; outputs: OutputRecord[] };
+type ReadChat = Omit<RestoredChat, 'id' | 'parentId' | 'assistantId' | 'outputs' | 'searchAs'> & { searchAs: SearchAs | null; originalId: string; originalParent: string | null; assistantId: string | null; outputs: OutputRecord[] };
 
 function readChat(v: unknown, i: number): ReadChat {
   const where = `chat ${i + 1}`;
@@ -351,6 +354,7 @@ function readChat(v: unknown, i: number): ReadChat {
     pinnedAt: v.pinnedAt == null ? null : time(v.pinnedAt, createdAt), tasks, messages, outputs,
     model: text(v.model, `${where}: model`, 200),
     toolPrefs: readToolPrefs(v.toolPrefs),
+    searchAs: Object.values(SEARCH_AS).find((s) => s === v.searchAs) ?? null,
     assistantId: typeof v.assistantId === 'string' && CHAT_ID.test(v.assistantId) ? v.assistantId : null
   };
 }
@@ -469,6 +473,21 @@ export function importBackup(store: Store, doc: unknown, opts: ImportOptions): I
     return id;
   };
 
+  // A file that does not say who may find a chat: a thread, or a fork of a
+  // conversation that is not open to every chat, comes in closed.
+  const inFile = new Map(data.chats.map((c) => [c.originalId, c]));
+  const searchAsOf = (c: ReadChat): SearchAs => {
+    if (c.searchAs) return c.searchAs;
+    const seen = new Set<string>();
+    for (let at: ReadChat | undefined = c; at && !seen.has(at.originalId); at = inFile.get(at.originalParent ?? '')) {
+      seen.add(at.originalId);
+      if (at.assistantId || (at.searchAs && at.searchAs !== SEARCH_AS.CHAT)) return SEARCH_AS.NONE;
+      const here = at.originalParent && !inFile.has(at.originalParent) ? store.chats.get(at.originalParent, userId) : null;
+      if (here && here.search_as !== SEARCH_AS.CHAT) return SEARCH_AS.NONE;
+    }
+    return SEARCH_AS.CHAT;
+  };
+
   for (const c of toWrite) {
     let folder = opts.folders ? c.folder : null;
     if (folder && !knownFolders.has(folder)) {
@@ -488,7 +507,10 @@ export function importBackup(store: Store, doc: unknown, opts: ImportOptions): I
       ...m, content: renameOutputNotes(m.content, renamed), stubText: renameOutputNotes(m.stubText, renamed),
       artifact: m.artifact && { ...m.artifact, content: renameOutputNotes(m.artifact.content, renamed) }
     }));
-    store.chats.restore({ ...rest, id, folder, parentId, forkSeq: parentId ? c.forkSeq : null, assistantId: threadOf(assistantId), outputs, messages }, userId);
+    // Back with an assistant, it follows that one's definition, as every live thread does.
+    const thread = threadOf(assistantId);
+    const searchAs = thread ? threadSearchAs(store.assistants.byId(thread)!.def) : searchAsOf(c);
+    store.chats.restore({ ...rest, id, folder, parentId, forkSeq: parentId ? c.forkSeq : null, assistantId: thread, searchAs, outputs, messages }, userId);
     result.chats++;
     result.chatIds.push(id);
   }

@@ -86,6 +86,7 @@ export interface Config {
   assistantNoEmDashes: boolean;
   assistantScreenshots: boolean;
   assistantCheckIn: string;
+  chatSearchAssistants: boolean;
   authMode: AuthMode;
   authPassword: string;
   sessionSecret: string;
@@ -375,6 +376,10 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // person's timezone), as an ordinary automation. '' makes none. Other
   // assistants set their own.
   assistantCheckIn: '09:00',
+  // Whether an ordinary chat's search_chats may also find conversations with
+  // assistants, where the assistant allows it (`searchable`). Each assistant's
+  // own search is set in its definition (`chatSearch`).
+  chatSearchAssistants: false,
   //   'local'          explicit local-only use without login
   //   'multiuser'      local accounts: first signup is admin; later signups
   //                    require an invitation from an admin
@@ -883,7 +888,7 @@ export const WRITABLE = new Set([
   'compactMinSaved', 'maxTurnChars', 'maxHistoryTokens', 'timezone', 'theme',
   'toolApproval', 'confirmTools', 'autoApproveTools', 'disabledTools',
   'assistantEnabled', 'assistantModel', 'assistantPrompt', 'assistantReplyPass', 'assistantNoEmDashes',
-  'assistantScreenshots', 'assistantCheckIn',
+  'assistantScreenshots', 'assistantCheckIn', 'chatSearchAssistants',
   // The deployment's endpoints and catalog: only the sole user or an admin may
   // send these (see SECRET_PATCH_KEYS in policy.js); keys are write-only.
   'baseUrl', 'apiKey', 'models', 'connectors',

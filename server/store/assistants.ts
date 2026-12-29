@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ALL_USERS, scope, ownerOf, type Scope } from './scope.ts';
 import { parseColumn } from './wire.ts';
 import type { DatabaseSync } from 'node:sqlite';
-import type { AssistantDef } from '../../shared/assistant.ts';
+import { threadSearchAs, type AssistantDef } from '../../shared/assistant.ts';
 import type { ChatStore } from './chats.ts';
 
 /** `builtin` of a row the config file declares and owns (config/declared.ts). */
@@ -88,11 +88,17 @@ export class AssistantStore {
 
   /** Replaces the definition. Whether the caller may is the route's to decide. */
   update(id: string, def: AssistantDef): Assistant | null {
-    const changed = this.db.prepare('UPDATE assistants SET def_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(def), Date.now(), id).changes;
-    if (!changed) return null;
-    // A thread is titled after its assistant, so a rename shows in every place a chat title does.
-    this.chats.retitleThreads(id, def.name);
-    return this.byId(id);
+    this.db.exec('BEGIN');
+    try {
+      const changed = this.db.prepare('UPDATE assistants SET def_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(def), Date.now(), id).changes;
+      if (changed) {
+        // A thread is titled after its assistant, so a rename shows in every place a chat title does.
+        this.chats.retitleThreads(id, def.name);
+        this.chats.setThreadsSearchAs(id, threadSearchAs(def));
+      }
+      this.db.exec('COMMIT');
+      return changed ? this.byId(id) : null;
+    } catch (err) { this.db.exec('ROLLBACK'); throw err; }
   }
 
   /**
