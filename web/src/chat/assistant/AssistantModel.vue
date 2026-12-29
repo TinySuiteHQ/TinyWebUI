@@ -4,7 +4,7 @@ import type { ModelChoice } from '../../../../shared/api.ts';
 import type { AssistantModelSettings } from '../../../../shared/assistant.ts';
 import { THINKING_CHOICES } from '../../../../shared/settings.ts';
 import { levelName } from '../composer/levels.ts';
-import { CACHE_MODES, CACHE_TTLS, REASONING_REPLAY } from '../composer/model_options.ts';
+import { MODEL_NUMBER_FIELDS, MODEL_SELECT_FIELDS } from '../composer/model_options.ts';
 
 const props = defineProps<{ catalog: ModelChoice[] }>();
 const model = defineModel<string>('model', { required: true });
@@ -16,16 +16,6 @@ const count = computed(() => Object.keys(settings.value).length);
 const levels = computed(() => THINKING_CHOICES.filter(level =>
   (model.value ? [selected.value] : props.catalog).some(m => m?.thinking?.choices.includes(level))));
 const unsupported = computed(() => settings.value.thinking && !levels.value.includes(settings.value.thinking));
-const numbers = [
-  { key: 'temperature', label: 'Temperature', min: 0, max: 2, step: 'any', hint: '0 to 2. Lower values give more consistent answers.' },
-  { key: 'maxTokens', label: 'Max output tokens', min: 1, max: Number.MAX_SAFE_INTEGER, step: 1, hint: 'Applies to each model request.' },
-  { key: 'maxToolRounds', label: 'Tool round limit', min: 1, max: 50, step: 1, hint: '1 to 50 rounds per reply.' }
-] as const;
-const advanced = [
-  { key: 'cacheMode', label: 'Cache style', options: CACHE_MODES },
-  { key: 'cacheTtl', label: 'Prompt cache lifetime', options: CACHE_TTLS },
-  { key: 'reasoningReplay', label: 'Replay past reasoning', options: REASONING_REPLAY }
-] as const;
 
 function change(key: keyof AssistantModelSettings, event: Event) {
   const field = event.target;
@@ -59,15 +49,15 @@ function change(key: keyof AssistantModelSettings, event: Event) {
       </select>
       <small v-if="unsupported || !model" class="field-hint">Models that don’t offer this level use their own default.</small>
     </div>
-    <div v-for="n in numbers" :key="n.key" class="field">
+    <div v-for="n in MODEL_NUMBER_FIELDS" :key="n.key" class="field">
       <label class="field-label" :for="'assistant-' + n.key">{{ n.label }}</label>
-      <input :id="'assistant-' + n.key" type="number" :value="settings[n.key]" :min="n.min" :max="n.max" :step="n.step"
+      <input :id="'assistant-' + n.key" type="number" :value="settings[n.key]" v-bind="n.attrs"
              placeholder="Inherit" @input="change(n.key, $event)">
-      <small class="field-hint">{{ n.hint }}</small>
+      <small class="field-hint">{{ n.note }}</small>
     </div>
     <details>
       <summary>Caching and reasoning history</summary>
-      <div v-for="item in advanced" :key="item.key" class="field">
+      <div v-for="item in MODEL_SELECT_FIELDS" :key="item.key" class="field">
         <label class="field-label" :for="'assistant-' + item.key">{{ item.label }}</label>
         <select :id="'assistant-' + item.key" :value="settings[item.key] ?? ''" @change="change(item.key, $event)">
           <option value="">Inherit</option>

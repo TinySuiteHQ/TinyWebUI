@@ -8,7 +8,7 @@ import { computed, ref, useId } from 'vue';
 import { useConfig } from '../../stores/config.ts';
 import MultiPick from '../../ui/MultiPick.vue';
 import { serverOption } from '../../chat/server_option.ts';
-import { CACHE_MODES, CACHE_TTLS, LEVELS, OVERRIDES, REASONING_REPLAY, SECTIONS, SENDS, connectorChoices, ownWord, pickedLevels, sendsWords, type Draft, type ModelDraft, type OverrideSpec } from '../settings/draft.ts';
+import { LEVELS, OVERRIDES, SECTIONS, SENDS, connectorChoices, ownWord, pickedLevels, sendsWords, type Draft, type ModelDraft, type OverrideSpec } from '../settings/draft.ts';
 
 const props = defineProps<{ draft: Draft, model: ModelDraft, locked: boolean }>();
 const emit = defineEmits<{ remove: [] }>();
@@ -27,12 +27,11 @@ function renamed() {
 const isDefault = computed(() => Boolean(props.model.id.trim()) && props.draft.form.model?.trim() === props.model.id.trim());
 const choices = computed(() => connectorChoices(props.draft, props.model.connector));
 
-const GLOBAL_OPTIONS: Record<string, [string, string][]> = { cacheMode: CACHE_MODES, cacheTtl: CACHE_TTLS, reasoningReplay: REASONING_REPLAY };
 /** What a blank override falls back to, read off the global value as it stands in the draft. */
 function inherit(spec: OverrideSpec) {
   const v = (props.draft.form[spec.key] || '').trim();
   if (spec.type === 'select') {
-    const opts = GLOBAL_OPTIONS[spec.key] || [];
+    const opts = spec.options || [];
     return `Inherit (${opts.find(([value]) => value === v)?.[1] || v})`;
   }
   if (spec.key === 'systemPrompt') return v ? `Inherit the default prompt: ${v.slice(0, 120)}${v.length > 120 ? '…' : ''}` : 'Inherit (no default prompt)';

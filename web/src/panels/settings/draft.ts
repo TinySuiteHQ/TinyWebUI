@@ -7,7 +7,7 @@
  */
 import { newId } from '../../core/id.ts';
 import * as SETTING from '../../../../shared/settings.ts';
-import { CACHE_MODES, CACHE_TTLS, REASONING_REPLAY, options } from '../../chat/composer/model_options.ts';
+import { CACHE_MODES, CACHE_TTLS, REASONING_REPLAY, MODEL_NUMBER_FIELDS, MODEL_SELECT_FIELDS, options } from '../../chat/composer/model_options.ts';
 import { LEVEL_NAMES } from '../../chat/composer/levels.ts';
 import type { ConfigReply, ConnectorView, ModelEntryView } from '../../../../shared/api.ts';
 
@@ -30,15 +30,10 @@ export const SENDS = options(SETTING.THINKING_SENDS, {
  * The settings a model may override. Each inherits the global value of the
  * same key (on "Model defaults") while blank.
  */
-export type OverrideSpec = { key: 'systemPrompt' | 'temperature' | 'maxTokens' | 'maxToolRounds' | 'cacheMode' | 'cacheTtl' | 'reasoningReplay' | 'extraBody', section: string, label: string, type: 'textarea' | 'number' | 'select' | 'json', note?: string, attrs?: Record<string, number>, options?: [string, string][] };
+export type OverrideSpec = { key: 'systemPrompt' | SETTING.CommonModelKey | 'extraBody', section: string, label: string, type: 'textarea' | 'number' | 'select' | 'json', note?: string, attrs?: Record<string, number | string>, options?: [string, string][] };
 export const OVERRIDES: OverrideSpec[] = [
   { key: 'systemPrompt', section: 'Prompt', label: 'System prompt', type: 'textarea', note: 'Replaces the default prompt for this model.' },
-  { key: 'temperature', section: 'Sampling', label: 'Temperature', type: 'number', attrs: { step: 0.1, min: 0, max: 2 } },
-  { key: 'maxTokens', section: 'Sampling', label: 'Max output tokens', type: 'number', attrs: { min: 1 } },
-  { key: 'maxToolRounds', section: 'Tools', label: 'Max tool turns', type: 'number', attrs: { min: 1, max: 50 }, note: 'Tool calls allowed per reply.' },
-  { key: 'cacheMode', section: 'Caching', label: 'Cache style', type: 'select', options: CACHE_MODES },
-  { key: 'cacheTtl', section: 'Caching', label: 'Prompt cache lifetime', type: 'select', options: CACHE_TTLS },
-  { key: 'reasoningReplay', section: 'Advanced', label: 'Replay past reasoning', type: 'select', options: REASONING_REPLAY },
+  ...MODEL_NUMBER_FIELDS, ...MODEL_SELECT_FIELDS,
   { key: 'extraBody', section: 'Advanced', label: 'Extra request body (JSON)', type: 'json', note: 'Merged over the default body.' }
 ];
 export const SECTIONS = ['Prompt', 'Sampling', 'Tools', 'Caching', 'Advanced'];

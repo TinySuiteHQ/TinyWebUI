@@ -8,24 +8,10 @@ import {
   APPROVAL_PRESETS, RETIRED_APPROVAL, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, ASSISTANT_FILE, isCustomColor,
   type AssistantDef, type AssistantAvatar, type AssistantModelSettings
 } from '../../shared/assistant.ts';
-import { CACHE_MODES, CACHE_TTLS, REASONING_REPLAYS, THINKING_CHOICES } from '../../shared/settings.ts';
+import { ASSISTANT_MODEL_SCHEMA } from '../../shared/settings.ts';
 import { CHECK_IN_TIME, modelsFor, type PolicyConfig } from '../access/policy.ts';
 import { findEntry } from '../config/models.ts';
 import type { UserRole } from '../store/users.ts';
-
-// The config schema, manage_assistant and the input checker share the same allowlist.
-export const ASSISTANT_MODEL_SCHEMA = {
-  type: 'object', additionalProperties: false,
-  properties: {
-    temperature: { type: 'number', minimum: 0, maximum: 2 },
-    maxTokens: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
-    maxToolRounds: { type: 'integer', minimum: 1, maximum: 50 },
-    thinking: { enum: THINKING_CHOICES },
-    cacheMode: { enum: CACHE_MODES },
-    cacheTtl: { enum: CACHE_TTLS },
-    reasoningReplay: { enum: REASONING_REPLAYS }
-  } satisfies Record<keyof AssistantModelSettings, object>
-} as const;
 
 export const NAME_MAX = 40;
 export const DESCRIPTION_MAX = 200;

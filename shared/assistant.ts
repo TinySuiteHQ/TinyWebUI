@@ -7,17 +7,8 @@
  * two cannot drift.
  */
 
-import type { CacheMode, CacheTtl, ReasoningReplay, ThinkingChoice } from './settings.ts';
-
-export interface AssistantModelSettings {
-  temperature?: number;
-  maxTokens?: number;
-  maxToolRounds?: number;
-  thinking?: ThinkingChoice;
-  cacheMode?: CacheMode;
-  cacheTtl?: CacheTtl;
-  reasoningReplay?: ReasoningReplay;
-}
+import type { AssistantModelSettings } from './settings.ts';
+export type { AssistantModelSettings };
 
 /** chats.kind of a person's thread with an assistant (one per assistant per person). */
 export const ASSISTANT_KIND = 'assistant';

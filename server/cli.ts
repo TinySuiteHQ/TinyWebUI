@@ -8,7 +8,7 @@ import { PRESETS, resolveModel, findOnnxFile, sha256File, resolveRetrieval, defa
 import { createConfigSource, DEFAULTS, WRITABLE, configProblems, type Config, type ConfigOptions, type ConfigSource, type McpServers } from './config/config.ts';
 import { declaredProblems, themeFileProblems, DECLARED_ID } from './config/declared.ts';
 import { REASONING_REPLAY, LEGACY_TAGS, THINKING_CHOICES, THINKING_SEND } from './config/models.ts';
-import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, THINKING_WORD, TOOL_APPROVALS, hasAccounts } from '../shared/settings.ts';
+import { ASSISTANT_MODEL_SCHEMA, AUTH_MODES, CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, THINKING_WORD, TOOL_APPROVALS, hasAccounts } from '../shared/settings.ts';
 import {
   validateConfig, fingerprint, featuresFor, modelsFor, resolveAccess, keyClass, passwordProblem,
   FEATURES, BUILTIN_ROLES, ROLE_NAME, roleNames, STATUSES, FILE_ONLY, SECRET_KEYS, CUSTOMIZABLE, MAX_DISPLAY_NAME, nameOf
@@ -20,7 +20,7 @@ import { hiddenToolsProblems } from './mcp_hidden.ts';
 import { hashPassword } from './access/auth.ts';
 import { normalizeEmail } from './access/email.ts';
 import { audit } from './audit.ts';
-import { fromFile, toFile, accessProblems, ASSISTANT_MODEL_SCHEMA, NAME_MAX, DESCRIPTION_MAX, PROMPT_MAX, CHECK_IN_PROMPT_MAX } from './assistant/definition.ts';
+import { fromFile, toFile, accessProblems, NAME_MAX, DESCRIPTION_MAX, PROMPT_MAX, CHECK_IN_PROMPT_MAX } from './assistant/definition.ts';
 import { CONFIG_OWNED } from './store/assistants.ts';
 import { APPROVAL_PRESETS, ASSISTANT_FILE, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, type AssistantDef } from '../shared/assistant.ts';
 import type { UserRole, UserStatus } from './store/users.ts';
@@ -665,7 +665,7 @@ export function configSchema() {
           type: ['object', 'null'], additionalProperties: false, required: ['time'],
           properties: { time: { type: 'string', description: 'HH:MM' }, prompt: { type: 'string', maxLength: CHECK_IN_PROMPT_MAX } }
         }
-      }
+      } satisfies Record<keyof AssistantDef | 'id' | 'format' | 'version', object>
     }
   };
   properties.automations = {

@@ -7,7 +7,8 @@
  */
 import { CONFIG_OWNED } from '../store/assistants.ts';
 import { APPROVAL_PRESETS, AVATAR_COLORS, DEFAULT_CHAT_SEARCH, MEMORY_MODES, type AssistantDef } from '../../shared/assistant.ts';
-import { checkDefinition, accessProblems, ASSISTANT_MODEL_SCHEMA } from './definition.ts';
+import { ASSISTANT_MODEL_SCHEMA } from '../../shared/settings.ts';
+import { checkDefinition, accessProblems } from './definition.ts';
 import { updateAssistant, type AssistantDefaults } from './assistant.ts';
 import type { Store } from '../store/index.ts';
 import type { PolicyConfig } from '../access/policy.ts';
@@ -77,11 +78,14 @@ export function assistantToolDef(): ToolDef {
                 }
               },
               searchable: { type: 'boolean', description: 'true: chats and assistants that may search assistants can find its conversation. Default false.' },
+              replyPass: { type: ['boolean', 'null'], description: 'Shorten long answers for the messenger thread.' },
+              noEmDashes: { type: ['boolean', 'null'], description: 'Replace em dashes in replies.' },
+              screenshots: { type: ['boolean', 'null'], description: 'Show screenshots while browsing.' },
               checkIn: {
                 type: ['object', 'null'],
                 properties: { time: { type: 'string', description: 'HH:MM, 24-hour' }, prompt: { type: 'string', description: 'What to look for each day.' } }
               }
-            }
+            } satisfies Record<keyof AssistantDef, object>
           }
         },
         required: ['action']
