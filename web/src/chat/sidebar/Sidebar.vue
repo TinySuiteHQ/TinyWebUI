@@ -33,6 +33,7 @@ const ui = useUi();
 const admin = useAdmin();
 
 const sideEl = ref<HTMLElement>();
+const footSpace = ref<HTMLElement>();
 const newEl = ref<HTMLButtonElement>();
 const searchEl = ref<HTMLInputElement>();
 /** The open folder dialog, if any: `folder` null for a new one. */
@@ -314,12 +315,47 @@ function resizeKey(e: KeyboardEvent) {
   e.preventDefault();
 }
 
+/* ---------- footer height ---------- */
+const FOOT_KEY = 'tinywebui.sideFootExtra';
+const footExtra = ref(0);
+function setFootExtra(px: number) {
+  footExtra.value = Math.max(0, Math.min(1000, Math.round(px)));
+  try { localStorage.setItem(FOOT_KEY, String(footExtra.value)); } catch { /* the size is optional */ }
+}
+function startFootResize(e: PointerEvent) {
+  const grip = e.currentTarget as HTMLElement;
+  grip.setPointerCapture(e.pointerId);
+  const startY = e.clientY;
+  const start = footSpace.value?.getBoundingClientRect().height ?? 0;
+  const move = (ev: PointerEvent) => setFootExtra(start + startY - ev.clientY);
+  const done = () => {
+    grip.removeEventListener('pointermove', move);
+    grip.removeEventListener('pointerup', done);
+    grip.removeEventListener('pointercancel', done);
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', done);
+  grip.addEventListener('pointercancel', done);
+  e.preventDefault();
+}
+function footResizeKey(e: KeyboardEvent) {
+  const current = footSpace.value?.getBoundingClientRect().height ?? 0;
+  const step = e.shiftKey ? 48 : 16;
+  if (e.key === 'ArrowUp') setFootExtra(current + step);
+  else if (e.key === 'ArrowDown') setFootExtra(current - step);
+  else if (e.key === 'Home' || e.key === 'Escape') setFootExtra(0);
+  else return;
+  e.preventDefault();
+}
+
 onMounted(() => {
   document.addEventListener('pointerdown', onDocPointer);
   document.addEventListener('keydown', onDocKey);
   try {
     const saved = Number(localStorage.getItem(SIDE_KEY));
     if (Number.isFinite(saved) && saved > 0) setSideWidth(saved);
+    const savedFoot = Number(localStorage.getItem(FOOT_KEY));
+    if (Number.isFinite(savedFoot) && savedFoot > 0) setFootExtra(savedFoot);
   } catch { /* the stylesheet decides */ }
 });
 
@@ -480,7 +516,10 @@ function rowKey(e: KeyboardEvent, go: () => void) {
         </template>
       </div>
     </div>
-    <div v-if="showAccount || showFiles || showMcp" ref="accountEl" class="side-foot">
+    <div v-if="showAccount || showFiles || showMcp" ref="accountEl" class="side-foot" :style="{ '--side-foot-extra': `${footExtra}px` }">
+      <div class="side-foot-resize" role="separator" aria-orientation="horizontal" tabindex="0"
+           aria-label="Resize sidebar tools" :aria-valuenow="footExtra" aria-valuemin="0" aria-valuemax="1000"
+           title="Drag to resize, double-click to reset" @pointerdown="startFootResize" @dblclick="setFootExtra(0)" @keydown="footResizeKey" />
       <button v-if="showFiles" id="toggle-files" class="nav-item" type="button"
               :class="{ active: panels.open === PANEL.FILES }" :aria-current="panels.open === PANEL.FILES ? 'page' : undefined"
               @click="panels.toggle(PANEL.FILES)">
@@ -505,6 +544,7 @@ function rowKey(e: KeyboardEvent, go: () => void) {
           <Icon name="logout" /><span class="pop-name">Log out</span>
         </button>
       </Popover>
+      <div ref="footSpace" class="side-foot-space" aria-hidden="true" />
       <button v-if="showAccount" id="account" ref="accountBtn" class="nav-item account-btn" type="button"
               :class="{ active: accountOpen || (!hasMenu && panels.sections.some((s) => s.panel === panels.open)) }"
               :aria-haspopup="hasMenu ? 'menu' : undefined" :aria-expanded="hasMenu ? accountOpen : undefined"

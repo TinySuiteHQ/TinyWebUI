@@ -33,7 +33,7 @@ const filterHistory: { period: string; start: string; end: string; filters: type
 const canGoBack = ref(false);
 const group = ref<UsageGroup>('conversation');
 const page = ref(0);
-const metric = ref<'cost' | 'tokens' | 'requests'>('cost');
+const metric = ref<'cost' | 'tokens' | 'requests'>('tokens');
 const sort = ref<'requests' | 'input' | 'output' | 'cost'>('requests');
 const ascending = ref(false);
 const findConversation = ref('');
@@ -300,7 +300,7 @@ const attribution = computed(() => {
         </div>
         <p class="page-note">Based on retained conversations and provider reports. A dash means cost was unavailable.</p>
         <section class="page-section">
-          <div class="page-section-h"><h3>Usage over time</h3><label>Metric <select v-model="metric"><option value="cost">Cost</option><option value="tokens">Tokens</option><option value="requests">Requests</option></select></label></div>
+          <div class="page-section-h"><h3>Usage over time</h3><label>Metric <select v-model="metric"><option value="tokens">Tokens</option><option value="cost">Cost</option><option value="requests">Requests</option></select></label></div>
           <div class="usage-bars">
             <button v-for="bar in bars" :key="bar.key" type="button" class="usage-bar-row clickable" :disabled="bar.key === 'unknown'" @click="dates(bar.first, bar.last)">
               <span class="usage-bar-label">{{ bar.key === 'unknown' ? 'Unknown date' : bar.key }}</span>

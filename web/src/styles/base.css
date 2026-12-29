@@ -138,14 +138,14 @@ label { font-size: var(--fs-ui); color: var(--muted); display: block; margin-bot
   container-type: inline-size;
 }
 
-/* The drag handle straddles the sidebar border: a 1px border is not a target,
-   so the grab area is widened without moving anything it sits against. */
+/* Keep the grip inside the clipped sidebar while giving the border a wider grab area. */
 #side-resize {
-  position: absolute; top: 0; bottom: 0; right: -3px; width: 7px;
+  position: absolute; top: 0; bottom: 0; right: 0; width: 12px;
   cursor: col-resize; z-index: 2; touch-action: none;
 }
 #side-resize::after {
-  content: ""; position: absolute; inset: 0 3px; background: var(--accent);
+  content: ""; position: absolute; right: 3px; top: 50%; width: 2px; height: 2rem;
+  transform: translateY(-50%); border-radius: 2px; background: var(--muted);
   opacity: 0; transition: opacity .12s;
 }
 #side-resize:hover::after,
@@ -1320,6 +1320,8 @@ button.primary { color: var(--bg); }
 /* Sidebar rows: full-strength text, a 20px icon .5rem from its label. The
    words carry the list; icons only mark what kind of row it is. */
 #side .nav-item, #side .chat-item, #side .chat-folder-heading, #side .search-row input { font-size: var(--fs-small); font-weight: 400; color: var(--fg); }
+#side .chat-item { color: var(--muted); }
+#side .chat-item:hover, #side .chat-item.active { color: var(--fg); }
 #side .nav-item { gap: .5rem; }
 #side .nav-item .ic { width: 1.25rem; height: 1.25rem; }
 #side .nav-item.active, #side .chat-item.active { font-weight: 500; }
@@ -1377,7 +1379,6 @@ button.nav-item:active:not(:disabled) { transform: none; }
 .side-scroll #chats { flex: none; overflow: visible; }
 .chat-item { padding-left: .5rem; }
 .chat-item.active { background: var(--accent-soft); box-shadow: none; }
-#side-resize { right: -.25rem; }
 
 /* The way back to a collapsed sidebar (and to the drawer on a phone): in the
    page's top-left corner, level with the header titles. It sits above the
@@ -2026,9 +2027,14 @@ button.files-chat-link:active:not(:disabled) { transform: none; }
 .side-tabs:has(.unread-badge) .side-tab { flex: 1 1 auto; padding-inline: .125rem; gap: .25rem; }
 button.side-tab:active:not(:disabled), button.side-new:active:not(:disabled) { transform: none; }
 .side-foot {
-  position: relative; flex: none; display: flex; flex-direction: column; gap: 1px;
+  position: relative; flex: 0 1 auto; min-height: min-content; display: flex; flex-direction: column; gap: 1px;
   padding-top: .375rem; margin-top: .25rem; border-top: 1px solid var(--line);
 }
+.side-foot-space { flex: 0 1 var(--side-foot-extra, 0px); min-height: 0; }
+.side-foot-resize { position: absolute; top: -.375rem; left: 0; right: 0; height: .75rem; cursor: row-resize; touch-action: none; z-index: 1; }
+.side-foot-resize::after { content: ''; display: block; width: 2rem; height: 2px; margin: .3rem auto; border-radius: 2px; background: var(--muted); opacity: 0; }
+.side-foot-resize:hover::after, .side-foot-resize:focus-visible::after { opacity: 1; }
+.side-foot-resize:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .account-btn { gap: .5rem; }
 .account-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-avatar {

@@ -271,6 +271,50 @@ const STATES = [
     await page.waitForSelector('#chatSearch');
     return true;
   } },
+  { name: 'sidebar footer resize', run: async (page, shape) => {
+    await showSidebar(page, shape);
+    const grip = page.locator('.side-foot-resize');
+    await grip.waitFor({ state: 'visible' });
+    await settle(page);
+    const height = async () => (await page.locator('.side-foot').boundingBox()).height;
+    const initial = await height();
+    const box = await grip.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 48);
+    await page.mouse.up();
+    await settle(page);
+    assert.ok(await height() > initial + 30, `drag grows the footer: ${initial} to ${await height()}`);
+    await page.reload();
+    await page.waitForSelector('#shell');
+    await showSidebar(page, shape);
+    await page.waitForSelector('.side-foot-resize');
+    await settle(page);
+    assert.ok(await height() > initial + 30, `footer size survives reload: ${initial} to ${await height()}, saved ${await page.evaluate(() => localStorage.getItem('tinywebui.sideFootExtra'))}`);
+    await grip.focus();
+    await page.keyboard.press('Home');
+    await settle(page);
+    assert.ok(Math.abs(await height() - initial) < 2, 'Home restores the minimum');
+    await page.keyboard.press('ArrowUp');
+    await settle(page);
+    assert.ok(await height() > initial + 10, 'keyboard grows the footer');
+    await page.keyboard.press('Home');
+    if (!shape.narrow) {
+      const side = page.locator('#side');
+      const widthGrip = page.locator('#side-resize');
+      const before = await side.boundingBox();
+      const edge = await widthGrip.boundingBox();
+      assert.ok(edge.x + edge.width <= before.x + before.width, 'width grip is inside the sidebar');
+      await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+      await settle(page);
+      assert.ok(Number(await widthGrip.evaluate((el) => getComputedStyle(el, '::after').opacity)) > 0, 'width grip appears on hover');
+      await page.mouse.down();
+      await page.mouse.move(edge.x + edge.width / 2 + 32, edge.y + edge.height / 2);
+      await page.mouse.up();
+      assert.ok((await side.boundingBox()).width > before.width + 20, 'width grip resizes the sidebar');
+    }
+    return true;
+  } },
   ...[false, true].map((dark) => ({ name: dark ? 'streaming reply in dark mode with reduced motion' : 'streaming reply', dark, run: async (page) => {
     await page.fill('#input', 'short layout reply https://example.test');
     await page.click('#send');
