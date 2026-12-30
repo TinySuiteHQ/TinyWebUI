@@ -158,7 +158,7 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
   .answer-avatar { display: none; }
 }
 .turn-meta {
-  display: flex; align-items: center; gap: .5rem; min-height: 1.75rem; margin-top: -.25rem;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 .5rem; min-height: 1.75rem; margin-top: -.25rem;
   opacity: 0; transition: opacity var(--t-fast);
 }
 .turn:hover .turn-meta, .turn:focus-within .turn-meta, .turn:last-child .turn-meta { opacity: 1; }
@@ -172,9 +172,16 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
 .icon-btn.act-danger:is(:hover, :focus-visible):not(:disabled) { color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); }
 /* The copy glyph, not its button's box, lines up with the answer's text. */
 .turn:not(.messenger) > .turn-meta { margin-left: -.375rem; }
-/* The cost is a fact about the turn, not one of its actions: it sits at the
-   far end, apart from delete. */
-.turn-meta .usage { margin-left: auto; font-size: .75rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.turn-meta .usage-summary {
+  margin-left: auto; font-variant-numeric: tabular-nums; white-space: normal;
+  padding: .25rem .375rem; border: 0; background: transparent; color: var(--faint); font-size: .75rem;
+}
+.turn-meta .usage-summary:is(:hover, :focus-visible) { color: var(--fg); background: var(--panel); }
+dialog.usage-dialog[open] { display: flex; flex-direction: column; max-height: calc(100dvh - 2rem); }
+.usage-details { padding-bottom: 1.25rem; overflow: auto; overflow-wrap: anywhere; }
+.usage-details .kv { grid-template-columns: 1fr minmax(0, 1.5fr); max-width: none; }
+.usage-details summary { cursor: pointer; color: var(--muted); font-size: var(--fs-small); }
+.usage-details pre { white-space: pre-wrap; font-size: var(--fs-meta); }
 @media (hover: none) { .turn-meta { opacity: 1; } }
 
 .notice {
@@ -343,7 +350,8 @@ button.thread-media-row:active:not(:disabled) { transform: none; }
 }
 
 /* ---- assistants (PersonaAvatar, AssistantList, AssistantDialog): each has
-   a colour from a fixed set of tokens. The bunny takes it as its fill; an
+   a colour from a fixed set of tokens, or one
+   of the person's own (persona-c-custom, set by PersonaAvatar). The bunny takes it as its fill; an
    emoji or a picture sits in a round tile of it. ---- */
 :root {
   --persona-slate: #8c94a3; --persona-blue: #6c93e6; --persona-teal: #3fa79c; --persona-green: #5aa66e;
@@ -394,7 +402,12 @@ button.thread-media-row:active:not(:disabled) { transform: none; }
 .persona-row-unread { width: .5rem; height: .5rem; flex: none; border-radius: 50%; background: var(--accent); }
 
 dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); overflow: auto; }
-.assistant-fields { margin: 0; padding: 0 .125rem 0 0; border: 0; min-width: 0; max-height: calc(100dvh - 15rem); overflow: auto; display: flex; flex-direction: column; gap: 1.25rem; }
+dialog.assistant-dialog[open] { display: flex; flex-direction: column; max-height: calc(100dvh - 2rem); }
+.assistant-dialog .assistant-form { min-height: 0; }
+.assistant-dialog .assistant-form .dialog-actions button { min-width: 0; padding-inline: .5rem; }
+/* It scrolls, so it clips: the gutter leaves room for the rings drawn outside a control (a picked colour, focus). */
+.assistant-scroll { margin: 0 -.5rem; padding: 0 .5rem; min-height: 7rem; overflow: auto; }
+.assistant-fields { margin: 0; padding: 0; border: 0; min-width: 0; display: flex; flex-direction: column; gap: 1.25rem; }
 .assistant-section { display: flex; flex-direction: column; gap: .875rem; }
 .assistant-section + .assistant-section { padding-top: 1.125rem; border-top: 1px solid var(--line); }
 .assistant-section h3 { margin: 0; font-size: var(--fs-ui); font-weight: 600; }
@@ -412,19 +425,29 @@ dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); over
 .assistant-color { display: inline-flex; cursor: pointer; }
 .assistant-color input { position: absolute; opacity: 0; pointer-events: none; }
 .assistant-color span { width: 1.5rem; height: 1.5rem; border-radius: 50%; background: var(--persona); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%); }
-.assistant-color input:checked + span { box-shadow: 0 0 0 2px var(--raise), 0 0 0 4px var(--fg); }
+.assistant-color-own { position: relative; }
+/* Over the swatch, unseen: the browser opens its colour picker where the input is. */
+.assistant-color-own input { inset: 0; width: 100%; height: 100%; padding: 0; border: 0; cursor: pointer; pointer-events: auto; }
+.assistant-color-own span { display: grid; place-items: center; background: none; box-shadow: none; border: 1px dashed var(--muted); color: var(--muted); }
+.assistant-color-own.set span { border: 0; background: var(--own); box-shadow: inset 0 0 0 1px rgb(0 0 0 / 12%); }
+.assistant-color input:checked + span, .assistant-color-own.picked span { box-shadow: 0 0 0 2px var(--raise), 0 0 0 4px var(--fg); }
 .assistant-color input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 4px; }
 .assistant-tools-mode { display: flex; flex-direction: column; gap: .5rem; }
-.assistant-tools { display: flex; flex-direction: column; gap: .25rem; padding: .5rem; border: 1px solid var(--line); border-radius: var(--r-sm); max-height: 18rem; overflow: auto; }
-.assistant-server summary { display: flex; align-items: center; gap: .5rem; padding: .25rem; cursor: pointer; }
-.assistant-server-name { font-weight: 550; font-size: var(--fs-ui); }
-.assistant-server-count { margin-left: auto; color: var(--faint); font-size: var(--fs-meta); font-variant-numeric: tabular-nums; }
-.assistant-tool { display: flex; align-items: flex-start; gap: .5rem; padding: .25rem .25rem .25rem 1.75rem; font-size: var(--fs-meta); }
-.assistant-builtins .assistant-tool { padding-left: .25rem; }
-.assistant-builtins { border-top: 1px solid var(--line); margin-top: .25rem; padding-top: .25rem; }
-.assistant-tool span { display: flex; flex-direction: column; min-width: 0; }
-.assistant-tool small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.assistant-tri { display: grid; grid-template-columns: max-content 1fr; gap: .5rem .75rem; align-items: center; font-size: var(--fs-ui); }
+.assistant-tools-mode.tool-scope { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.tool-scope label.choice { padding: .625rem; align-items: center; }
+.tool-scope + .field-hint { margin: .625rem 0; }
+.assistant-tools { display: grid; gap: .5rem; grid-template-columns: minmax(0, 1fr); }
+.assistant-server { border-top: 1px solid var(--line); }
+.assistant-server summary { padding: .75rem 0; font-size: var(--fs-ui); overflow-wrap: anywhere; }
+.assistant-section summary .meta { float: right; margin-left: .5rem; font-size: var(--fs-meta); font-weight: 400; color: var(--muted); }
+.assistant-section summary::after { content: ''; display: block; clear: both; }
+.assistant-tool { display: flex; align-items: flex-start; gap: .625rem; padding: .5rem; border-radius: var(--r-sm); font-size: var(--fs-ui); cursor: pointer; }
+.assistant-tool:hover { background: var(--panel); }
+.assistant-tool span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.assistant-tool small { display: block; margin-top: .125rem; color: var(--muted); font-size: var(--fs-meta); line-height: 1.4; }
+.tool-whole { font-weight: 550; background: var(--panel); }
+
+.assistant-tri { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .5rem .75rem; align-items: center; font-size: var(--fs-ui); }
 
 /* ---- Tiny (TinyAvatar): the TinySuite bunny in slate, eyes only. Motion
    follows the brand's mascot: the eyes slide and blink, the body hops, bobs
@@ -432,7 +455,7 @@ dialog.modal-card.assistant-dialog { width: min(40rem, calc(100vw - 2rem)); over
    transform is about the feet (fill-box, bottom centre), so it lands. ---- */
 .tiny { display: block; overflow: visible; }
 .tiny-fill { fill: var(--tiny); }
-.tiny-lids ellipse { fill: #fff; }
+.tiny-lids ellipse { fill: var(--tiny-eyes, #fff); }
 .tiny-shadow { fill: rgb(20 33 61 / 16%); transform-box: fill-box; transform-origin: center; }
 .tiny-body { transform-box: fill-box; transform-origin: 50% 100%; }
 .tiny-eyes {
@@ -667,6 +690,15 @@ button.live-shot:active:not(:disabled) { transform: none; }
 .messenger-identity .messenger-face { width: 2.5rem; height: 2.5rem; }
 .messenger-status { min-height: 1.15em; }
 .assistant-section summary { cursor: pointer; font-weight: 600; }
+.assistant-privacy .field + .field { margin-top: 1rem; }
+/* Its memories take the form's place in the dialog, laid out by the dialog's width. */
+.assistant-memories { container-type: inline-size; padding-bottom: 1.125rem; }
+.assistant-memories .int-table td + td { overflow-wrap: break-word; }
+.modal-body > button.assistant-memories-open, .assistant-memories > button.int-back-row { align-self: flex-start; margin-left: 0; }
+.assistant-form .dialog-actions { flex-wrap: wrap; }
+/* Opened from the thread's header, it is inside it: the header's limits on its own title are not for this one. */
+.assistant-dialog .modal-titles h2 { max-width: none; overflow: visible; white-space: normal; }
+.assistant-access { margin: 1rem 0 0; font-size: var(--fs-ui); line-height: 1.45; }
 .assistant-section[open] > summary { margin-bottom: .75rem; }
 .thread-search { width: min(100% - 1rem, 42rem); align-self: center; }
 .thread-search-bar { display: flex; align-items: center; gap: .25rem; padding: .4rem 0; }
@@ -710,3 +742,16 @@ button.live-shot:active:not(:disabled) { transform: none; }
 .conversation-composer-bar > .composer-input { flex: 1 1 0; min-width: 0; min-height: 2.125rem; padding: .3rem .25rem; }
 
 .msg.user .body a { color: inherit; text-decoration: underline; text-underline-offset: .15em; overflow-wrap: anywhere; }
+
+.assistant-model .field, .assistant-model > details, .assistant-model > .link { margin-block: .875rem; }
+.assistant-model .meta { max-width: 70%; overflow-wrap: anywhere; text-align: right; }
+.tool-scope .inherit-tools { grid-column: 1 / -1; }
+.tool-scope + .field-hint { overflow-wrap: anywhere; }
+.assistant-section[open] > .field + .field { margin-top: .875rem; }
+#tiny .assistant-defaults { border: 0; min-width: 0; margin: 0; padding: 0; }
+#tiny .assistant-section { padding: .875rem 0; border-top: 1px solid var(--line); font-size: var(--fs-ui); }
+#tiny .assistant-model .field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+#tiny .assistant-model .field .field-hint { grid-column: 1 / -1; }
+@container (max-width: 480px) {
+  #tiny .assistant-model .field { grid-template-columns: minmax(0, 1fr); }
+}

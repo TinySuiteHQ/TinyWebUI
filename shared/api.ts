@@ -9,7 +9,7 @@
  * still read as loose JSON, api.ts's default, and move here as their area is
  * next touched.
  */
-import type { AssistantAvatar, AssistantDef } from './assistant.ts';
+import type { AssistantAvatar, AssistantDef, AssistantWorkspaceDefaults, AssistantModelSettings, SearchAs } from './assistant.ts';
 import type { ToolPrefs } from './tool_prefs.ts';
 import type { AuthMode, CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingLevel, ThinkingSend, ToolApproval } from './settings.ts';
 
@@ -306,11 +306,35 @@ export interface AssistantDetailReply extends AssistantListing {
   def: AssistantDef;
 }
 
+export interface AssistantModelView extends ModelChoice {
+  values: AssistantModelSettings;
+  enforced: string[];
+  toolApproval?: ToolApproval;
+}
+export interface AssistantDefaultsReply {
+  catalog: AssistantModelView[];
+  inherited: AssistantModelView | null;
+  defaults: AssistantWorkspaceDefaults;
+  replies: { replyPass: boolean; noEmDashes: boolean; screenshots: boolean };
+  tinyPrompt?: string;
+  tinyTime: string;
+  ordinarySearch: boolean;
+}
+
 /** GET /api/assistants/tools: what an assistant may be given, out of what this person may use. */
 export interface AssistantToolsReply {
-  /** perPerson: the server keeps data per person (memory), so an assistant with its own memory is kept apart there. */
-  servers: { name: string; perPerson: boolean; tools: { name: string; description?: string }[] }[];
+  /**
+   * memory: it holds long-term memories, so an assistant with none is not given it.
+   * ownMemory: an assistant with its own memory is kept apart there.
+   */
+  servers: { name: string; memory: boolean; ownMemory: boolean; tools: { name: string; description?: string }[] }[];
   builtins: { name: string; description?: string }[];
+}
+
+/** GET /api/assistants/:id/memory: what an assistant remembers apart from the person's shared memory, by server. */
+export interface AssistantMemoryReply {
+  /** count: null when the server does not say. views: to look through it, as on the MCP page. */
+  servers: { name: string; count: number | null; views: ViewInfo[]; error: string | null }[];
 }
 
 export interface ConfigReply {
@@ -344,12 +368,14 @@ export interface ConfigReply {
   autoTitle?: boolean;
   progressUpdates?: boolean;
   assistantEnabled?: boolean;
+  assistantDefaults?: AssistantWorkspaceDefaults;
   assistantModel?: string;
   assistantPrompt?: string;
   assistantReplyPass?: boolean;
   assistantNoEmDashes?: boolean;
   assistantScreenshots?: boolean;
   assistantCheckIn?: string;
+  chatSearchAssistants?: boolean;
   compactionMaxTokens?: number;
   expandCharBudget?: number;
   timezone?: string;
@@ -549,6 +575,8 @@ export interface ChatListReply {
   chats: {
     id: string; title: string; folder: string | null; updated_at: number; running: boolean;
     unread: boolean; unreadThrough: number; parent_id: string | null; pinned_at: number | null;
+    /** Who may find it with search_chats (SEARCH_AS in shared/assistant.ts). */
+    search_as: SearchAs;
   }[];
   unreadCount: number;
   unreadFolders: Record<string, number>;
@@ -785,7 +813,7 @@ export interface ChatDetailReply {
 export interface ChatQuestionsReply { seqs: number[] }
 export interface ChatQueueReply { ok: true; items: ChatQueueItem[] }
 export interface ChatForkReply { chat: { id: string; title: string; parent_id: string | null }; documents: number }
-export interface ChatRenameReply { title: string; pinned: boolean }
+export interface ChatRenameReply { title: string; pinned: boolean; searchable: boolean }
 export interface FoldersReply { folders: string[]; prompts: Record<string, string> }
 export interface FolderReply { folder: string }
 export interface SearchReply { results: SearchHitView[] }
@@ -803,7 +831,8 @@ export interface ThemesReply {
   multiUser: boolean;
   custom: CustomThemeView[];
 }
-export interface ModelsReply { models: { id: string; name: string | null }[]; supported: boolean; catalog?: boolean; restricted?: boolean; error?: string }
+export interface ModelChoice { id: string; name: string | null; thinking?: MeReply['thinking'] }
+export interface ModelsReply { models: ModelChoice[]; supported: boolean; catalog?: boolean; restricted?: boolean; error?: string }
 export interface ConnectorTestReply { ok: boolean; error?: string; status?: number; models?: number | null }
 
 export interface ChatOutlineReply { questions: { seq: number; text: string | null }[] }

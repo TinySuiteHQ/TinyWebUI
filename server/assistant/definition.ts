@@ -5,9 +5,10 @@
  * is a problem rather than silently dropped, so a typo in a file is named.
  */
 import {
-  APPROVAL_PRESETS, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, ASSISTANT_FILE,
-  type AssistantDef, type AssistantAvatar
+  APPROVAL_PRESETS, RETIRED_APPROVAL, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, ASSISTANT_FILE, isCustomColor,
+  type AssistantDef, type AssistantAvatar, type AssistantModelSettings
 } from '../../shared/assistant.ts';
+import { ASSISTANT_MODEL_SCHEMA } from '../../shared/settings.ts';
 import { CHECK_IN_TIME, modelsFor, type PolicyConfig } from '../access/policy.ts';
 import { findEntry } from '../config/models.ts';
 import type { UserRole } from '../store/users.ts';
@@ -23,7 +24,7 @@ const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 // An emoji, maybe with modifiers and joiners: short, and nothing that could be markup.
 const EMOJI = /^[^\s<>&"'`\\]{1,16}$/u;
 
-const FIELDS = new Set(['name', 'description', 'avatar', 'prompt', 'model', 'tools', 'approval', 'memory', 'replyPass', 'noEmDashes', 'screenshots', 'checkIn']);
+const FIELDS = new Set(['name', 'description', 'avatar', 'prompt', 'model', 'modelSettings', 'tools', 'approval', 'memory', 'chatSearch', 'searchable', 'replyPass', 'noEmDashes', 'screenshots', 'checkIn']);
 // What a file carries around the definition itself.
 const FILE_FIELDS = new Set(['format', 'version']);
 
@@ -38,7 +39,16 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
   const def: Partial<AssistantDef> = {};
   if (!isObject(raw)) return { def, problems: ['an assistant must be a JSON object'] };
   for (const key of Object.keys(raw)) if (!FIELDS.has(key) && !FILE_FIELDS.has(key)) problems.push(`"${key}" is not an assistant setting`);
-  const has = (k: string) => raw[k] !== undefined;
+  // A PATCH puts an optional setting back to its default with null (mergeDefinition
+  // drops it); for tools and checkIn null is a value, read with the field below.
+  const cleared = (k: string) => partial && raw[k] === null && k !== 'name' && k !== 'tools' && k !== 'checkIn';
+  if (partial) for (const k of FIELDS) if (cleared(k)) (def as Record<string, unknown>)[k] = null;
+  // null already means all tools or no check-in. A patch must also be able
+  // to remove those explicit choices and resume following workspace defaults.
+  const inherit = (k: string) => partial && (k === 'tools' || k === 'checkIn') && raw[k] === 'inherit';
+  if (inherit('tools')) def.tools = undefined;
+  if (inherit('checkIn')) def.checkIn = undefined;
+  const has = (k: string) => raw[k] !== undefined && !cleared(k) && !inherit(k);
   const text = (k: 'name' | 'description' | 'prompt' | 'model', max: number) => {
     if (!has(k)) return;
     if (typeof raw[k] !== 'string') { problems.push(`${k} must be text`); return; }
@@ -54,6 +64,27 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
   text('prompt', PROMPT_MAX);
   text('model', 200);
 
+  if (has('modelSettings')) {
+    const settings = raw.modelSettings;
+    if (!isObject(settings)) problems.push('modelSettings must be an object');
+    else {
+      const fields = ASSISTANT_MODEL_SCHEMA.properties;
+      for (const [key, value] of Object.entries(settings)) {
+        const path = `modelSettings.${key}`;
+        if (!Object.hasOwn(fields, key)) { problems.push(`${path} is not an assistant model setting`); continue; }
+        const rule = fields[key as keyof AssistantModelSettings];
+        if ('enum' in rule) {
+          if (!rule.enum.some(v => v === value)) problems.push(`${path} must be one of ${rule.enum.join(', ')}`);
+        } else if (typeof value !== 'number' || !Number.isFinite(value) || value < rule.minimum || value > rule.maximum
+          || (rule.type === 'integer' && !Number.isInteger(value))) {
+          problems.push(`${path} must be a ${rule.type === 'integer' ? 'whole number' : 'number'} from ${rule.minimum} to ${rule.maximum}`);
+        }
+      }
+      // Every key and its value have been checked against the typed schema above.
+      if (!problems.length && Object.keys(settings).length) def.modelSettings = settings as AssistantModelSettings;
+    }
+  }
+
   if (has('avatar')) {
     const a = raw.avatar;
     if (!isObject(a)) problems.push('avatar must be an object');
@@ -63,7 +94,8 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
       if (!(AVATAR_KINDS as readonly unknown[]).includes(a.kind)) problems.push(`avatar.kind must be one of ${AVATAR_KINDS.join(', ')}`);
       else out.kind = a.kind as AssistantAvatar['kind'];
       if (a.color !== undefined) {
-        if (!(AVATAR_COLORS as readonly unknown[]).includes(a.color)) problems.push(`avatar.color must be one of ${AVATAR_COLORS.join(', ')}`);
+        if (isCustomColor(a.color)) out.color = a.color.toLowerCase() as AssistantAvatar['color'];
+        else if (!(AVATAR_COLORS as readonly unknown[]).includes(a.color)) problems.push(`avatar.color must be one of ${AVATAR_COLORS.join(', ')}, or a colour like #3fa79c`);
         else out.color = a.color as AssistantAvatar['color'];
       }
       if (out.kind === 'emoji') {
@@ -88,12 +120,31 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
   }
 
   if (has('approval')) {
-    if (!(APPROVAL_PRESETS as readonly unknown[]).includes(raw.approval)) problems.push(`approval must be one of ${APPROVAL_PRESETS.join(', ')}`);
+    // A config file, a backup or an exported assistant may still name it.
+    if (raw.approval === RETIRED_APPROVAL) def.approval = 'workspace';
+    else if (!(APPROVAL_PRESETS as readonly unknown[]).includes(raw.approval)) problems.push(`approval must be one of ${APPROVAL_PRESETS.join(', ')}`);
     else def.approval = raw.approval as AssistantDef['approval'];
   }
   if (has('memory')) {
     if (!(MEMORY_MODES as readonly unknown[]).includes(raw.memory)) problems.push(`memory must be one of ${MEMORY_MODES.join(', ')}`);
     else def.memory = raw.memory as AssistantDef['memory'];
+  }
+  if (has('chatSearch')) {
+    const c = raw.chatSearch;
+    if (!isObject(c)) problems.push('chatSearch must be { "chats"?: true or false, "assistants"?: true or false }');
+    else {
+      const out: NonNullable<AssistantDef['chatSearch']> = {};
+      for (const [k, v] of Object.entries(c)) {
+        if (k !== 'chats' && k !== 'assistants') problems.push(`chatSearch.${k} is not a chat search setting`);
+        else if (typeof v !== 'boolean') problems.push(`chatSearch.${k} must be true or false`);
+        else out[k] = v;
+      }
+      def.chatSearch = out;
+    }
+  }
+  if (has('searchable')) {
+    if (typeof raw.searchable !== 'boolean') problems.push('searchable must be true or false');
+    else def.searchable = raw.searchable;
   }
   for (const k of ['replyPass', 'noEmDashes', 'screenshots'] as const) {
     if (!has(k)) continue;
@@ -118,11 +169,13 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
 /**
  * A stored definition with a checked PATCH over it. null means "back to the
  * default", which a stored definition says by leaving the field out; for
- * tools (all of them) and checkIn (none) null is itself the value.
+ * tools (all of them) and checkIn (none) null is itself the value. chatSearch
+ * merges by part: naming one switch must not put the other back to its default.
  */
 export function mergeDefinition(current: AssistantDef, patch: Partial<AssistantDef>): AssistantDef {
   const next = { ...current, ...patch } as AssistantDef & Record<string, unknown>;
-  for (const k of Object.keys(next)) if (next[k] === null && k !== 'tools' && k !== 'checkIn') delete next[k];
+  if (patch.chatSearch && current.chatSearch) next.chatSearch = { ...current.chatSearch, ...patch.chatSearch };
+  for (const k of Object.keys(next)) if (next[k] === undefined || (next[k] === null && k !== 'tools' && k !== 'checkIn')) delete next[k];
   return next;
 }
 

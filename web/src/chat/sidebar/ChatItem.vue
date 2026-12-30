@@ -3,15 +3,17 @@
  * One chat in the sidebar. On hover (or focus, or always on touch) it shows
  * one "…" button, the same as a folder row: its menu pins it above the
  * folders, renames the title in place, or deletes the chat after a second
- * click, since that cannot be undone.
+ * click, since that cannot be undone. A chat that came from an assistant's
+ * thread (a fork, or its assistant is gone) also says whether others may search it.
  * Moving chats into folders is done from the folder (FolderDialog), not here.
  */
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
 import { useChats, type ChatRow } from '../../stores/chats.ts';
 import { useChat } from '../../stores/chat.ts';
 import Icon from '../../ui/Icon.vue';
 import Popover from '../../ui/Popover.vue';
+import { SEARCH_AS } from '../../../../shared/assistant.ts';
 
 const props = withDefaults(defineProps<{ chat: ChatRow, active: boolean, depth?: number }>(), { depth: 0 });
 const emit = defineEmits<{ open: [] }>();
@@ -87,6 +89,15 @@ async function togglePin() {
   try { await chats.pinChat(props.chat.id, props.chat.pinned_at == null); } catch (err) { current.addError(`Could not pin the chat: ${err.message}`); }
 }
 
+// Kept once shown, so opening it to searches by mistake can be undone right here.
+const fromAssistant = ref(false);
+watch(() => props.chat.search_as, (as) => { if (as && as !== SEARCH_AS.CHAT) fromAssistant.value = true; }, { immediate: true });
+const searchable = computed(() => props.chat.search_as !== SEARCH_AS.NONE);
+async function toggleSearchable() {
+  closeMenu();
+  try { await chats.setSearchable(props.chat.id, !searchable.value); } catch (err) { current.addError(`Could not change who may search the chat: ${err.message}`); }
+}
+
 async function remove() {
   if (!armed.value) { armed.value = true; return; }
   closeMenu();
@@ -123,6 +134,9 @@ async function remove() {
         <Icon :name="chat.pinned_at != null ? 'unpin' : 'pin'" /><span class="pop-name">{{ chat.pinned_at != null ? 'Unpin' : 'Pin' }}</span>
       </button>
       <button type="button" class="pop-item" role="menuitem" @click="startEdit"><Icon name="edit" /><span class="pop-name">Rename</span></button>
+      <button v-if="fromAssistant" type="button" class="pop-item" role="menuitemcheckbox" :aria-checked="searchable" @click="toggleSearchable">
+        <Icon :name="searchable ? 'check' : 'search'" /><span class="pop-name">Include in chat search</span>
+      </button>
       <hr class="pop-sep">
       <button type="button" class="pop-item pop-danger" role="menuitem" @click="remove">
         <Icon :name="armed ? 'check' : 'trash'" /><span class="pop-name">{{ armed ? 'Click again to delete' : 'Delete' }}</span>

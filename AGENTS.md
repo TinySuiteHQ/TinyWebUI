@@ -42,8 +42,10 @@ server/
   automations/   scheduled runs: automation.ts (tool + cron), scheduler.ts
   assistant/     assistants, the personas people talk to in a messenger thread each:
                  assistant.ts (resolving one for a run: prompt, tools, approval preset,
-                 own-memory identity, check-in; react), definition.ts (checks a definition
-                 from outside, the assistant file), assistant_tool.ts (manage_assistant)
+                 own-memory identity, check-in; react), memory.ts (what one remembered on its own:
+                 counted, and deleted with it), definition.ts (checks a definition
+                 from outside, the assistant file), assistant_tool.ts (manage_assistant),
+                 chat_access.ts (which other conversations a turn may read)
   files/         turning uploads into text or wire-safe images
   transfer/      export and import: backup.ts (the backup file, its checks, import that
                  never overwrites), markdown.ts (a chat as a readable transcript)
@@ -73,7 +75,8 @@ web/             the page: Vue 3 + TS, built by Vite (vite.config.ts) into dist/
                  its run, queue, held input), attachments, panels (PANEL), ui, theme, admin,
                  viewer (the file open in the in-app viewer), context (how full the open
                  chat's context is), tools (what the open chat may use and leaves out)
-  src/chat/      ChatView.vue (the chat screen), Markdown.vue (also used by panels), and
+  src/chat/      ChatView.vue (the chat screen), Markdown.vue and IntegrationView.vue (an MCP server's
+                 management view; both also used by panels), and
                  sidebar/ (chat list with forks under their originals, folders and their
                  instructions (FolderDialog), account menu),
                  transcript/ (turns, activity, approvals, questions, outline, HistoryDialog: what an
@@ -109,6 +112,7 @@ layout/          the page at real sizes in Chrome (npm run test:layout); outside
 - **New built-in tool:** a file in `server/tools/` exporting `xToolDef(): ToolDef` and `callX(args, deps)` (the contract is `tools/types.ts`), registered in `connectHub()` in `server.ts`, and its name added to `RESERVED` in `mcp.ts`.
 - **Something the config file can declare** (themes, assistants, automations): `config/declared.ts` checks the entries and makes the rows follow the file (`syncDeclared()`, at start, on reload and each minute). Those rows are marked `config` (`CONFIG_OWNED`, `AUTOMATION_SOURCE.CONFIG`) and reach the page as `fromConfig`: every way to change one must refuse it. Nothing the page can set up for the whole deployment may be out of the files' reach.
 - **Anything that decides which tools a turn gets:** `turnSetup()` in `chat/runs.ts`, the one place the model's servers, the role, the assistant and the chat's own choices are applied. The request, the MCP instructions, the context meter, the tools route and the check before a call runs all read its answer; never filter in one of them alone. The composer changes only the open chat (`stores/tools.ts`); what everyone gets is changed on the MCP page.
+- **A tool that can show another chat's content** (as `search_chats` and `manage_automation` do): it reads `searchAs` from its context and asks `mayRead()` (`assistant/chat_access.ts`), or passes `searchAs` to the store's filter. Who may find a chat is `chats.search_as`; a new way to make, copy or restore a chat must carry it.
 - **Changing a server in `mcp.json`:** through `config/mcp_edit.ts`, which keeps the fields it does not know, masks credentials on the way out and puts them back on the way in, then `applyServers()` in `server.ts`, which has the hub reconnect only what changed. In `routes/mcp.ts` every write goes through `save()` (revision, checks, audit).
 - **New stream event:** add it to `shared/events.ts` and handle it in `HANDLERS` in `web/src/model/turn_model.ts` (typed against every event, so it will not compile until handled), with a case in `test/turn-model.test.ts` if it changes what is drawn. A stored history must replay to the same model as the live stream (`historyToEvents`).
 - **New page code:** state that more than one component reads goes in a store (`web/src/stores/`), loaded by an action; components read the store and call its actions. Imports go one way: `app/` → `panels/` → `chat/` → `stores/` → `model/`, `core/` → `shared/`, `ui/` imports nothing of the app, and `model/` (the transcript reducer) imports only `shared/` (no Vue, no DOM). Stores do nothing on import: their `init()` is called from `app/AppShell.vue`. `test/page-structure.test.js` enforces this. The one store outside `stores/` is the settings draft's (`panels/settings/draft_store.ts`): it is built on `draft.ts`, which `stores/` may not import.

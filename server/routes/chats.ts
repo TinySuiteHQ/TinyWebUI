@@ -1,6 +1,6 @@
 import { isWireMime } from '../files/images.ts';
 import { json, readJson, oneOf, TURN_LIMIT } from '../http.ts';
-import { replyNote, quoteOf, splitReplyNote } from '../../shared/assistant.ts';
+import { SEARCH_AS, replyNote, quoteOf, splitReplyNote } from '../../shared/assistant.ts';
 import { LockedError } from '../config/config.ts';
 import { hasEndpoint, findEntry, isClosed, takesImages, THINKING_CHOICES } from '../config/models.ts';
 import { modelsFor } from '../access/policy.ts';
@@ -248,16 +248,21 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
     } },
 
     // Renaming and pinning are the person's own arrangement; neither moves the chat up the list.
+    // `searchable`: whether other chats' search_chats may find it. A live thread's is its assistant's to say.
     { method: 'PATCH', path: /^\/api\/chats\/([\w.-]+)$/, feature: F, handle: async ({ req, res, auth, params: [id] }) => {
-      if (!store.chats.get(id, auth.userId)) return noChat(res);
-      const { title, pinned } = await readJson(req);
-      if (title === undefined && pinned === undefined) return json(res, 400, { error: 'nothing to change: send title or pinned' });
+      const found = store.chats.get(id, auth.userId);
+      if (!found) return noChat(res);
+      const { title, pinned, searchable } = await readJson(req);
+      if (title === undefined && pinned === undefined && searchable === undefined) return json(res, 400, { error: 'nothing to change: send title, pinned or searchable' });
       if (title !== undefined && (typeof title !== 'string' || !title.trim())) return json(res, 400, { error: 'the title cannot be blank' });
       if (pinned !== undefined && typeof pinned !== 'boolean') return json(res, 400, { error: 'pinned must be true or false' });
+      if (searchable !== undefined && typeof searchable !== 'boolean') return json(res, 400, { error: 'searchable must be true or false' });
+      if (searchable !== undefined && found.assistant_id) return json(res, 409, { error: 'who may search this conversation is set on its assistant' });
       if (typeof title === 'string') store.chats.rename(id, title, auth.userId);
       if (typeof pinned === 'boolean') store.chats.pin(id, pinned, auth.userId);
+      if (typeof searchable === 'boolean') store.chats.setSearchable(id, searchable, auth.userId);
       const row = store.chats.get(id, auth.userId);
-      return json(res, 200, { title: row?.title ?? '', pinned: row?.pinned_at != null } satisfies ChatRenameReply);
+      return json(res, 200, { title: row?.title ?? '', pinned: row?.pinned_at != null, searchable: row != null && row.search_as !== SEARCH_AS.NONE } satisfies ChatRenameReply);
     } },
 
     { method: 'GET', path: /^\/api\/chats\/([\w.-]+)\/stream$/, feature: F, handle: ({ res, auth, url, params: [id] }) => {

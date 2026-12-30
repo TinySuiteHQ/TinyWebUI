@@ -78,7 +78,8 @@ async function seed(dbPath) {
         store.messages.add(CHAT_ID, { role: 'tool', tool_call_id: 'w1', content: `<search_results>\n<item index="1" status="ok">\n<query>\npart six\n</query>\n<results>\n${hit(1, 'Part six, explained at a length that needs truncating on a phone', 'https://news.example.org/six')}\n${hit(2, 'Another view', 'https://blog.example.net/p6')}\n</results>\n</item>\n</search_results>` });
         store.messages.add(CHAT_ID, { role: 'tool', tool_call_id: 'w2', content: '<url_grounded_answers>\n<pages>\n<page index="1" status="ok">\n<question>\nq\n</question>\n<title>\nExample page\n</title>\n<url>\nhttps://www.example.com/a\n</url>\n</page>\n</pages>\n</url_grounded_answers>' });
       }
-      store.messages.add(CHAT_ID, { role: 'assistant', content: ANSWER(n) });
+      store.messages.add(CHAT_ID, { role: 'assistant', content: ANSWER(n),
+        usage: { prompt_tokens: 296175, completion_tokens: 3126, cached_tokens: 237568, provider: 'Test provider' } });
     }
     // One site with an icon, the others without: both looks are drawn.
     store.siteIcons.put({ 'example.com': { mime: 'image/png', data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMUlEQVR4nGNgoDaQy7vzHx+mSDNeQ4jVjNUQUjVjGDJqwLAwgOKERJWkTKwheDWTAwB/FJ1ECpWE3gAAAABJRU5ErkJggg==', 'base64') } });
@@ -88,13 +89,15 @@ async function seed(dbPath) {
     // Enough chats that the list scrolls, so the last row's menu meets the list's bottom edge.
     const day = 24 * 3600 * 1000;
     for (let i = 1; i <= 16; i++) store.chats.create({ title: `Another chat ${i} with a title long enough to be cut`, createdAt: Date.now() - i * day });
+    // The last row's menu at its longest: a chat others may not search says so.
+    store.chats.setSearchable(store.chats.list(200, ALL_USERS).at(-1).id, false, ALL_USERS);
     const filed = store.chats.create({ title: 'A chat in a folder' });
     store.chats.organize(filed.id, { folder: 'Research' }, ALL_USERS);
     // Assistants: one with a long name and description, a thread with a long message, so rows and the header must truncate.
     store.chats.deliver(filed.id, store.messages.add(filed.id, { role: 'assistant', content: 'An unread report' }));
     const chef = store.assistants.create({
       name: 'Chef Luigi the patient Italian cook', description: 'Recipes from whatever is in the fridge, in metric units, with wine pairings',
-      avatar: { kind: 'emoji', emoji: '🍳', color: 'amber' }, prompt: 'You cook.', tools: ['search_chats'], checkIn: { time: '08:00' }
+      avatar: { kind: 'emoji', emoji: '🍳', color: 'amber' }, prompt: 'You cook.', tools: ['search_chats'], memory: 'own', checkIn: { time: '08:00' }
     }, {}, null);
     const thread = store.chats.threadFor(chef.id, chef.def.name, null).chat;
     store.messages.add(thread.id, { role: 'user', content: 'What can I make with eggs, spinach and a very old piece of parmesan that has been in there for weeks?' });
@@ -228,7 +231,11 @@ function audit() {
 
 // ---------- the states, each from a fresh load ----------
 
-const settle = (page) => page.waitForTimeout(250);
+/** Still: a moment for the page to draw, then whatever is sliding or fading in has arrived (spinners never do, so they are not waited for). */
+async function settle(page) {
+  await page.waitForTimeout(250);
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running' || a.effect?.getComputedTiming().endTime === Infinity));
+}
 /** On a phone the sidebar is a drawer, and on a desktop it may be collapsed: either way #menu brings it out. */
 async function showSidebar(page, { narrow, collapsed }) {
   if (narrow || collapsed) { await page.click('#menu'); await settle(page); }
@@ -253,6 +260,34 @@ async function folderMenu(page, shape) {
 }
 
 /** Each returns false when the state does not exist at this size (nothing is checked then). */
+/**
+ * Chef's dialog where a memory server keeps its memories apart. No server here
+ * does, so the page is told of one; `act` runs with that in place.
+ */
+async function chefMemories(page, shape, act) {
+  const view = { id: 'memories', title: 'Memories', kind: 'table', scope: 'user', pageSize: 50, rowKey: 'id', hasDetail: false,
+    params: [{ name: 'q', label: 'Search', type: 'text', maxLength: 200 }, { name: 'sort', label: 'Order', type: 'enum', values: ['relevance', 'recent', 'stale'] }],
+    columns: [{ key: 'content', label: 'Memory', format: 'text' }, { key: 'kind', label: 'Type', format: 'text' }, { key: 'at', label: 'Saved', format: 'datetime' }, { key: 'n', label: 'Recalled', format: 'number' }],
+    actions: [{ id: 'delete', label: 'Delete', target: 'row', input: null, destructive: true, confirm: 'Delete?' }] };
+  const rows = ['Cooks for four on weekdays and wants everything in metric units', `https://example.com/${'long-address-'.repeat(12)}`, 'Allergic to hazelnuts']
+    .map((content, i) => ({ id: `m${i}`, content, kind: 'episodic', at: '2026-10-28T10:00:00Z', n: 1200 + i }));
+  const answers = [
+    ['**/api/assistants/tools', { builtins: [], servers: [{ name: 'tinycontext', memory: true, ownMemory: true, tools: [] }] }],
+    ['**/api/assistants/*/memory', { servers: [{ name: 'tinycontext', count: 3, views: [view], error: null }] }],
+    ['**/api/assistants/*/memory/*/views/*', { rows, total: 3, offset: 0, limit: 50, hasMore: false, notice: null }]
+  ];
+  for (const [url, body] of answers) await page.route((u) => new RegExp(`^${url.replace('**', '').replaceAll('*', '[^/]+')}$`).test(u.pathname), (r) => r.fulfill({ json: body }));
+  try {
+    await openSidebarItem(page, shape, '#open-assistants');
+    await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
+    await page.click('.messenger-info');
+    await page.waitForSelector('dialog[open] .assistant-fields');
+    await act();
+    await settle(page);
+  } finally { await page.unrouteAll({ behavior: 'wait' }); }
+  return true;
+}
+
 const STATES = [
   { name: 'empty chat', run: async () => true },
   { name: 'empty chat, model menu', run: async (page) => { await page.click('.composer-model'); return true; } },
@@ -475,6 +510,22 @@ const STATES = [
     }
   },
   {
+    name: 'token usage', path: `/?chat=${CHAT_ID}`,
+    run: async (page) => {
+      const button = page.locator('.turn:has(.turn-citations) .usage-summary').first();
+      await button.click();
+      assert.match(await button.innerText(), /296K in · 3\.13K out · 80% cached/);
+      const details = page.locator('.usage-details');
+      assert.match(await details.innerText(), /237,568 \(80%\)/);
+      await page.keyboard.press('Escape');
+      await details.waitFor({ state: 'hidden' });
+      await button.press('Enter');
+      await details.locator('summary').click();
+      await settle(page);
+      return true;
+    }
+  },
+  {
     name: 'chat citations', path: `/?chat=${CHAT_ID}`,
     run: async (page) => {
       await page.waitForSelector('.turn-citations > summary');
@@ -507,8 +558,8 @@ const STATES = [
       await openSidebarItem(page, shape, '#open-assistants');
       await page.click('#newAssistant');
       await page.waitForSelector('dialog[open] .assistant-fields');
-      await page.getByText('Tools and permissions', { exact: true }).click();
-      await page.locator('dialog[open] .assistant-tools-mode input[type=radio]').nth(1).check();
+      await page.locator('.assistant-section > summary').filter({ hasText: /^Tools/ }).click();
+      await page.getByRole('radio', { name: 'Custom', exact: true }).check();
       await settle(page);
       return true;
     }
@@ -520,6 +571,29 @@ const STATES = [
       await page.locator('#side .persona-row', { hasText: 'Chef' }).click();
       await page.click('.messenger-info');
       await page.waitForSelector('dialog[open] .assistant-fields');
+      await settle(page);
+      return true;
+    }
+  },
+  { name: 'assistant memories', run: (page, shape) => chefMemories(page, shape, async () => {
+    await page.click('.assistant-memories-open');
+    await page.waitForSelector('.assistant-memories .int-table');
+  }) },
+  { name: 'assistant delete, with memories', run: (page, shape) => chefMemories(page, shape, async () => {
+    await page.click('dialog[open] .dialog-actions .danger');
+    await page.locator('dialog[open] input[value=keep]').check();
+    await page.locator('dialog[open] input[value=keep]').scrollIntoViewIfNeeded();
+  }) },
+  {
+    name: 'assistant memory and privacy',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.click('#newAssistant');
+      await page.waitForSelector('dialog[open] .assistant-fields');
+      await page.locator('.assistant-privacy > summary').click();
+      // Its own memory, with no server here that keeps one per person: the longest wording.
+      await page.locator('.assistant-privacy input[value=own]').check();
+      await page.locator('.assistant-privacy .assistant-access').scrollIntoViewIfNeeded();
       await settle(page);
       return true;
     }
@@ -614,21 +688,102 @@ const STATES = [
     }
   },
   {
+    name: 'assistant workspace defaults',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-tiny');
+      await page.waitForSelector('#tiny.open .assistant-defaults');
+      await page.locator('#tiny .assistant-section > summary').evaluateAll(rows => {
+        for (const row of rows) row.parentElement.open = true;
+        rows[0].scrollIntoView({ block: 'start' });
+      });
+      await settle(page);
+      return true;
+    }
+  },
+  {
+    name: 'assistant model overrides',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.click('#newAssistant');
+      await page.fill('#assistantName', 'Model ' + Date.now());
+      await page.click('.assistant-model > summary');
+      await page.selectOption('#assistantModel', 'layout-model');
+      await page.selectOption('#assistantThinking', 'high');
+      await page.fill('#assistant-temperature', '0');
+      await page.fill('#assistant-maxTokens', '512');
+      await page.fill('#assistant-maxToolRounds', '3');
+      await page.click('.assistant-model details summary');
+      await page.selectOption('#assistant-cacheMode', 'explicit');
+      await page.selectOption('#assistant-cacheTtl', '1h');
+      await page.selectOption('#assistant-reasoningReplay', 'omit');
+      const saved = page.waitForResponse(r => r.url().endsWith('/api/assistants') && r.request().method() === 'POST');
+      await page.locator('.assistant-form button[type=submit]').click();
+      const { def } = await (await saved).json();
+      assert.equal(def.model, 'layout-model');
+      assert.deepEqual(def.modelSettings, { thinking: 'high', temperature: 0, maxTokens: 512, maxToolRounds: 3, cacheMode: 'explicit', cacheTtl: '1h', reasoningReplay: 'omit' });
+      await page.click('.messenger-info');
+      await page.click('.assistant-model > summary');
+      assert.equal(await page.inputValue('#assistant-temperature'), '0');
+      await page.click('.assistant-model button.link');
+      assert.equal(await page.inputValue('#assistant-maxTokens'), '');
+      assert.equal(await page.inputValue('#assistantModel'), 'layout-model');
+      await page.locator('.assistant-model > summary').evaluate(el => el.scrollIntoView({ block: 'start' }));
+      return true;
+    }
+  },
+  {
+    name: 'assistant tool approvals',
+    run: async (page, shape) => {
+      await openSidebarItem(page, shape, '#open-assistants');
+      await page.click('#newAssistant');
+      await page.fill('#assistantName', 'Layout permissions ' + Date.now());
+      await page.locator('.assistant-section > summary').filter({ hasText: /^Tools/ }).click();
+      await page.getByRole('radio', { name: 'Custom', exact: true }).check();
+      await page.getByRole('checkbox', { name: 'Search conversations' }).check();
+      await page.getByRole('radio', { name: 'All tools', exact: true }).check();
+      await page.getByRole('radio', { name: 'Custom', exact: true }).check();
+      assert.equal(await page.getByRole('checkbox', { name: 'Search conversations' }).isChecked(), true);
+      await page.locator('summary').filter({ hasText: /^Tool approvals/ }).click();
+      await page.selectOption('#assistantApproval', 'ask-writes');
+      const saved = page.waitForResponse(r => r.url().endsWith('/api/assistants') && r.request().method() === 'POST');
+      await page.locator('.assistant-form button[type=submit]').click();
+      const response = await saved;
+      assert.ok(response.ok());
+      const { def } = await response.json();
+      assert.deepEqual(def.tools, ['search_chats']);
+      assert.equal(def.approval, 'ask-writes');
+      await page.locator('.messenger-info').click();
+      await page.locator('summary').filter({ hasText: /^Tool approvals/ }).click();
+      assert.equal(await page.inputValue('#assistantApproval'), 'ask-writes');
+      return true;
+    }
+  },
+  {
     name: 'server picker in an assistant dialog',
     run: async (page, shape) => {
       await openSidebarItem(page, shape, '#open-assistants');
       await page.click('#newAssistant');
       await page.waitForSelector('dialog[open] .assistant-fields');
-      await page.getByText('Tools and permissions', { exact: true }).click();
-      await page.locator('dialog[open] .assistant-tools-mode input[type=radio]').nth(1).check();
-      await page.locator('dialog[open] .pick-open').click();
-      await page.waitForSelector('dialog[open] .pick-menu');
-      // Escape closes the menu alone, not the dialog it is in.
-      await page.keyboard.press('Escape');
-      assert.equal(await page.locator('.pick-menu').count(), 0);
-      assert.equal(await page.locator('dialog[open] .assistant-fields').count(), 1);
-      await page.locator('dialog[open] .pick-open').click();
-      await page.waitForSelector('dialog[open] .pick-menu');
+      await page.locator('.assistant-section > summary').filter({ hasText: /^Tools/ }).click();
+      await page.getByRole('radio', { name: 'Custom', exact: true }).check();
+      const tools = page.locator('.assistant-tools');
+      const server = tools.locator('.assistant-server').filter({ hasText: 'toy' });
+      await server.locator('summary').click();
+      const whole = server.locator('.tool-whole input');
+      const echo = server.getByRole('checkbox', { name: /echo/i });
+      await echo.check();
+      assert.equal(await whole.isChecked(), false);
+      await whole.check();
+      await echo.uncheck();
+      assert.equal(await whole.isChecked(), false);
+      assert.equal(await server.getByRole('checkbox', { name: /boom/i }).isChecked(), true);
+      await tools.getByRole('searchbox').fill('echo');
+      assert.equal(await tools.locator('.assistant-tool').count(), 1);
+      await echo.check();
+      await tools.getByRole('searchbox').fill('');
+      assert.equal(await whole.isChecked(), false);
+      await settle(page);
       return true;
     }
   },

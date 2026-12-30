@@ -13,6 +13,7 @@ import { openTasksNote } from '../tools/task_tool.ts';
 import { runAgentLoop, runHooks } from '../harness/agent.ts';
 import { needsReply, replyInstruction, emDashFilter, noEmDash } from '../assistant/assistant.ts';
 import type { ToolArgs } from '../tools/types.ts';
+import type { SearchAs } from '../../shared/assistant.ts';
 import { repairToolHistory } from '../harness/history.ts';
 import { checkpointSource, checkpointSection, summarize } from '../harness/checkpoint.ts';
 import { harnessBlock, budgetFooter } from '../harness/prompt.ts';
@@ -159,6 +160,8 @@ export async function runChat({
   // rule and memory identity, and a last request that turns the work into a
   // short message. null for an ordinary chat.
   assistant = null, workspaceAll, roleApproval,
+  // Which of the person's other conversations its tools may read (assistant/chat_access.ts).
+  searchAs = [],
   // How many tokens a request to this model may hold, when known (its setting
   // or its endpoint): compaction and the hard window fit under it.
   contextWindow = null
@@ -166,7 +169,7 @@ export async function runChat({
   cfg: Config; chatId: string; store: Store; tools: ToolDef[]; mcpServers?: string[] | null; hub: McpHub; emit: Emit; signal?: AbortSignal; entryId?: string | null;
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
-  workspaceAll?: boolean; roleApproval?: string;
+  workspaceAll?: boolean; roleApproval?: string; searchAs?: readonly SearchAs[];
   assistant?: AssistantRun | null; contextWindow?: number | null;
 }): Promise<string | null> {
   const maxRounds = roundsOf(cfg);
@@ -288,7 +291,7 @@ export async function runChat({
   // the chat record, so it is the owner the route already authorised and not
   // anything the caller, the browser or the model could name.
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
-  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, workspaceAll, roleApproval, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
+  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, workspaceAll, roleApproval, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, searchAs, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
   const saved: SavedRound[] = [];
   const remember = (round: SavedRound) => { saved.push(round); };
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({

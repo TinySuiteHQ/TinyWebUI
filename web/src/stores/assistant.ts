@@ -9,7 +9,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { api } from '../core/api.ts';
-import type { AssistantsReply, AssistantListing, AssistantDetailReply, AssistantToolsReply } from '../../../shared/api.ts';
+import type { AssistantsReply, AssistantListing, AssistantDetailReply, AssistantMemoryReply, AssistantToolsReply } from '../../../shared/api.ts';
 import { ASSISTANT_NAME, type AssistantDef } from '../../../shared/assistant.ts';
 import { useChat } from './chat.ts';
 
@@ -80,6 +80,9 @@ export const useAssistant = defineStore('assistant', () => {
   const detail = (id: string) => api.get<AssistantDetailReply>(`/api/assistants/${encodeURIComponent(id)}`);
   const tools = () => api.get<AssistantToolsReply>('/api/assistants/tools');
 
+  /** What it remembers apart from the person's shared memory; empty where no server keeps it apart. */
+  const memory = (id: string) => api.get<AssistantMemoryReply>(`/api/assistants/${encodeURIComponent(id)}/memory`);
+
   async function create(def: AssistantDef, shared: boolean): Promise<AssistantDetailReply> {
     const made = await api.post<AssistantDetailReply>('/api/assistants', { def, shared });
     put(made);
@@ -93,11 +96,11 @@ export const useAssistant = defineStore('assistant', () => {
     return saved;
   }
 
-  /** Its thread stays, as an ordinary chat: the chat list picks it up. */
-  async function remove(id: string) {
-    await api.del<void>(`/api/assistants/${encodeURIComponent(id)}`);
+  /** Its thread stays, as an ordinary chat: the chat list picks it up. `memories` deletes what it remembered on its own too. */
+  async function remove(id: string, { memories = false } = {}) {
+    await api.del<void>(`/api/assistants/${encodeURIComponent(id)}${memories ? '?memories=delete' : ''}`);
     list.value = list.value.filter((a) => a.id !== id);
   }
 
-  return { enabled, canShare, list, ordered, current, name, model, unreadCount, showWork, refresh, open, detail, tools, create, update, remove };
+  return { enabled, canShare, list, ordered, current, name, model, unreadCount, showWork, refresh, open, detail, tools, memory, create, update, remove };
 });

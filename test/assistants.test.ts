@@ -12,14 +12,30 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 
+import { effectiveConfig } from '../server/config/models.ts';
+import { DEFAULTS } from '../server/config/config.ts';
 import { Store } from '../server/store/index.ts';
 import { checkDefinition, fromFile, toFile, accessProblems } from '../server/assistant/definition.ts';
-import { resolveAssistant, toolAllowed, approvalPolicy, personaPrompt, checkInOf, ensureThread, syncCheckIn, assistantApproval } from '../server/assistant/assistant.ts';
+import { resolveAssistant, toolAllowed, approvalPolicy, personaPrompt, checkInOf, ensureThread, syncCheckIn } from '../server/assistant/assistant.ts';
 import { callManageAssistant } from '../server/assistant/assistant_tool.ts';
 import { personaPrincipal } from '../server/mcp.ts';
 import { DEFAULT_ASSISTANT_PROMPT, TINY_ID } from '../shared/assistant.ts';
 import { runCli } from '../server/cli.ts';
 import { startMcpHttpServer } from './mcp-http-fixture.js';
+
+test('assistant model overrides are bounded, portable and subordinate to role settings', () => {
+  const modelSettings = { temperature: 0, maxTokens: 512, maxToolRounds: 4, thinking: 'high', cacheMode: 'explicit', cacheTtl: '1h', reasoningReplay: 'omit' } as const;
+  const def = { name: 'Writer', modelSettings };
+  assert.deepEqual(fromFile(toFile(def)), { def, problems: [] });
+  for (const [key, value] of Object.entries({ temperature: 3, maxTokens: 1.5, maxToolRounds: 51, thinking: 'huge', cacheMode: 'x', cacheTtl: 5, reasoningReplay: 'all', extraBody: {}, baseUrl: 'x' })) {
+    assert.ok(checkDefinition({ name: 'Bad', modelSettings: { [key]: value } }).problems.some(p => p.includes('modelSettings.' + key)));
+  }
+  const cfg = { ...DEFAULTS, models: [{ id: 'm', model: 'm', temperature: 0.9 }] };
+  const applied = effectiveConfig(cfg, 'm', { maxTokens: 128 }, modelSettings);
+  assert.deepEqual([applied.temperature, applied.maxTokens, applied.maxToolRounds, applied.cacheMode, applied.cacheTtl, applied.reasoningReplay],
+    [0, 128, 4, 'explicit', '1h', 'omit']);
+  assert.equal(effectiveConfig(cfg, 'm').temperature, 0.9);
+});
 
 test('a definition is checked field by field, and a typo is named', () => {
   assert.deepEqual(checkDefinition({ name: '  Chef  ', avatar: { kind: 'emoji', emoji: '🍳', color: 'amber' }, tools: ['web', 'web'], memory: 'own' }), {
@@ -32,6 +48,9 @@ test('a definition is checked field by field, and a typo is named', () => {
   for (const p of ['"nam" is not an assistant setting', 'name is required', 'avatar.image must be a data: URL', 'approval must be one of',
     'tools must be a list', 'checkIn.time must be a time', 'replyPass must be true, false, or null']) assert.ok(bad.includes(p), p);
   assert.match(checkDefinition({ name: 'x', avatar: { kind: 'emoji', emoji: '<b>' } }).problems.join(), /one emoji/);
+  // A colour of one's own is a plain hex colour, since it goes into a style.
+  assert.equal(checkDefinition({ name: 'x', avatar: { kind: 'tiny', color: '#FF00AA' } }).def.avatar!.color, '#ff00aa');
+  for (const color of ['#fff', 'red', '#ff00aa;x', 'url(#ff00aa)', 7]) assert.match(checkDefinition({ name: 'x', avatar: { kind: 'tiny', color } }).problems.join(), /avatar\.color/, String(color));
   assert.deepEqual(checkDefinition({ prompt: 'p' }, { partial: true }), { def: { prompt: 'p' }, problems: [] }, 'a patch needs no name');
   assert.deepEqual(checkDefinition({ checkIn: null, tools: null }, { partial: true }).def, { checkIn: null, tools: null });
 
@@ -64,7 +83,7 @@ test('an assistant resolves against the workspace defaults; Tiny keeps its own p
   assert.equal(personaPrompt(tiny, {}), DEFAULT_ASSISTANT_PROMPT);
   assert.equal(personaPrompt(tiny, { assistantPrompt: 'Pirate.' }), 'Pirate.');
   const r = resolveAssistant(tiny, { assistantModel: 'm1', assistantReplyPass: false });
-  assert.deepEqual([r.model, r.approval, r.memory, r.replyPass, r.plain, r.tools], ['m1', 'browse', 'shared', false, true, null]);
+  assert.deepEqual([r.model, r.approval, r.memory, r.replyPass, r.plain, r.tools], ['m1', 'workspace', 'shared', false, true, null]);
 
   const chef = store.assistants.create({ name: 'Chef', prompt: 'You cook Italian.', model: 'm2', approval: 'ask-all', replyPass: true, noEmDashes: false }, {}, null);
   const c = resolveAssistant(chef, { assistantModel: 'm1', assistantReplyPass: false });
@@ -97,13 +116,20 @@ test('an assistant is offered only the tools it names; the harness\'s own always
 test('approval presets decide over the workspace, and leave the built-ins to the harness', () => {
   const hub = { isLocal: (n: string) => !n.includes('__'), isReadOnly: (n: string) => n.endsWith('read') };
   assert.equal(approvalPolicy('workspace', hub), null);
-  assert.equal(approvalPolicy('browse', hub), assistantApproval);
   const writes = approvalPolicy('ask-writes', hub)!;
   assert.deepEqual([writes('mail__read', {}), writes('mail__send', {}), writes('manage_mcp', {})], ['auto', 'ask', null]);
   const all = approvalPolicy('ask-all', hub)!;
   assert.deepEqual([all('mail__read', {}), all('manage_tasks', {})], ['ask', null]);
   const never = approvalPolicy('never', hub)!;
   assert.deepEqual([never('mail__send', {}), never('manage_mcp', {})], ['auto', null], 'manage_mcp still asks: the harness decides');
+});
+
+test('the retired "browse" preset, saved or in a file, follows the workspace', () => {
+  const store = new Store(':memory:');
+  const old = store.assistants.create({ name: 'Old', approval: 'browse' as never }, {}, null);
+  assert.equal(old.def.approval, 'workspace');
+  assert.equal(resolveAssistant(old, {}).approval, 'workspace');
+  assert.deepEqual(checkDefinition({ name: 'Old', approval: 'browse' }), { def: { name: 'Old', approval: 'workspace' }, problems: [] });
 });
 
 test('one thread per person per assistant; a rename follows into it; a delete leaves it as a chat', () => {
@@ -173,35 +199,36 @@ test('a schema-20 database: its Tiny chat becomes Tiny\'s thread', () => {
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('manage_assistant makes, changes and deletes only the person\'s own', () => {
+test('manage_assistant makes, changes and deletes only the person\'s own', async () => {
   const store = new Store(':memory:');
   const running = new Set<string>();
   let rearmed = 0;
   const deps = {
     store, cfg: () => ({ authMode: 'local' }), roleOf: () => null, userId: null,
-    isRunning: (id: string) => running.has(id), automations: () => true, rearm: () => { rearmed++; }
+    isRunning: (id: string) => running.has(id), automations: () => true, rearm: () => { rearmed++; },
+    ownMemory: async () => [], forgetMemory: async () => {}
   };
-  const made = callManageAssistant({ action: 'create', definition: { name: 'Coach', prompt: 'You coach running.', tools: ['web'] } }, deps);
+  const made = await callManageAssistant({ action: 'create', definition: { name: 'Coach', prompt: 'You coach running.', tools: ['web'] } }, deps);
   assert.match(made, /^Created Coach \(id /);
   const id = /id ([\w-]+)/.exec(made)![1]!;
-  assert.match(callManageAssistant({ action: 'list' }, deps), /Coach \(id [\w-]+, yours\); tools: web; memory: shared/);
-  assert.equal(callManageAssistant({ action: 'update', id, definition: { memory: 'own', tools: null } }, deps), 'Updated Coach.');
+  assert.match(await callManageAssistant({ action: 'list' }, deps), /Coach \(id [\w-]+, yours\); tools: web; memory: shared/);
+  assert.equal(await callManageAssistant({ action: 'update', id, definition: { memory: 'own', tools: null } }, deps), 'Updated Coach.');
   assert.deepEqual([store.assistants.byId(id)!.def.memory, store.assistants.byId(id)!.def.tools], ['own', null]);
-  assert.match(callManageAssistant({ action: 'update', id: TINY_ID, definition: { name: 'x' } }, deps), /shared with the workspace/);
-  assert.match(callManageAssistant({ action: 'create', definition: { name: 'x', approval: 'never' } }, deps), /needs permission/);
-  assert.match(callManageAssistant({ action: 'create', definition: {} }, deps), /name is required/);
+  assert.match(await callManageAssistant({ action: 'update', id: TINY_ID, definition: { name: 'x' } }, deps), /shared with the workspace/);
+  assert.match(await callManageAssistant({ action: 'create', definition: { name: 'x', approval: 'never' } }, deps), /needs permission/);
+  assert.match(await callManageAssistant({ action: 'create', definition: {} }, deps), /name is required/);
 
   // A check-in changed by the model moves the thread's automation, as one changed on the page does.
   const thread = ensureThread(store, store.assistants.byId(id)!, null, { automations: true, timezone: 'UTC' });
-  assert.equal(callManageAssistant({ action: 'update', id, definition: { checkIn: { time: '07:30' } } }, deps), 'Updated Coach.');
+  assert.equal(await callManageAssistant({ action: 'update', id, definition: { checkIn: { time: '07:30' } } }, deps), 'Updated Coach.');
   assert.equal(store.automations.list(null).find((a) => a.chatId === thread.id)?.cron, '30 7 * * *');
   assert.equal(rearmed, 1, 'and the scheduler looks again');
 
   // Not while it is writing a reply.
   running.add(thread.id);
-  assert.match(callManageAssistant({ action: 'delete', id }, deps), /writing a reply/);
+  assert.match(await callManageAssistant({ action: 'delete', id }, deps), /writing a reply/);
   running.clear();
-  assert.match(callManageAssistant({ action: 'delete', id }, deps), /^Deleted Coach/);
+  assert.match(await callManageAssistant({ action: 'delete', id }, deps), /^Deleted Coach/);
   assert.equal(store.automations.list(null).length, 0, 'its check-in went with it');
 });
 
@@ -266,7 +293,8 @@ test('end to end: a custom assistant, its tools, approval and own memory; listed
   const srv = await start({
     port: 0, host: '127.0.0.1', configFile: false, dbPath: join(dir, 'chats.db'),
     mcpServers: { mem: { url: mem.url, identity: { header: 'X-User' } }, web: { url: web.url } },
-    config: { authMode: 'local', baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'k', model: 'm', autoTitle: false, toolApproval: 'off' }
+    config: { authMode: 'local', baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'k', model: 'm', autoTitle: false, toolApproval: 'off',
+      models: [{ id: 'm', model: 'm', temperature: 0.7, thinking: { choices: ['provider', 'high'], send: 'effort' } }] }
   });
   const base = `http://127.0.0.1:${srv.address().port}`;
   const json = async (method: string, path: string, body?: unknown) => {
@@ -299,13 +327,14 @@ test('end to end: a custom assistant, its tools, approval and own memory; listed
   try {
     // What may be handed out: tools by server, and which servers keep data per person.
     const tools = (await json('GET', '/api/assistants/tools')).data;
-    assert.deepEqual(tools.servers.map((s: any) => [s.name, s.perPerson]), [['mem', true], ['web', false]]);
+    assert.deepEqual(tools.servers.map((s: any) => [s.name, s.ownMemory]), [['mem', true], ['web', false]]);
     assert.ok(tools.builtins.some((b: any) => b.name === 'manage_assistant'));
     assert.ok(!tools.builtins.some((b: any) => b.name === 'ask_user'), 'the harness\'s own are not a choice');
 
     assert.equal((await json('POST', '/api/assistants', { def: { name: 'x', bogus: 1 } })).status, 400);
     const made = await json('POST', '/api/assistants', { def: {
       name: 'Scout', description: 'Finds things', prompt: 'You are terse.', avatar: { kind: 'emoji', emoji: '🔭', color: 'teal' },
+      modelSettings: { temperature: 0, maxTokens: 777, thinking: 'high' },
       tools: ['web', 'mem'], approval: 'ask-all', memory: 'own', replyPass: false
     } });
     assert.equal(made.status, 201);
@@ -329,6 +358,7 @@ test('end to end: a custom assistant, its tools, approval and own memory; listed
       if (ev.type === 'approval') { asked.push(ev.name); await json('POST', `/api/chats/${thread.chatId}/approve`, { id: ev.id, decision: 'allow' }); }
     });
     assert.deepEqual(asked, ['web__fetch_page', 'mem__whoami']);
+    assert.deepEqual(fake.requests.map(r => [r.temperature, r.max_tokens, r.reasoning_effort]), fake.requests.map(() => [0, 777, 'high']));
     const offered = fake.requests[0].tools.map((t: any) => t.function.name);
     assert.ok(offered.includes('web__fetch_page') && offered.includes('mem__whoami'));
     for (const name of ['react', 'search_chats', 'manage_automation']) assert.ok(!offered.includes(name), `${name} is not one of its tools`);
@@ -340,7 +370,10 @@ test('end to end: a custom assistant, its tools, approval and own memory; listed
     // Tiny, on the same server, reaches the memory as the person.
     const tiny = (await json('POST', '/api/assistants/tiny/thread', {})).data;
     fake.setScript((body) => (lastIsTool(body) ? { content: 'Hi.' } : call('c3', 'mem__whoami', {})));
+    fake.requests.length = 0;
     const tinyEvents = await turn(tiny.chatId, 'who am I to you?');
+    assert.equal(fake.requests[0].temperature, 0.7);
+    assert.equal(fake.requests[0].reasoning_effort, undefined);
     assert.equal(tinyEvents.find((e) => e.type === 'tool_result' && e.id === 'c3').result, 'identity=local', 'shared memory is the person\'s');
 
     // The list: a messenger's, newest first, with a preview.
@@ -361,6 +394,9 @@ test('end to end: a custom assistant, its tools, approval and own memory; listed
     assert.match(file.headers.get('content-disposition')!, /scout-ii\.assistant\.json/);
     assert.equal(file.data.format, 'tinywebui.assistant');
     assert.deepEqual(fromFile(file.data).problems, []);
+    assert.deepEqual(file.data.modelSettings, made.data.def.modelSettings);
+    const reset = await json('PATCH', `/api/assistants/${id}`, { def: { modelSettings: null } });
+    assert.equal(reset.data.def.modelSettings, undefined);
     const backup = await (await fetch(`${base}/api/export`)).json();
     assert.deepEqual(backup.assistants.map((a: any) => a.def.name), ['Scout II'], 'only the person\'s own');
     assert.equal(backup.chats.find((c: any) => c.id === thread.chatId).assistantId, id);

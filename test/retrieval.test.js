@@ -274,7 +274,7 @@ test('a chat turn is its question and final answer, not the narration before it'
 test('hybrid chat search finds a paraphrase, never the asking chat', async () => {
   const { store, r, cars, asking } = chatSetup('hybrid');
   await r.backfill();
-  const scope = { userId: null, excludeChatId: asking.id };
+  const scope = { userId: null, searchAs: ['chat'], excludeChatId: asking.id };
   assert.equal(store.turns.lexicalScores(null, 'automobile', scope).size, 0, 'no shared words');
   const [hit] = await r.search('chats', scope, 'automobile', 3);
   assert.equal(hit.chatId, cars.id);
@@ -285,7 +285,7 @@ test('hybrid chat search finds a paraphrase, never the asking chat', async () =>
 
 test('lexical chat search works with no embedding model', async () => {
   const { r, money, asking } = chatSetup('lexical');
-  const hits = await r.search('chats', { userId: null, excludeChatId: asking.id }, 'earnings', 5);
+  const hits = await r.search('chats', { userId: null, searchAs: ['chat'], excludeChatId: asking.id }, 'earnings', 5);
   assert.deepEqual(hits.map((h) => h.chatId), [money.id]);
 });
 
@@ -298,7 +298,7 @@ test('chat search only sees the asking user\'s chats', async () => {
   const bobs = chatWith(store, 'Bob cars', [['sedan paint?', 'Blue.']], 'bob');
   const r = new Retrieval(store, { ...DEFAULTS.retrieval, mode: 'hybrid' }, fakeEmbedder());
   await r.backfill();
-  const hits = await r.search('chats', { userId: 'bob', excludeChatId: null }, 'sedan', 10);
+  const hits = await r.search('chats', { userId: 'bob', searchAs: ['chat'], excludeChatId: null }, 'sedan', 10);
   assert.deepEqual(hits.map((h) => h.chatId), [bobs.id]);
 });
 
@@ -322,12 +322,12 @@ test('turn vectors follow the transcript: new answers re-embed, rewinds and dele
 test('search_chats formats turns with their chat and date', async () => {
   const { store, r, cars, asking } = chatSetup('hybrid');
   const { callSearchChats } = await import('../server/tools/chat_search_tool.ts');
-  const out = await callSearchChats({ query: 'automobile', limit: 1 }, { store, retrieval: r, chatId: asking.id });
+  const out = await callSearchChats({ query: 'automobile', limit: 1 }, { store, retrieval: r, chatId: asking.id, searchAs: ['chat'] });
   assert.match(out, /1 turn\(s\) matching "automobile"/);
   assert.match(out, /"Garage" · \d{4}-\d{2}-\d{2} · chat /);
   assert.ok(out.includes(`chat ${cars.id}`));
   assert.match(out, /Q: When should the sedan[\s\S]*A: Before the first frost\./);
-  assert.match(await callSearchChats({ query: ' ' }, { store, retrieval: r, chatId: asking.id }), /Error/);
+  assert.match(await callSearchChats({ query: ' ' }, { store, retrieval: r, chatId: asking.id, searchAs: ['chat'] }), /Error/);
 });
 
 test('a chat in a folder searches only the other chats in that folder', async () => {
@@ -339,14 +339,14 @@ test('a chat in a folder searches only the other chats in that folder', async ()
     store.chats.organize(asking.id, { folder: 'Work' }, ALL_USERS);
     store.chats.organize(money.id, { folder: 'Work' }, ALL_USERS);
     // "earnings" is in Finance (same folder); "sedan" only in Garage, outside it.
-    const inside = await callSearchChats({ query: 'earnings' }, { store, retrieval: r, chatId: asking.id });
+    const inside = await callSearchChats({ query: 'earnings' }, { store, retrieval: r, chatId: asking.id, searchAs: ['chat'] });
     assert.ok(inside.includes(`chat ${money.id}`), mode);
     assert.match(inside, /in folder "Work"/);
-    const outside = await callSearchChats({ query: 'sedan tyres' }, { store, retrieval: r, chatId: asking.id });
+    const outside = await callSearchChats({ query: 'sedan tyres' }, { store, retrieval: r, chatId: asking.id, searchAs: ['chat'] });
     assert.ok(!outside.includes(`chat ${cars.id}`), `${mode}: a chat outside the folder stays out`);
     // Out of the folder again, it searches everything.
     store.chats.organize(asking.id, { folder: null }, ALL_USERS);
-    assert.ok((await callSearchChats({ query: 'sedan tyres' }, { store, retrieval: r, chatId: asking.id })).includes(`chat ${cars.id}`), mode);
+    assert.ok((await callSearchChats({ query: 'sedan tyres' }, { store, retrieval: r, chatId: asking.id, searchAs: ['chat'] })).includes(`chat ${cars.id}`), mode);
   }
 });
 

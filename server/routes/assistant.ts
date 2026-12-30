@@ -2,15 +2,20 @@ import { json, readJson } from '../http.ts';
 import { FEATURE } from '../../shared/features.ts';
 import { isReaction, splitReplyNote, quoteOf, CORE_TOOLS, TINY_ID, type AssistantDef } from '../../shared/assistant.ts';
 import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
-import { ensureThread, updateAssistant } from '../assistant/assistant.ts';
+import { effectiveConfig, enabledEntries, findEntry, isClosed, thinkingView } from '../config/models.ts';
+import { modelsFor, roleSettingsFor } from '../access/policy.ts';
+import { COMMON_MODEL_KEYS } from '../../shared/settings.ts';
+import { assistantPrompt, ensureThread, updateAssistant } from '../assistant/assistant.ts';
+import { forgetOwnMemory } from '../assistant/memory.ts';
 import { checkDefinition, accessProblems, toFile } from '../assistant/definition.ts';
 import { ownerOf } from '../store/scope.ts';
+import { isBundled } from '../config/bundled.ts';
 import { audit } from '../audit.ts';
 import { actor } from '../access/auth_gate.ts';
 import type { Route, RouteDeps } from './types.ts';
 import type { SignedIn } from '../access/auth_gate.ts';
 import { CONFIG_OWNED, type Assistant } from '../store/assistants.ts';
-import type { AssistantsReply, AssistantListing, AssistantDetailReply, AssistantToolsReply } from '../../shared/api.ts';
+import type { AssistantDefaultsReply, AssistantModelView, AssistantsReply, AssistantListing, AssistantDetailReply, AssistantToolsReply } from '../../shared/api.ts';
 
 /**
  * Assistants (assistant/assistant.ts): listed like a messenger's
@@ -21,7 +26,7 @@ import type { AssistantsReply, AssistantListing, AssistantDetailReply, Assistant
  * Who may do what: anyone with chat makes and edits their own; a shared one
  * (everyone sees it) takes settings to make, edit or delete, as Tiny does.
  */
-export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub }: Pick<RouteDeps, 'store' | 'runs' | 'scheduler' | 'config' | 'toolsFor' | 'hub'>): Route[] {
+export function assistantRoutes({ store, runs, scheduler, config, modelFor, toolsFor, hub }: Pick<RouteDeps, 'store' | 'runs' | 'scheduler' | 'config' | 'modelFor' | 'toolsFor' | 'hub'>): Route[] {
   // Read per request: a Save in settings counts at once.
   const enabled = () => config().assistantEnabled !== false;
   const canShare = (auth: SignedIn) => auth.features.has(FEATURE.SETTINGS);
@@ -65,7 +70,41 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
       return json(res, 200, reply satisfies AssistantsReply);
     } },
 
-    // What an assistant may be given: the person's tools by server, and which servers keep data per person (memory).
+    // Preview the same defaults as turnSetup, without returning provider
+    // credentials, system prompts or entries outside the person's catalog.
+    { method: 'GET', path: /^\/api\/assistants\/editor\/defaults$/, feature: FEATURE.CHAT, handle: ({ res, auth, url }) => {
+      const cfg = config();
+      const id = url.searchParams.get('id');
+      const thread = id ? store.chats.findThread(id, auth.userId) : null;
+      const allowed = modelsFor(cfg, auth.role);
+      const permits = (key: string) => allowed === '*' || allowed.includes(key);
+      const view = (key: string): AssistantModelView => {
+        const entry = findEntry(cfg, key);
+        const role = roleSettingsFor(cfg, auth.role, entry?.id ?? key);
+        const active = effectiveConfig(cfg, key, role, cfg.assistantDefaults.modelSettings);
+        const values = Object.fromEntries(COMMON_MODEL_KEYS.filter(k => active[k] != null).map(k => [k, active[k]]));
+        const thinking = thinkingView(entry?.thinking);
+        const requested = cfg.assistantDefaults.modelSettings?.thinking;
+        const effort = requested && thinking ? (thinking.choices.includes(requested) ? requested : thinking.default) : undefined;
+        return {
+          id: entry?.id ?? key, name: entry?.label || entry?.id || key, thinking, values: { ...values, thinking: effort },
+          enforced: COMMON_MODEL_KEYS.filter(k => Object.hasOwn(role, k)),
+          toolApproval: cfg.toolApproval === 'all' ? 'all' : active.toolApproval
+        };
+      };
+      const fallback = cfg.assistantModel || modelFor(auth.user?.id, auth.role, thread);
+      const entry = findEntry(cfg, fallback);
+      const catalog = auth.features.has(FEATURE.MODEL_PICKER) ? enabledEntries(cfg).filter(e => permits(e.id)).map(e => view(e.id)) : [];
+      const inherited = permits(entry?.id ?? fallback) && (entry || !isClosed(cfg)) ? view(fallback) : null;
+      return json(res, 200, {
+        catalog, inherited, defaults: cfg.assistantDefaults,
+        replies: { replyPass: cfg.assistantReplyPass, noEmDashes: cfg.assistantNoEmDashes, screenshots: cfg.assistantScreenshots },
+        ...(id === TINY_ID && canShare(auth) ? { tinyPrompt: assistantPrompt(cfg) } : {}),
+        tinyTime: cfg.assistantCheckIn, ordinarySearch: cfg.chatSearchAssistants
+      } satisfies AssistantDefaultsReply);
+    } },
+
+    // What an assistant may be given: the person's tools by server, and which servers hold memory.
     { method: 'GET', path: /^\/api\/assistants\/tools$/, feature: FEATURE.CHAT, handle: ({ res, auth }) => {
       const h = hub();
       const servers = new Map<string, { name: string; description?: string }[]>();
@@ -77,7 +116,11 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
         else servers.set(server, [...(servers.get(server) ?? []), row]);
       }
       return json(res, 200, {
-        servers: [...servers].sort(([a], [b]) => a.localeCompare(b)).map(([name, tools]) => ({ name, perPerson: h.isBound(name), tools })),
+        servers: [...servers].sort(([a], [b]) => a.localeCompare(b)).map(([name, tools]) => ({
+          name, memory: h.isMemory(name),
+          // A server marked as no memory, or the bundled search, may keep its data apart too, but that is no memory.
+          ownMemory: h.keepsApart(name) && (h.isMemory(name) || (h.servers[name]?.memory === undefined && !isBundled(h.servers[name]!))), tools
+        })),
         // The harness's own are always there, so they are not a choice.
         builtins: builtins.filter((b) => !(CORE_TOOLS as readonly string[]).includes(b.name))
       } satisfies AssistantToolsReply);
@@ -130,7 +173,8 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
       return json(res, 200, detail(saved, auth) satisfies AssistantDetailReply);
     } },
 
-    { method: 'DELETE', path: /^\/api\/assistants\/([\w.-]+)$/, feature: FEATURE.CHAT, handle: ({ res, auth, params: [id] }) => {
+    // ?memories=delete also deletes what it remembered on its own, for everyone who has a thread with it.
+    { method: 'DELETE', path: /^\/api\/assistants\/([\w.-]+)$/, feature: FEATURE.CHAT, handle: async ({ res, url, auth, params: [id] }) => {
       const a = store.assistants.get(id, auth.userId);
       if (!a) return json(res, 404, { error: 'no such assistant' });
       if (fromConfig(a)) return json(res, 409, inFile);
@@ -138,6 +182,15 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
       if (!editable(a, auth)) return json(res, 403, { error: 'not yours to delete' });
       const thread = store.chats.findThread(a.id, auth.userId);
       if (thread && runs.isRunning(thread.id)) return json(res, 409, { error: 'a reply is still being written: stop it first' });
+      const forget = url.searchParams.get('memories') === 'delete';
+      if (forget) {
+        const threads = store.chats.threadsWith(a.id);
+        if (threads.some((t) => runs.isRunning(t.id))) return json(res, 409, { error: 'a reply is still being written: stop it first' });
+        // First, and the assistant only after: a failure leaves it there to try again.
+        try { for (const owner of new Set([ownerOf(auth.userId), ...threads.map((t) => t.user_id)])) await forgetOwnMemory(hub(), owner, a.id); }
+        catch (err) { return json(res, 502, { error: `Its memories could not all be deleted (${(err as Error).message}), so it was kept. Try again, or keep its memories.` }); }
+        audit('assistant.forget', { by: actor(auth), id: a.id });
+      }
       store.assistants.delete(a.id);
       if (a.shared) audit('assistant.delete', { by: actor(auth), id: a.id, name: a.def.name });
       scheduler.arm();

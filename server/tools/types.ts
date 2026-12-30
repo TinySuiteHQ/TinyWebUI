@@ -4,6 +4,7 @@
  * the result text. server.js registers the pair on the hub (registerLocal in
  * mcp.js), handing each handler the call's context plus what it depends on.
  */
+import type { SearchAs } from '../../shared/assistant.ts';
 import type { ToolDef } from '../harness/types.ts';
 import type { Store } from '../store/index.ts';
 
@@ -39,6 +40,11 @@ export interface ToolContext {
    * other assistants. Absent or null: the person's own identity.
    */
   persona?: string | null;
+  /**
+   * The kinds of the person's other conversations this turn may read
+   * (assistant/chat_access.ts). Absent or empty: none.
+   */
+  searchAs?: readonly SearchAs[];
   /**
    * A picture a tool made for the person (an MCP image whose audience names
    * the user, such as a browser screenshot): shown on the page, never put in

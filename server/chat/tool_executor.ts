@@ -8,6 +8,7 @@ import type { McpHub } from '../mcp.ts';
 import type { AskOutcome, AskRequest, ToolArgs, UserImage } from '../tools/types.ts';
 import { digest } from './compact.ts';
 import { EVENT } from '../../shared/events.ts';
+import type { SearchAs } from '../../shared/assistant.ts';
 import { declinedResult } from '../../shared/declined.ts';
 
 /** What a tool hook is handed (see the lifecycle hooks in harness/agent.js). */
@@ -52,11 +53,13 @@ function stableKey(value: unknown): string {
  * stubbing. State that spans the turn (seen calls, "always allow") lives in
  * the closure, so one executor serves exactly one turn.
  */
-export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered = null, policy = null, workspaceAll = cfg.toolApproval === 'all', roleApproval, screenshots = false, persona = null, emit, unattended, approve, askUser, footer: roundFooter, hooks, signal }: {
+export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered = null, policy = null, workspaceAll = cfg.toolApproval === 'all', roleApproval, screenshots = false, persona = null, searchAs = [], emit, unattended, approve, askUser, footer: roundFooter, hooks, signal }: {
   // Pictures tools make for the person (browser screenshots) stream to the page: the assistant chat's, when on.
   screenshots?: boolean;
   // An assistant with memory of its own: per-person servers see it as this identity, not the person's (McpHub.clientFor).
   persona?: string | null;
+  // Which of the person's other conversations its tools may read (assistant/chat_access.ts).
+  searchAs?: readonly SearchAs[];
   cfg: Config; chatId: string; userId?: string | null; store: Store; hub: McpHub; emit: Emit; unattended: boolean;
   // The names of the tools this turn offered the model; a call to any other is refused (null: all).
   offered?: string[] | null;
@@ -66,7 +69,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
   approve: Approve | null; askUser: ((request: AskRequest) => Promise<AskOutcome>) | null;
   footer: (round: number) => string; hooks: Hooks; signal?: AbortSignal;
 }) {
-  const toolCtx = { store, chatId, userId, persona, budget: cfg.expandCharBudget || 8000, unattended, askUser: unattended ? null : askUser };
+  const toolCtx = { store, chatId, userId, persona, searchAs, budget: cfg.expandCharBudget || 8000, unattended, askUser: unattended ? null : askUser };
   // Same tool name + same args, seen earlier in this turn, on a tool that has
   // declared its result depends only on its arguments: re-running it only burns
   // a round. Tracked by round so the model can be told exactly when it already

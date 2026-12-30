@@ -9,6 +9,7 @@ import { parseOutputNotes, renameOutputNotes } from '../../shared/output_note.ts
 import type { DocumentStore, PassageSettings } from './documents.ts';
 import { attachmentNote, splitAttachmentNotes } from '../../shared/attachment_note.ts';
 import { parseColumn } from './wire.ts';
+import { SEARCH_AS, type SearchAs } from '../../shared/assistant.ts';
 import { hasToolPrefs, noToolPrefs, readToolPrefs, type ToolPrefs } from '../../shared/tool_prefs.ts';
 
 const prefsColumn = (prefs: ToolPrefs | null | undefined) => (hasToolPrefs(prefs) ? JSON.stringify(prefs) : null);
@@ -39,9 +40,11 @@ export interface ChatRow {
   model: string | null;
   /** The tools it leaves out (ToolPrefs), or NULL for none; read with toolPrefs(). */
   tool_prefs_json: string | null;
+  /** Who may find it with search_chats (SEARCH_AS); a live thread's follows its assistant's definition. */
+  search_as: SearchAs;
 }
 
-export type ChatListing = Pick<ChatRow, 'id' | 'title' | 'updated_at' | 'epoch' | 'boundary_seq' | 'folder' | 'parent_id' | 'fork_seq' | 'pinned_at'>;
+export type ChatListing = Pick<ChatRow, 'id' | 'title' | 'updated_at' | 'epoch' | 'boundary_seq' | 'folder' | 'parent_id' | 'fork_seq' | 'pinned_at' | 'search_as'>;
 export type ChatPatch = Partial<Pick<ChatRow, 'title' | 'epoch' | 'boundary_seq' | 'window_seq' | 'checkpoint_json'>>;
 
 export type TaskStatus = 'pending' | 'in_progress' | 'completed';
@@ -69,6 +72,7 @@ export interface RestoredChat {
   pinnedAt: number | null;
   /** A thread: the assistant it is with (kind 'assistant'), or null for an ordinary chat. */
   assistantId?: string | null;
+  searchAs: SearchAs;
   /** The model it runs on, as the file had it; modelFor checks it before use. */
   model?: string | null;
   toolPrefs?: ToolPrefs | null;
@@ -198,10 +202,10 @@ export class ChatStore {
     const owner = ownerOf(userId);
     this.db.exec('BEGIN');
     try {
-      this.db.prepare(`INSERT INTO chats (id, title, created_at, updated_at, user_id, folder, tags_json, parent_id, fork_seq, epoch, window_seq, checkpoint_json, pinned_at, kind, assistant_id, model, tool_prefs_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(chat.id, chat.title, chat.createdAt, chat.updatedAt, owner, chat.folder, chat.tagsJson,
+      this.db.prepare(`INSERT INTO chats (id, title, created_at, updated_at, user_id, folder, tags_json, parent_id, fork_seq, epoch, window_seq, checkpoint_json, pinned_at, kind, assistant_id, model, tool_prefs_json, search_as)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(chat.id, chat.title, chat.createdAt, chat.updatedAt, owner, chat.folder, chat.tagsJson,
         chat.parentId, chat.forkSeq, chat.epoch, chat.windowSeq, chat.checkpointJson, chat.pinnedAt, chat.assistantId ? 'assistant' : null, chat.assistantId ?? null,
-        chat.model ?? null, prefsColumn(chat.toolPrefs));
+        chat.model ?? null, prefsColumn(chat.toolPrefs), chat.searchAs);
       for (const o of chat.outputs ?? []) this.outputs.restore(chat.id, o);
       for (const m of chat.messages) {
         const artifactId = m.artifact ? this.messages.restoreArtifact(chat.id, m.artifact, owner) : null;
@@ -230,7 +234,7 @@ export class ChatStore {
     const s = scope(userId);
     return this.db.prepare(
       // Pinned first, so an old pinned chat is never cut off by the limit.
-      `SELECT id, title, updated_at, epoch, boundary_seq, folder, parent_id, fork_seq, pinned_at FROM chats
+      `SELECT id, title, updated_at, epoch, boundary_seq, folder, parent_id, fork_seq, pinned_at, search_as FROM chats
        WHERE ${s.sql} AND kind IS NULL ORDER BY pinned_at IS NULL, updated_at DESC LIMIT ?`
     ).all(...s.params, limit) as unknown as ChatListing[];
   }
@@ -245,13 +249,13 @@ export class ChatStore {
     return (this.db.prepare(`SELECT * FROM chats WHERE assistant_id = ? AND ${s.sql}`).get(assistantId, ...s.params) as ChatRow | undefined) ?? null;
   }
 
-  threadFor(assistantId: string, title: string, userId: Scope): { chat: ChatRow; created: boolean } {
+  threadFor(assistantId: string, title: string, userId: Scope, searchAs: SearchAs = SEARCH_AS.NONE): { chat: ChatRow; created: boolean } {
     const found = this.findThread(assistantId, userId);
     if (found) return { chat: found, created: false };
     const id = randomUUID();
     const now = Date.now();
-    const made = this.db.prepare(`INSERT OR IGNORE INTO chats (id, title, created_at, updated_at, user_id, kind, assistant_id) VALUES (?, ?, ?, ?, ?, 'assistant', ?)`)
-      .run(id, title, now, now, ownerOf(userId), assistantId).changes > 0;
+    const made = this.db.prepare(`INSERT OR IGNORE INTO chats (id, title, created_at, updated_at, user_id, kind, assistant_id, search_as) VALUES (?, ?, ?, ?, ?, 'assistant', ?, ?)`)
+      .run(id, title, now, now, ownerOf(userId), assistantId, searchAs).changes > 0;
     if (!made) return { chat: this.findThread(assistantId, userId)!, created: false };
     return { chat: this.byId(id)!, created: true };
   }
@@ -262,9 +266,41 @@ export class ChatStore {
   }
 
   /**
-   * An assistant is going: its threads become ordinary chats, and the
-   * check-ins that posted into them go, since they were the assistant's.
+   * Every thread with an assistant can be found as its definition now says.
+   * Closing them closes the forks taken while they were open too; opening them
+   * leaves forks as they are, since each may have been closed on its own.
    */
+  setThreadsSearchAs(assistantId: string, searchAs: SearchAs): void {
+    if (searchAs === SEARCH_AS.NONE) {
+      this.db.prepare(`
+        WITH RECURSIVE branch(id) AS (
+          SELECT id FROM chats WHERE assistant_id = ?
+          UNION SELECT c.id FROM chats c JOIN branch b ON c.parent_id = b.id
+        )
+        UPDATE chats SET search_as = ? WHERE search_as = ? AND assistant_id IS NULL AND id IN (SELECT id FROM branch)`)
+        .run(assistantId, SEARCH_AS.NONE, SEARCH_AS.ASSISTANT);
+    }
+    this.db.prepare('UPDATE chats SET search_as = ? WHERE assistant_id = ?').run(searchAs, assistantId);
+  }
+
+  /** Whether other chats may find one that is not a live thread (whose assistant decides). False when it is one, or not theirs. */
+  setSearchable(id: string, on: boolean, userId: Scope): boolean {
+    const s = scope(userId);
+    return this.db.prepare(`UPDATE chats SET search_as = ? WHERE id = ? AND assistant_id IS NULL AND ${s.sql}`)
+      .run(on ? SEARCH_AS.CHAT : SEARCH_AS.NONE, id, ...s.params).changes > 0;
+  }
+
+  /**
+   * An assistant is going: its threads become ordinary chats, and the
+   * check-ins that posted into them go, since they were the assistant's. Who
+   * may find them stays as it was: a private conversation does not open up
+   * because its assistant went.
+   */
+  /** Unscoped: everyone's threads with one assistant, for deleting it. */
+  threadsWith(assistantId: string): { id: string; user_id: string | null }[] {
+    return this.db.prepare('SELECT id, user_id FROM chats WHERE assistant_id = ?').all(assistantId) as { id: string; user_id: string | null }[];
+  }
+
   releaseThreads(assistantId: string): void {
     const ids = this.db.prepare('SELECT id FROM chats WHERE assistant_id = ?').all(assistantId) as { id: string }[];
     for (const { id } of ids) this.automations.deleteForChat(id, { source: AUTOMATION_SOURCE.ASSISTANT });
@@ -649,7 +685,7 @@ export class ChatStore {
     this.db.exec('BEGIN');
     try {
       this.create({ id, title: `${src.title} (branch)` }, userId);
-      this.db.prepare('UPDATE chats SET parent_id = ?, fork_seq = ?, folder = ?, model = ?, tool_prefs_json = ? WHERE id = ?').run(chatId, throughSeq, src.folder, src.model, src.tool_prefs_json, id);
+      this.db.prepare('UPDATE chats SET parent_id = ?, fork_seq = ?, folder = ?, model = ?, tool_prefs_json = ?, search_as = ? WHERE id = ?').run(chatId, throughSeq, src.folder, src.model, src.tool_prefs_json, src.search_as, id);
       // The files the model made go with their answers, as the fork's own: the
       // notes that name them are rewritten to the copies, so the fork's cards
       // outlive the original.

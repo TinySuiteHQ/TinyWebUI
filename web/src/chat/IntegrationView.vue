@@ -8,11 +8,11 @@
  * Everything here is plain data drawn as text. A server never supplies markup
  * or script, only values, so a hostile one can at worst show odd text.
  */
-import { useConfirmation } from '../../stores/confirmation.ts';
+import { useConfirmation } from '../stores/confirmation.ts';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import Icon from '../../ui/Icon.vue';
-import { api } from '../../core/api.ts';
-import type { ActionInput, ActionReply, DetailData, ViewAction, ViewData, ViewInfo, ViewRow } from '../../../../shared/api.ts';
+import Icon from '../ui/Icon.vue';
+import { api } from '../core/api.ts';
+import type { ActionInput, ActionReply, DetailData, ViewAction, ViewData, ViewInfo, ViewRow } from '../../../shared/api.ts';
 
 const props = defineProps<{ view: ViewInfo, base: string }>();
 

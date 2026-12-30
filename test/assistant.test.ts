@@ -16,7 +16,7 @@ import { sourcesOf, siteOf } from '../web/src/model/sources.ts';
 import { moodOf } from '../web/src/model/tiny_mood.ts';
 import { dayKey, dayLabel } from '../web/src/core/when.ts';
 import { noEmDash, emDashFilter } from '../server/assistant/assistant.ts';
-import { ensureThread, assistantApproval, callReact, needsReply, DAILY_PROMPT, replyInstruction } from '../server/assistant/assistant.ts';
+import { ensureThread, callReact, needsReply, DAILY_PROMPT, replyInstruction } from '../server/assistant/assistant.ts';
 import { replyNote, splitReplyNote, quoteOf, isNothingToday, NOTHING_TODAY } from '../shared/assistant.ts';
 import { EVENT } from '../shared/events.ts';
 import { createModel, applyEvent, replay, finishTurn, type StoredMessage } from '../web/src/model/turn_model.ts';
@@ -71,19 +71,6 @@ test('the first assistant gets a daily check-in at 09:00 in the person\'s timezo
   const none = new Store(':memory:');
   ensureThread(none, tiny, null, { automations: false });
   assert.equal(none.automations.list(null).length, 0);
-});
-
-test('the assistant browses on its own and asks before it types', () => {
-  assert.equal(assistantApproval('tinysearch__search', {}), 'auto');
-  assert.equal(assistantApproval('web__scrape_urls', {}), 'auto', 'whatever the server is called');
-  assert.equal(assistantApproval('tinysearch__browser_navigate', { url: 'https://x' }), 'auto');
-  for (const action of ['look', 'click', 'hover', 'scroll', 'back', 'forward', 'wait_for', 'tabs', 'close']) {
-    assert.equal(assistantApproval('tinysearch__browser_act', { action }), 'auto', action);
-  }
-  assert.equal(assistantApproval('tinysearch__browser_act', { action: 'type', text: 'hi', submit: true }), 'ask');
-  for (const action of ['select', 'press']) assert.equal(assistantApproval('tinysearch__browser_act', { action }), 'ask', action);
-  assert.equal(assistantApproval('tinysearch__browser_act', {}), 'ask', 'an unknown action asks');
-  assert.equal(assistantApproval('mail__send', {}), null, 'anything else: the deployment decides');
 });
 
 test('react puts a reaction on the person\'s latest message', () => {
@@ -197,7 +184,7 @@ function provider() {
 const call = (id: string, name: string, args: unknown) => ({ tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] });
 const lastIsTool = (body: any) => body.messages.at(-1).role === 'tool';
 
-test('end to end: an assistant turn works, reacts, then texts back; typing waits; a quiet check-in stays quiet', async () => {
+test('end to end: an assistant turn works, reacts, then texts back; approvals follow the workspace; a quiet check-in stays quiet', async () => {
   const browser = await startMcpHttpServer({
     setup(server, { calls }) {
       server.registerTool('browser_act', { description: 'Act on the page.', inputSchema: { action: z.string(), target: z.string().optional(), text: z.string().optional() } },
@@ -215,8 +202,7 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
   const srv = await start({
     port: 0, host: '127.0.0.1', configFile: false, dbPath: join(dir, 'chats.db'),
     mcpServers: { tinysearch: { url: browser.url } },
-    // 'off' everywhere else: the assistant's own rule is what makes typing ask.
-    config: { authMode: 'local', baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'k', model: 'm', autoTitle: false, toolApproval: 'off' }
+    config: { authMode: 'local', baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'k', model: 'm', autoTitle: false }
   });
   const base = `http://127.0.0.1:${srv.address().port}`;
   const json = async (method: string, path: string, body?: unknown) => {
@@ -249,6 +235,8 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
   try {
     const tinyOf = async () => (await json('GET', '/api/assistants')).data.assistants.find((a: any) => a.id === 'tiny');
     assert.equal((await tinyOf()).chatId, null, 'looking does not make one');
+    // Set here, not above: a setting given at start is locked.
+    assert.equal((await json('POST', '/api/config', { toolApproval: 'off' })).status, 200);
     const made = await json('POST', '/api/assistants/tiny/thread', { timezone: 'Europe/Vienna' });
     const chatId = made.data.chatId;
     assert.ok(chatId);
@@ -264,7 +252,7 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
     });
     fake.requests.length = 0;
     const events = await turn(chatId, 'any news on the camera?');
-    assert.ok(!events.some((e) => e.type === 'approval'), 'clicking runs without asking');
+    assert.ok(!events.some((e) => e.type === 'approval'), 'approvals are off in the workspace, so nothing asks');
     assert.deepEqual(events.filter((e) => e.type === 'screenshot').map((e) => [e.id, e.mime, e.data]), [['c1', 'image/jpeg', 'AAAA']], 'the page is pictured for the person');
     assert.equal(events.find((e) => e.type === 'tool_result' && e.id === 'c1').result, 'did click', 'and the model gets text alone, no image note');
     assert.deepEqual(browser.calls.map((c: any) => c.tool), ['browser_act:click']);
@@ -283,7 +271,8 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
     assert.equal(opened.messages.at(-1).content, 'It ships Friday 🎉');
     assert.deepEqual(opened.messages[0].reactions, { assistant: '🔥' });
 
-    // 2. Typing into a page asks the person, even with approvals off elsewhere; a reply carries its note.
+    // 2. Tiny follows the workspace's rule: a tool not declared read-only asks once it says so. A reply carries its note.
+    assert.equal((await json('POST', '/api/config', { toolApproval: 'writes' })).status, 200);
     fake.setScript((body) => (lastIsTool(body) ? { content: 'Done.' } : call('c3', 'tinysearch__browser_act', { action: 'type', target: 'e2', text: 'me@x' })));
     const asked: string[] = [];
     await turn(chatId, 'sign me up', { replyTo: { seq: 0, to: 'assistant' } }, async (ev) => {
@@ -294,6 +283,8 @@ test('end to end: an assistant turn works, reacts, then texts back; typing waits
     const sent = fake.requests.at(-1).messages.findLast((m: any) => m.role === 'user').content;
     assert.equal(fake.requests.at(-1).messages.at(-1).role, 'tool', '"Done." already reads as a message: no second pass to say it again');
     assert.match(sent, /^\[Reply to your \(the assistant's\) message #0: "It ships Friday 🎉"\]\n\nsign me up$/);
+
+    assert.equal((await json('POST', '/api/config', { toolApproval: 'off' })).status, 200);
 
     // 3. The person reacts to an answer.
     assert.equal((await json('POST', `/api/chats/${chatId}/reactions`, { seq: 0, emoji: '❤️' })).status, 200);

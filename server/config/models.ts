@@ -17,8 +17,9 @@
  * policy.js.
  */
 import type { CacheMode, ExtraBody, ReasoningReplay, ThinkingLevel, ThinkingSend } from '../harness/types.ts';
+import type { AssistantModelSettings } from '../../shared/assistant.ts';
 import type { RoleSettings } from '../access/policy.ts';
-import { REASONING_REPLAYS, THINKING_CHOICES as SHARED_THINKING_CHOICES, THINKING_LEVELS, THINKING_SENDS, THINKING_WORD, type CacheTtl, type ThinkingChoice } from '../../shared/settings.ts';
+import { COMMON_MODEL_KEYS, REASONING_REPLAYS, THINKING_CHOICES as SHARED_THINKING_CHOICES, THINKING_LEVELS, THINKING_SENDS, THINKING_WORD, type CacheTtl, type ThinkingChoice } from '../../shared/settings.ts';
 
 
 /**
@@ -86,7 +87,7 @@ export interface Connector { id: string; label?: string; baseUrl: string; apiKey
 export interface CatalogConfig { model: string; models: ModelEntry[]; connectors: Connector[] }
 
 /** Per-model settings that replace the global value for that model's turns. */
-export const MODEL_OVERRIDES: (keyof ModelEntry & string)[] = ['systemPrompt', 'temperature', 'maxTokens', 'maxToolRounds', 'cacheMode', 'cacheTtl', 'extraBody', 'reasoningReplay'];
+export const MODEL_OVERRIDES: (keyof ModelEntry & string)[] = ['systemPrompt', ...COMMON_MODEL_KEYS, 'extraBody'];
 
 /** Values of `reasoningReplay`; see reasoningReplay in harness/provider.ts. */
 export const REASONING_REPLAY: ReasoningReplay[] = [...REASONING_REPLAYS];
@@ -232,15 +233,19 @@ const ROLE_OVERRIDES = ['systemPrompt', 'temperature', 'maxTokens', 'maxToolRoun
 
 /**
  * The config one turn runs with: the entry's overrides over the global
- * settings and its provider id as `model`, then the person's role's settings
- * over both. extraBody merges, so an entry can add a reasoning knob without
+ * settings and its provider id as `model`, then assistant overrides, then
+ * the person's role settings. extraBody merges, so an entry can add a reasoning knob without
  * restating the gateway's routing.
  */
-export function effectiveConfig<C extends CatalogConfig & { baseUrl: string; apiKey: string; extraBody: ExtraBody }>(cfg: C, key?: string | null, role: RoleSettings = {}): C {
+export function effectiveConfig<C extends CatalogConfig & { baseUrl: string; apiKey: string; extraBody: ExtraBody }>(cfg: C, key?: string | null, role: RoleSettings = {}, assistant?: AssistantModelSettings): C {
   const out = entryConfig(cfg, key);
   const set = ROLE_OVERRIDES.filter((k) => role[k] !== undefined);
-  if (!set.length) return out;
+  if (!set.length && !assistant) return out;
   const withRole = { ...out };
+  // Only these fields can come from an assistant. Role settings still win.
+  if (assistant) for (const k of COMMON_MODEL_KEYS) {
+    if (assistant[k] !== undefined) (withRole as Record<string, unknown>)[k] = assistant[k];
+  }
   for (const k of set) (withRole as Record<string, unknown>)[k] = role[k];
   return withRole;
 }

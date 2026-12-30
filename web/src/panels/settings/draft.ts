@@ -5,27 +5,17 @@
  * /api/config, turned back into a config patch on save. Keys are write-only:
  * a blank key field means "keep it".
  */
+import type { AssistantWorkspaceDefaults } from '../../../../shared/assistant.ts';
 import { newId } from '../../core/id.ts';
 import * as SETTING from '../../../../shared/settings.ts';
+import { CACHE_MODES, CACHE_TTLS, REASONING_REPLAY, MODEL_NUMBER_FIELDS, MODEL_SELECT_FIELDS, options } from '../../chat/composer/model_options.ts';
 import { LEVEL_NAMES } from '../../chat/composer/levels.ts';
 import type { ConfigReply, ConnectorView, ModelEntryView } from '../../../../shared/api.ts';
 
 /** What a Save posts to /api/config: the keys that change, each as the server checks it. */
 export type ConfigPatch = Record<string, unknown>;
 
-// The values come from shared/settings.ts, which the server validates
-// against; a label is required for each (Record<T, string>), so a value added
-// there does not compile here until it reads as something.
-const options = <T extends string>(values: readonly T[], labels: Record<T, string>): [string, string][] =>
-  values.map((v) => [v, labels[v]]);
-
-export const CACHE_MODES = options(SETTING.CACHE_MODES, {
-  auto: 'Automatic', implicit: 'Stable prefix only', explicit: 'Anthropic cache_control', rolling: 'OpenRouter automatic', off: 'Off'
-});
-export const CACHE_TTLS = options(SETTING.CACHE_TTLS, { '5m': '5 minutes', '1h': '1 hour' });
-export const REASONING_REPLAY = options(SETTING.REASONING_REPLAYS, {
-  auto: 'Automatic', omit: 'Never', reasoning_content: 'reasoning_content', reasoning_details: 'reasoning_details'
-});
+export { CACHE_MODES, CACHE_TTLS, REASONING_REPLAY };
 export const LEVELS = options(SETTING.THINKING_CHOICES, LEVEL_NAMES);
 export const TOOL_APPROVALS = options(SETTING.TOOL_APPROVALS, { writes: 'MCP tools that write', all: 'Every MCP tool call', off: 'Never ask' });
 // How the level reaches the provider; 'auto' guesses from the endpoint (thinkingStyle in harness/provider.ts).
@@ -41,15 +31,10 @@ export const SENDS = options(SETTING.THINKING_SENDS, {
  * The settings a model may override. Each inherits the global value of the
  * same key (on "Model defaults") while blank.
  */
-export type OverrideSpec = { key: 'systemPrompt' | 'temperature' | 'maxTokens' | 'maxToolRounds' | 'cacheMode' | 'cacheTtl' | 'reasoningReplay' | 'extraBody', section: string, label: string, type: 'textarea' | 'number' | 'select' | 'json', note?: string, attrs?: Record<string, number>, options?: [string, string][] };
+export type OverrideSpec = { key: 'systemPrompt' | SETTING.CommonModelKey | 'extraBody', section: string, label: string, type: 'textarea' | 'number' | 'select' | 'json', note?: string, attrs?: Record<string, number | string>, options?: [string, string][] };
 export const OVERRIDES: OverrideSpec[] = [
   { key: 'systemPrompt', section: 'Prompt', label: 'System prompt', type: 'textarea', note: 'Replaces the default prompt for this model.' },
-  { key: 'temperature', section: 'Sampling', label: 'Temperature', type: 'number', attrs: { step: 0.1, min: 0, max: 2 } },
-  { key: 'maxTokens', section: 'Sampling', label: 'Max output tokens', type: 'number', attrs: { min: 1 } },
-  { key: 'maxToolRounds', section: 'Tools', label: 'Max tool turns', type: 'number', attrs: { min: 1, max: 50 }, note: 'Tool calls allowed per reply.' },
-  { key: 'cacheMode', section: 'Caching', label: 'Cache style', type: 'select', options: CACHE_MODES },
-  { key: 'cacheTtl', section: 'Caching', label: 'Prompt cache lifetime', type: 'select', options: CACHE_TTLS },
-  { key: 'reasoningReplay', section: 'Advanced', label: 'Replay past reasoning', type: 'select', options: REASONING_REPLAY },
+  ...MODEL_NUMBER_FIELDS, ...MODEL_SELECT_FIELDS,
   { key: 'extraBody', section: 'Advanced', label: 'Extra request body (JSON)', type: 'json', note: 'Merged over the default body.' }
 ];
 export const SECTIONS = ['Prompt', 'Sampling', 'Tools', 'Caching', 'Advanced'];
@@ -75,6 +60,7 @@ export type Form = Record<string, string>;
 
 export type Draft = {
   form: Form,
+  assistantDefaults: AssistantWorkspaceDefaults,
   connectors: ConnectorDraft[],
   models: ModelDraft[],
   /** Whether the top-level endpoint serves anything (set in code or the environment). */
@@ -144,10 +130,12 @@ export function fromConfig(cfg: ConfigReply): Draft {
     assistantReplyPass: String(cfg.assistantReplyPass !== false),
     assistantNoEmDashes: String(cfg.assistantNoEmDashes !== false),
     assistantScreenshots: String(cfg.assistantScreenshots !== false),
-    assistantCheckIn: str(cfg.assistantCheckIn, '09:00')
+    assistantCheckIn: str(cfg.assistantCheckIn, '09:00'),
+    chatSearchAssistants: String(cfg.chatSearchAssistants === true)
   };
   return {
     form,
+    assistantDefaults: { ...cfg.assistantDefaults },
     connectors: (cfg.connectors || []).map(connectorDraft),
     models: (cfg.models || []).map(modelDraft),
     defaultEndpoint: Boolean(cfg.usesDefaultEndpoint),
@@ -270,6 +258,7 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
       reasoningReplay: f.reasoningReplay,
       extraBody: (f.extraBody || '').trim() ? JSON.parse(f.extraBody || "{}") : {},
       // Tiny assistant (panels/tiny): the workspace's, so an admin's like the catalog.
+      assistantDefaults: d.assistantDefaults,
       assistantEnabled: f.assistantEnabled === 'true',
       assistantModel: (f.assistantModel || '').trim(),
       // Kept as typed, like systemPrompt; only blank means the built-in.
@@ -278,6 +267,7 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
       assistantNoEmDashes: f.assistantNoEmDashes === 'true',
       assistantScreenshots: f.assistantScreenshots === 'true',
       assistantCheckIn: (f.assistantCheckIn || '').trim(),
+      chatSearchAssistants: f.chatSearchAssistants === 'true',
       ...catalog
     });
   }

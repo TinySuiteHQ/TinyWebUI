@@ -79,3 +79,28 @@ export type ThinkingLevel = typeof THINKING_LEVELS[number];
 export type ThinkingChoice = typeof THINKING_CHOICES[number];
 export type ThinkingSend = typeof THINKING_SENDS[number];
 export type ToolApproval = typeof TOOL_APPROVALS[number];
+
+// These overrides belong to both model editors. Reasoning effort is resolved
+// separately against the levels offered by the active catalog entry.
+export const MODEL_NUMBERS = {
+  temperature: { type: 'number', minimum: 0, maximum: 2 },
+  maxTokens: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+  maxToolRounds: { type: 'integer', minimum: 1, maximum: 50 }
+} as const;
+export const MODEL_SELECTS = {
+  cacheMode: { enum: CACHE_MODES },
+  cacheTtl: { enum: CACHE_TTLS },
+  reasoningReplay: { enum: REASONING_REPLAYS }
+} as const;
+export const ASSISTANT_MODEL_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: { ...MODEL_NUMBERS, thinking: { enum: THINKING_CHOICES }, ...MODEL_SELECTS }
+} as const;
+
+type ModelRules = typeof ASSISTANT_MODEL_SCHEMA.properties;
+export type AssistantModelSettings = {
+  [K in keyof ModelRules]?: ModelRules[K] extends { enum: readonly (infer V)[] } ? V : number
+};
+export type CommonModelKey = keyof typeof MODEL_NUMBERS | keyof typeof MODEL_SELECTS;
+// The object is built only from the two fixed lists above.
+export const COMMON_MODEL_KEYS = Object.keys({ ...MODEL_NUMBERS, ...MODEL_SELECTS }) as CommonModelKey[];

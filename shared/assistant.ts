@@ -7,6 +7,9 @@
  * two cannot drift.
  */
 
+import type { AssistantModelSettings } from './settings.ts';
+export type { AssistantModelSettings };
+
 /** chats.kind of a person's thread with an assistant (one per assistant per person). */
 export const ASSISTANT_KIND = 'assistant';
 
@@ -14,12 +17,15 @@ export const ASSISTANT_KIND = 'assistant';
 export const ASSISTANT_NAME = 'Tiny';
 export const TINY_ID = 'tiny';
 
-/** The face an assistant shows: the Tiny bunny, an emoji or a small picture, on a colour from the palette. */
+/** The face an assistant shows: the Tiny bunny, an emoji or a small picture, on a colour from the palette or one of the person's own. */
 export const AVATAR_KINDS = ['tiny', 'emoji', 'image'] as const;
 export type AvatarKind = typeof AVATAR_KINDS[number];
 /** Named, not hex: each is a CSS token (--persona-<name>), so a theme can retune them. */
 export const AVATAR_COLORS = ['slate', 'blue', 'teal', 'green', 'amber', 'orange', 'rose', 'violet'] as const;
-export type AvatarColor = typeof AVATAR_COLORS[number];
+/** A colour of the person's own, as a colour input gives it. Kept as it is under every theme. */
+export type CustomColor = `#${string}`;
+export const isCustomColor = (v: unknown): v is CustomColor => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+export type AvatarColor = typeof AVATAR_COLORS[number] | CustomColor;
 export interface AssistantAvatar {
   kind: AvatarKind;
   color?: AvatarColor;
@@ -31,22 +37,44 @@ export interface AssistantAvatar {
 
 /**
  * Which of an assistant's tool calls wait for the person, over the workspace's rule:
- *  - browse      reading and browsing run, typing, choosing or pressing keys in a page asks; the rest as the workspace says (Tiny's)
  *  - ask-writes  anything not declared read-only asks
  *  - ask-all     every tool call asks
  *  - workspace   the workspace's own rule, unchanged
  *  - never       nothing asks (only someone who may change the workspace can choose it)
  */
-export const APPROVAL_PRESETS = ['browse', 'ask-writes', 'ask-all', 'workspace', 'never'] as const;
+export const APPROVAL_PRESETS = ['ask-writes', 'ask-all', 'workspace', 'never'] as const;
 export type ApprovalPreset = typeof APPROVAL_PRESETS[number];
+/** A preset that is gone: it knew one search server's tools by name. Definitions saved or exported with it follow the workspace. */
+export const RETIRED_APPROVAL = 'browse';
 
 /**
  * shared: the assistant knows what the person's other assistants know (one
  * identity on per-person servers such as TinyContext's memory). own: it
- * connects to them as an identity of its own, so it remembers apart.
+ * connects to them as an identity of its own, so it remembers apart. none: it
+ * is not offered the memory servers' tools at all.
  */
-export const MEMORY_MODES = ['shared', 'own'] as const;
+export const MEMORY_MODES = ['shared', 'own', 'none'] as const;
 export type MemoryMode = typeof MEMORY_MODES[number];
+
+/**
+ * chats.search_as: who may find a conversation with search_chats (or read what
+ * its automations wrote). chat: whoever may search ordinary chats; assistant:
+ * whoever may search assistants' conversations; none: nobody. It limits
+ * models; the person's own search in the sidebar finds everything.
+ */
+export const SEARCH_AS = { CHAT: 'chat', ASSISTANT: 'assistant', NONE: 'none' } as const;
+export type SearchAs = typeof SEARCH_AS[keyof typeof SEARCH_AS];
+
+/** What an assistant may look for in the person's other conversations. */
+export interface ChatSearch {
+  /** Their ordinary chats. */
+  chats: boolean;
+  /** Their conversations with other assistants, where those allow it (searchable). */
+  assistants: boolean;
+}
+export const DEFAULT_CHAT_SEARCH: ChatSearch = { chats: true, assistants: false };
+/** How a thread with an assistant can be found, from its definition. */
+export const threadSearchAs = (def: { searchable?: boolean }): SearchAs => (def.searchable === true ? SEARCH_AS.ASSISTANT : SEARCH_AS.NONE);
 
 /**
  * An assistant, as it is stored, sent and written to a file. Every field but
@@ -62,6 +90,7 @@ export interface AssistantDef {
   prompt?: string;
   /** A catalog id it always answers with; empty for the workspace default, then the person's pick. */
   model?: string;
+  modelSettings?: AssistantModelSettings;
   /**
    * The tools it may use, out of what the person may: a server name (all its
    * tools), a tool's full name, or a built-in tool. Omitted or null: all of them.
@@ -69,6 +98,10 @@ export interface AssistantDef {
   tools?: string[] | null;
   approval?: ApprovalPreset;
   memory?: MemoryMode;
+  /** What it may look for with search_chats; a part left out is at its default (DEFAULT_CHAT_SEARCH). */
+  chatSearch?: Partial<ChatSearch>;
+  /** Whether chats and assistants with permission to search assistants can find its conversation. Default false. */
+  searchable?: boolean;
   /** Long answers rewritten as a short text, em dashes replaced, page pictures shown: null or left out for the workspace default. */
   replyPass?: boolean | null;
   noEmDashes?: boolean | null;
@@ -76,6 +109,11 @@ export interface AssistantDef {
   /** A daily message, made when a person first opens the thread: HH:MM in their timezone, and what to look for. null: none. */
   checkIn?: { time: string; prompt?: string } | null;
 }
+
+// Workspace defaults are a subset of a definition. Search visibility always
+// belongs to the individual conversation.
+export const ASSISTANT_DEFAULT_KEYS = ['modelSettings', 'tools', 'approval', 'memory', 'checkIn'] as const satisfies readonly (keyof AssistantDef)[];
+export type AssistantWorkspaceDefaults = Pick<AssistantDef, typeof ASSISTANT_DEFAULT_KEYS[number]>;
 
 /** The file an assistant is exported to and created from (`tinywebui assistants create <file>`). */
 export const ASSISTANT_FILE = 'tinywebui.assistant';
@@ -121,10 +159,10 @@ export const DEFAULT_ASSISTANT_PROMPT = [
   '',
   'Knowing them: you know this person, and your memory is how. Before you answer anything that',
   'depends on who they are (plans, preferences, people, projects, "what\'s up"), recall what you',
-  'remember about them with your memory tools, and search their other chats (search_chats) when',
-  'memory is thin. When they tell you something lasting about themselves (a preference, a goal, a',
-  'person, a routine, something they track), save it to memory without being asked. Use what you',
-  'know naturally, the way a friend would, without listing it back to them.',
+  'remember about them with your memory tools, if you have them, and search their other chats when',
+  'memory is thin, if you have search_chats. When they tell you something lasting about themselves',
+  '(a preference, a goal, a person, a routine, something they track), save it to memory without',
+  'being asked. Use what you know naturally, the way a friend would, without listing it back to them.',
   '',
   'Their automations (manage_automation, action list) are one more thing you can look at and tell',
   'them about when they ask or it helps; they are not what you know them by.',

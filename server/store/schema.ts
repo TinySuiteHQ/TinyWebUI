@@ -396,7 +396,7 @@ const SUPERSEDE_CLEANUP = `
  * database. Stored in SQLite's user_version, so deployments can see where a
  * file stands and run migrations deliberately (`tinywebui migrate`).
  */
-export const SCHEMA_VERSION = 25;
+export const SCHEMA_VERSION = 26;
 
 /**
  * Adds a column if it isn't already there. `CREATE TABLE IF NOT EXISTS` is a
@@ -442,6 +442,27 @@ function moveDocumentVectors(db: DatabaseSync) {
     db.exec(`INSERT OR IGNORE INTO embeddings (corpus, unit_id, owner_id, model_key, digest, chunk, vec)
       SELECT 'documents', passage_rowid, doc_id, model_key, '', chunk, vec FROM document_chunks`);
     db.exec('DROP TABLE document_chunks');
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
+}
+
+/**
+ * Who may find a chat with search_chats (SEARCH_AS in shared/assistant.ts).
+ * Only when the column is new are the assistants' threads, and every fork
+ * descended from one, closed: later the value is the person's choice. Both in
+ * one transaction, so a crash between them cannot leave the threads open.
+ */
+function addSearchAs(db: DatabaseSync) {
+  if (db.prepare('PRAGMA table_info(chats)').all().some((c) => c.name === 'search_as')) return;
+  db.exec('BEGIN');
+  try {
+    db.exec("ALTER TABLE chats ADD COLUMN search_as TEXT NOT NULL DEFAULT 'chat'");
+    db.exec(`
+      WITH RECURSIVE private(id) AS (
+        SELECT id FROM chats WHERE assistant_id IS NOT NULL
+        UNION SELECT c.id FROM chats c JOIN private p ON c.parent_id = p.id
+      )
+      UPDATE chats SET search_as = 'none' WHERE id IN (SELECT id FROM private)`);
     db.exec('COMMIT');
   } catch (err) { db.exec('ROLLBACK'); throw err; }
 }
@@ -516,6 +537,7 @@ export function migrate(db: DatabaseSync, { fresh }: { fresh: boolean }): void {
   // Schema 20's assistant chats were all Tiny's.
   db.prepare("UPDATE chats SET assistant_id = ? WHERE kind = 'assistant' AND assistant_id IS NULL").run(TINY_ID);
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS chats_one_thread ON chats(coalesce(user_id, ''), assistant_id) WHERE assistant_id IS NOT NULL");
+  addSearchAs(db);
   // Reactions on a user message and on the answer to it, as JSON
   // { assistant?: emoji, user?: emoji }: `assistant` is the assistant's on
   // this message, `user` is the person's on the answer it got. NULL: none.

@@ -7,13 +7,16 @@ import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { api } from '../core/api.ts';
 import type { ChatListReply, SearchHitView } from '../../../shared/api.ts';
+import { SEARCH_AS, type SearchAs } from '../../../shared/assistant.ts';
 
 export type ChatRow = {
   id: string, title: string, folder?: string | null, updated_at: number, running?: boolean, unread?: boolean, unreadThrough?: number,
   /** A fork: the chat it was branched from; the sidebar lists it under that one. */
   parent_id?: string | null,
   /** When it was pinned; null when it is not. Pinned chats sit above the folders. */
-  pinned_at?: number | null
+  pinned_at?: number | null,
+  /** Who may find it with search_chats: 'chat' for an ordinary one, 'none' for a former or forked private thread. */
+  search_as?: SearchAs
 };
 export type SearchHit = SearchHitView;
 
@@ -116,6 +119,13 @@ export const useChats = defineStore('chats', () => {
     await load();
   }
 
+  /** Lets other chats' search find this one, or not (a fork of an assistant's thread, or one whose assistant is gone). */
+  async function setSearchable(id: string, searchable: boolean) {
+    await api.patch<ChatRenameReply>(`/api/chats/${id}`, { searchable });
+    const row = chats.value.find((c) => c.id === id);
+    if (row) row.search_as = searchable ? SEARCH_AS.CHAT : SEARCH_AS.NONE;
+  }
+
   /** Renames a folder (its chats move with it) and sets its instructions. */
   async function saveFolder(name: string, { rename, prompt }: { rename: string, prompt: string }) {
     const body = await api.patch<FolderReply>('/api/folders', { name, rename, prompt });
@@ -130,5 +140,5 @@ export const useChats = defineStore('chats', () => {
     await load();
   }
 
-  return { chats, unreadCount, unreadFolders, unreadByChat, folders, prompts, expanded, saveFolder, query, results, pending, load, search, clearSearch, markRead, createFolder, setFolderChats, renameChat, pinChat, deleteFolder };
+  return { chats, unreadCount, unreadFolders, unreadByChat, folders, prompts, expanded, saveFolder, query, results, pending, load, search, clearSearch, markRead, createFolder, setFolderChats, renameChat, pinChat, setSearchable, deleteFolder };
 });

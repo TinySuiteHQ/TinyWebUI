@@ -172,7 +172,7 @@ function onKey(e: KeyboardEvent) {
         <button type="button" class="icon-btn act-danger" title="Delete this answer and everything after it" aria-label="Delete answer"
                 :disabled="chat.busy" @click="remove"><Icon name="trash" size="1rem" /></button>
       </template>
-      <UsageLine v-if="turn.done && rounds && showWork" :raws="turn.usage" :label="rounds > 1 ? `${rounds} rounds` : undefined" />
+      <UsageLine v-if="turn.done && rounds && showWork" :raws="turn.usage" summary />
     </div>
   </div>
 </template>

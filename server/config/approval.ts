@@ -15,7 +15,9 @@
  * Built-in tools (expand_context, read_document, manage_automation) are the
  * harness's own and always run; everything here applies to MCP tools. The one
  * exception is a built-in that edits the MCP servers themselves (manage_mcp):
- * it is gated, and asks before any call that changes something.
+ * it is gated, and asks before any call that changes something. A call that
+ * would change what an assistant may read or who may read it (manage_assistant)
+ * asks every time, even once the tool was set to "always allow".
  *
  * Per-tool overrides win over the mode: `confirmTools` always asks,
  * `autoApproveTools` never does.
@@ -27,6 +29,8 @@ export interface ApprovalConfig { toolApproval?: string; confirmTools?: string[]
 export interface ToolFacts {
   isLocal?(name: string): boolean;
   isGated?(name: string, args: unknown): boolean;
+  /** A built-in's call that asks every time: "always allow" does not cover it. */
+  alwaysAsks?(name: string, args: unknown): boolean;
   isReadOnly?(name: string, args: unknown): boolean;
 }
 
@@ -35,6 +39,7 @@ export function approvalFor(cfg: ApprovalConfig, hub: ToolFacts | null | undefin
   // The harness's own tools are part of the harness, not third-party code:
   // they never ask, whatever the mode or overrides say. Approval is for MCP.
   if (hub?.isLocal?.(name)) {
+    if (hub.alwaysAsks?.(name, args)) return 'ask';
     if (!hub.isGated?.(name, args)) return 'auto';
     // manage_mcp can add a server that runs a command on this machine, so it
     // asks even when the mode is 'off'. Only an explicit per-tool "auto" skips it.
@@ -53,6 +58,7 @@ export function approvalFor(cfg: ApprovalConfig, hub: ToolFacts | null | undefin
 /** Workspace requirements that an assistant or an individual approval cannot relax. */
 export function mandatoryApproval(cfg: ApprovalConfig, hub: ToolFacts, name: string, args: unknown, workspaceAll: boolean, roleApproval?: string): boolean {
   if (hub.isLocal?.(name)) {
+    if (hub.alwaysAsks?.(name, args)) return true;
     return Boolean(hub.isGated?.(name, args) && !(cfg.autoApproveTools || []).includes(name));
   }
   return (cfg.confirmTools || []).includes(name) || workspaceAll || roleApproval === 'all'

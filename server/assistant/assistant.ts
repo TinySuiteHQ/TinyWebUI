@@ -9,8 +9,7 @@
  *  - It may use only the tools its definition names, out of what the person
  *    may (toolAllowed); the harness's own tools always stay.
  *  - Its approval preset decides before the workspace's rule does
- *    (approvalPolicy); 'browse' is Tiny's: it browses freely but asks before
- *    it types anything into a page.
+ *    (approvalPolicy). It goes by what a tool declares, never by its name.
  *  - With its own memory it reaches per-person servers as an identity of its
  *    own (the hub's principal, suffixed with the assistant's id).
  *  - After the work, one more request without tools turns the full answer
@@ -21,7 +20,7 @@
  */
 import {
   ASSISTANT_KIND, ASSISTANT_NAME, DEFAULT_ASSISTANT_PROMPT, REACTIONS, NOTHING_TODAY, CORE_TOOLS, TINY_ID, isReaction, messengerFrame,
-  type ApprovalPreset, type AssistantDef, type MemoryMode
+  DEFAULT_CHAT_SEARCH, threadSearchAs, type ApprovalPreset, type AssistantDef, type AssistantWorkspaceDefaults, type ChatSearch, type MemoryMode
 } from '../../shared/assistant.ts';
 import { validateSchedule } from '../automations/automation.ts';
 import { mergeDefinition } from './definition.ts';
@@ -45,12 +44,12 @@ export function dailyPrompt(name: string, focus = ''): string {
     `Daily check-in for the user, from ${name}, their assistant.`,
     '',
     focus.trim()
-      ? `What to look for: ${focus.trim()}\n\nFirst learn what they care about right now: recall what you remember about them with your memory tools, and search_chats for what they have asked you about recently. Then look for something new and specific about it. Browse to check it.`
+      ? `What to look for: ${focus.trim()}\n\nFirst learn what they care about right now: recall what you remember about them with your memory tools, and search_chats for what they have asked about recently (whichever of these you have). Then look for something new and specific about it. Browse to check it.`
       : [
         'Find one thing genuinely worth telling them today. First learn what they care about right now:',
         'recall what you remember about them with your memory tools (their interests, plans, what they',
-        'track), then search_chats for what they have asked about and worked on recently. Then look on',
-        'the web for something new and specific about those interests: a release, a price drop, news, an',
+        'track), then search_chats for what they have asked about and worked on recently, whichever of',
+        'these you have. Then look on the web for something new and specific about those interests: a release, a price drop, news, an',
         'event, an answer to something they were stuck on. Browse to check it.'
       ].join('\n'),
     '',
@@ -96,25 +95,6 @@ export function needsReply(draft: string, usedTools: boolean): boolean {
   return usedTools && text.length > MESSAGE_MAX;
 }
 
-const FREE = new Set(['search', 'scrape_urls', 'get_current_datetime', 'browser_navigate']);
-// Moving around a page runs; select and press ask with type, since each
-// enters something (Enter in a form submits it).
-const BROWSE = new Set(['look', 'click', 'hover', 'scroll', 'back', 'forward', 'wait_for', 'tabs', 'close']);
-
-/**
- * The assistant's own approval rule, over the deployment's: reading and
- * browsing run, typing into a page asks. A tool is matched by its own name
- * after the server prefix (tinysearch__browser_act -> browser_act), so it
- * holds whatever the search server is called. Anything else: null, the
- * deployment's policy decides.
- */
-export function assistantApproval(name: string, args: ToolArgs | undefined): 'ask' | 'auto' | null {
-  const tool = name.includes('__') ? name.slice(name.lastIndexOf('__') + 2) : name;
-  if (FREE.has(tool)) return 'auto';
-  if (tool === 'browser_act') return BROWSE.has(String(args?.action ?? '')) ? 'auto' : 'ask';
-  return null;
-}
-
 export function reactToolDef(): ToolDef {
   return {
     type: 'function',
@@ -144,6 +124,7 @@ export function callReact(args: ToolArgs, { store, chatId, onReact }: Pick<ToolC
 
 /** The part of the config an assistant falls back to (assistant* keys: the workspace's defaults). */
 export interface AssistantDefaults {
+  assistantDefaults?: AssistantWorkspaceDefaults;
   assistantModel?: string; assistantPrompt?: string; assistantReplyPass?: boolean;
   assistantNoEmDashes?: boolean; assistantScreenshots?: boolean; assistantCheckIn?: string;
 }
@@ -154,10 +135,12 @@ export interface ResolvedAssistant {
   name: string;
   /** The model it always answers with, or null for the person's pick. */
   model: string | null;
+  modelSettings?: AssistantDef['modelSettings'];
   prompt: string;
   tools: string[] | null;
   approval: ApprovalPreset;
   memory: MemoryMode;
+  chatSearch: ChatSearch;
   replyPass: boolean;
   plain: boolean;
   screenshots: boolean;
@@ -178,15 +161,18 @@ export function personaPrompt(a: Assistant, cfg: AssistantDefaults): string {
 
 export function resolveAssistant(a: Assistant, cfg: AssistantDefaults): ResolvedAssistant {
   const d = a.def;
+  const defaults = cfg.assistantDefaults;
   const or = (own: boolean | null | undefined, workspace: boolean | undefined) => (typeof own === 'boolean' ? own : workspace !== false);
   return {
     id: a.id,
     name: d.name,
     model: d.model || cfg.assistantModel || null,
+    modelSettings: defaults?.modelSettings ? { ...defaults.modelSettings, ...d.modelSettings } : d.modelSettings,
     prompt: personaPrompt(a, cfg),
-    tools: d.tools ?? null,
-    approval: d.approval ?? (isTiny(a) ? 'browse' : 'workspace'),
-    memory: d.memory ?? 'shared',
+    tools: d.tools === undefined ? defaults?.tools ?? null : d.tools,
+    approval: d.approval ?? defaults?.approval ?? 'workspace',
+    memory: d.memory ?? defaults?.memory ?? 'shared',
+    chatSearch: { ...DEFAULT_CHAT_SEARCH, ...d.chatSearch },
     replyPass: or(d.replyPass, cfg.assistantReplyPass),
     plain: or(d.noEmDashes, cfg.assistantNoEmDashes),
     screenshots: or(d.screenshots, cfg.assistantScreenshots)
@@ -213,7 +199,6 @@ export function toolAllowed(list: string[] | null, name: string, serverOf: (name
  */
 export function approvalPolicy(preset: ApprovalPreset, hub: ToolFacts): ((name: string, args: ToolArgs) => 'ask' | 'auto' | null) | null {
   if (preset === 'workspace') return null;
-  if (preset === 'browse') return assistantApproval;
   return (name, args) => {
     if (hub.isLocal?.(name)) return null;
     if (preset === 'never') return 'auto';
@@ -230,7 +215,10 @@ export function checkInOf(a: Assistant, cfg: AssistantDefaults): { cron: string;
   let time: string | undefined;
   let focus = '';
   if (a.def.checkIn === undefined && isTiny(a)) time = cfg.assistantCheckIn ?? '09:00';
-  else if (a.def.checkIn) { time = a.def.checkIn.time; focus = a.def.checkIn.prompt ?? ''; }
+  else {
+    const daily = a.def.checkIn === undefined ? cfg.assistantDefaults?.checkIn : a.def.checkIn;
+    if (daily) { time = daily.time; focus = daily.prompt ?? ''; }
+  }
   const at = /^(\d{2}):(\d{2})$/.exec(time ?? '');
   if (!at) return null;
   return { cron: `${Number(at[2])} ${Number(at[1])} * * *`, prompt: dailyPrompt(a.def.name, focus) };
@@ -253,7 +241,7 @@ function schedule(cron: string, timezone: string | undefined) {
  * moved or deleted in Settings.
  */
 export function ensureThread(store: Store, a: Assistant, userId: Scope, { timezone, automations, cfg = {} }: { timezone?: string; automations: boolean; cfg?: AssistantDefaults }) {
-  const { chat, created } = store.chats.threadFor(a.id, a.def.name, userId);
+  const { chat, created } = store.chats.threadFor(a.id, a.def.name, userId, threadSearchAs(a.def));
   const daily = checkInOf(a, cfg);
   if (created && automations && daily) {
     createCheckIn(store, chat, daily, timezone);

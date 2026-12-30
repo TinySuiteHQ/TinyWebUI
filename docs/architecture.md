@@ -120,10 +120,11 @@ place, `server/assistant/assistant.ts`, from its definition:
 - **What it may use.** Only the tools and MCP servers it names, out of what the
   person may use. The harness's own tools always stay.
 - **When it asks.** Workspace ask-all, explicit always-ask tools and role requirements apply
-  to every assistant. An assistant's preset sets the other calls. Tiny's preset, `browse`, reads and moves around pages freely and asks before it
-  types, chooses or presses keys in one.
-- **What it remembers.** With a memory of its own, per-person MCP servers see it
-  as a separate identity of the same person, so its data stays apart.
+  to every assistant. An assistant's preset sets the other calls. Every
+  assistant, Tiny included, follows the workspace's rule unless its own says otherwise,
+  and a preset goes by what a tool declares, never by its name.
+- **What it remembers.** The person's shared memory, its own, or none. See below.
+- **What it can look up, and who can look it up.** See below.
 - **How it answers.** With progress updates on (Chat behaviour), what it says
   beside its tool calls while it works arrives as messages of their own, as a
   person texts "on it"; off, it folds into the work. After the work,
@@ -138,7 +139,121 @@ A definition from outside (the page, a file, the CLI, the model) is checked
 field by field in `assistant/definition.ts` before it is stored, and an unknown
 field is named rather than dropped. An assistant shared with everyone takes
 permission to change the workspace; deleting one keeps its threads as
-ordinary chats.
+ordinary chats, as private as they were.
+
+### Assistant defaults
+
+Admins can edit **Settings → Assistants** or set the same defaults in
+`tinywebui.config.json`. For example, this fragment sets a daily check-in
+for new threads with custom assistants.
+
+```json
+{
+  "assistantDefaults": {
+    "modelSettings": { "temperature": 0.3, "maxTokens": 512 },
+    "tools": ["create_file"],
+    "approval": "ask-all",
+    "memory": "none",
+    "checkIn": { "time": "14:20", "prompt": "Review drafts" }
+  }
+}
+```
+
+Omitted fields inherit, including individual model parameters. The model
+name and reply options still use `assistantModel`, `assistantReplyPass`,
+`assistantNoEmDashes` and `assistantScreenshots`. Tiny uses `assistantCheckIn`
+for its own schedule. Changing defaults leaves existing automations alone.
+Conversation visibility stays with each assistant. **Show work** is a
+personal preference saved in the browser.
+
+On an assistant, `tools: null` allows all permitted tools, `tools: []` keeps
+only the basics and `checkIn: null` disables check-ins. To restore inheritance
+in an assistant PATCH, send `"inherit"` for tools or checkIn and `null` for
+other optional settings. In JSON files, omit the field.
+
+### Model settings for one assistant
+
+In the assistant editor, **Model** sets the catalog ID and optional overrides.
+The same fields go in an exported assistant JSON file. For a shared assistant
+managed by `tinywebui.config.json`, add a stable `id` and put the definition
+in `assistants`. For example, with a catalog entry named `fast`, the entry looks like this.
+
+```json
+{
+  "assistants": [
+    {
+      "id": "editor",
+      "name": "Editor",
+      "model": "fast",
+      "modelSettings": {
+        "temperature": 0.2,
+        "maxTokens": 1200,
+        "maxToolRounds": 4,
+        "thinking": "low",
+        "cacheMode": "auto",
+        "cacheTtl": "5m",
+        "reasoningReplay": "auto"
+      }
+    }
+  ]
+}
+```
+
+Omit any setting to inherit it. Overrides follow the assistant when the model
+changes. Role settings take priority. A model that does not offer the requested
+thinking level uses its own default. The assistant prompt adds to the system
+prompt. Connections, provider request fields and model capabilities stay in
+the workspace catalog.
+
+A PATCH replaces `modelSettings` as a group. Send `"modelSettings": null` to
+reset the group while keeping the selected model.
+
+### What an assistant remembers
+
+`memory` in its definition says which long-term memories it uses. A server
+counts as a memory server when it is the bundled TinyContext or marked
+`"memory": true` in `mcp.json` (`isMemoryServer()` in `config/bundled.ts`).
+
+- **`shared`** (the default): it connects as the person, like any chat.
+- **`own`**: per-person servers see it as a separate identity of the same person
+  (`personaPrincipal()`). A no-login install's TinyContext runs over stdio and
+  takes no identity, so there the assistant gets a process of its own with its
+  own database under `mcp/tinycontext/assistants/`; the person's `memories.db`
+  is not moved. `McpHub.keepsApart()` says whether a server can do either. One
+  that cannot is used as shared, and the dialog says so.
+- **`none`**: `turnSetup()` offers it none of the memory servers' tools.
+
+Its own memories are looked through and deleted on its own connection
+(`/api/assistants/:id/memory`, `assistant/memory.ts`). That path refuses a server
+that cannot keep the assistant apart instead of falling back to the shared store,
+since the request may be to delete. Deleting an assistant asks what happens to
+its memories when it has some. Kept ones stay on the server, but nothing uses or
+shows them. If deleting them fails, the assistant is kept so it can be tried again.
+
+### Which conversations a model may read
+
+An assistant decides what it can look for, and each conversation determines
+whether it can be found. A read needs both, so letting one assistant search the
+others never overrides another's privacy.
+
+- **Looking:** `chatSearch` in an assistant's definition (ordinary chats, on by
+  default; other assistants, off). For ordinary chats, the workspace's
+  `chatSearchAssistants`, off. `searchAccess()` in `assistant/chat_access.ts`
+  turns these into one answer in `turnSetup()`, and every tool that can show
+  another chat reads it: `search_chats`, and `manage_automation`, whose list
+  would otherwise carry a private thread's check-ins out.
+- **Being found:** `chats.search_as`. A live thread's follows its assistant's
+  `searchable` (off by default). It is on the chat rather than looked up through
+  the assistant so that it outlives the assistant, and forks and backups carry
+  it. Closing an assistant closes the forks taken from it too.
+
+The filter is in the SQL both halves of the search share, so nothing private is
+ranked and then dropped. It limits models only: a person's own search finds
+everything they have. A `manage_assistant` call that names any of this, or
+memory or tools, asks every time, even under "always allow".
+
+This is not isolation. What a model already copied into an answer, or saved to
+shared memory, stays readable there after search access is taken away.
 
 ### What the model makes
 

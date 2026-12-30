@@ -8,7 +8,7 @@ import { PRESETS, resolveModel, findOnnxFile, sha256File, resolveRetrieval, defa
 import { createConfigSource, DEFAULTS, WRITABLE, configProblems, type Config, type ConfigOptions, type ConfigSource, type McpServers } from './config/config.ts';
 import { declaredProblems, themeFileProblems, DECLARED_ID } from './config/declared.ts';
 import { REASONING_REPLAY, LEGACY_TAGS, THINKING_CHOICES, THINKING_SEND } from './config/models.ts';
-import { AUTH_MODES, CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, THINKING_WORD, TOOL_APPROVALS, hasAccounts } from '../shared/settings.ts';
+import { ASSISTANT_MODEL_SCHEMA, AUTH_MODES, CACHE_MODES, CACHE_TTLS, THINKING_LEVELS, THINKING_WORD, TOOL_APPROVALS, hasAccounts } from '../shared/settings.ts';
 import {
   validateConfig, fingerprint, featuresFor, modelsFor, resolveAccess, keyClass, passwordProblem,
   FEATURES, BUILTIN_ROLES, ROLE_NAME, roleNames, STATUSES, FILE_ONLY, SECRET_KEYS, CUSTOMIZABLE, MAX_DISPLAY_NAME, nameOf
@@ -22,7 +22,7 @@ import { normalizeEmail } from './access/email.ts';
 import { audit } from './audit.ts';
 import { fromFile, toFile, accessProblems, NAME_MAX, DESCRIPTION_MAX, PROMPT_MAX, CHECK_IN_PROMPT_MAX } from './assistant/definition.ts';
 import { CONFIG_OWNED } from './store/assistants.ts';
-import { APPROVAL_PRESETS, ASSISTANT_FILE, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, type AssistantDef } from '../shared/assistant.ts';
+import { ASSISTANT_DEFAULT_KEYS, APPROVAL_PRESETS, ASSISTANT_FILE, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, type AssistantDef } from '../shared/assistant.ts';
 import type { UserRole, UserStatus } from './store/users.ts';
 import type { ReadableStream } from 'node:stream/web';
 
@@ -640,7 +640,7 @@ export function configSchema() {
       properties: { id: { ...handle, description: 'What `theme` names to make it the default.' }, name: { type: 'string', maxLength: 60 }, file: { type: 'string', description: "Relative to this file's folder." } }
     }
   };
-  properties.assistants = {
+  const assistantSchema = {
     type: 'array', 'x-change': 'file-only', description: "Assistants shared with everyone: an exported assistant file's fields, and an id.",
     items: {
       type: 'object', additionalProperties: false, required: ['id', 'name'],
@@ -649,18 +649,29 @@ export function configSchema() {
         name: { type: 'string', maxLength: NAME_MAX }, description: { type: 'string', maxLength: DESCRIPTION_MAX }, prompt: { type: 'string', maxLength: PROMPT_MAX },
         avatar: {
           type: 'object', additionalProperties: false, required: ['kind'],
-          properties: { kind: { enum: AVATAR_KINDS }, color: { enum: AVATAR_COLORS }, emoji: { type: 'string' }, image: { type: 'string', description: 'A data: URL (png, jpeg or webp).' } }
+          properties: { kind: { enum: AVATAR_KINDS }, color: { anyOf: [{ enum: AVATAR_COLORS }, { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }] }, emoji: { type: 'string' }, image: { type: 'string', description: 'A data: URL (png, jpeg or webp).' } }
         },
         model: { type: 'string', description: 'A catalog id it always answers with.' },
+        modelSettings: ASSISTANT_MODEL_SCHEMA,
         tools: { type: ['array', 'null'], items: { type: 'string' }, description: 'Server names, tool names or built-in tools; null or unset: all.' },
         approval: { enum: APPROVAL_PRESETS }, memory: { enum: MEMORY_MODES },
+        chatSearch: {
+          type: 'object', additionalProperties: false, description: "What search_chats finds for it: the person's ordinary chats (default true), and conversations with other assistants that are searchable (default false).",
+          properties: { chats: { type: 'boolean' }, assistants: { type: 'boolean' } }
+        },
+        searchable: { type: 'boolean', description: 'true: chats and assistants that may search assistants can find its conversations. Default false.' },
         replyPass: orDefault, noEmDashes: orDefault, screenshots: orDefault,
         checkIn: {
           type: ['object', 'null'], additionalProperties: false, required: ['time'],
           properties: { time: { type: 'string', description: 'HH:MM' }, prompt: { type: 'string', maxLength: CHECK_IN_PROMPT_MAX } }
         }
-      }
+      } satisfies Record<keyof AssistantDef | 'id' | 'format' | 'version', object>
     }
+  };
+  properties.assistants = assistantSchema;
+  properties.assistantDefaults = {
+    type: 'object', additionalProperties: false, 'x-change': 'editable (UI writes it back here)',
+    properties: Object.fromEntries(ASSISTANT_DEFAULT_KEYS.map(k => [k, assistantSchema.items.properties[k]]))
   };
   properties.automations = {
     type: 'array', 'x-change': 'file-only', description: 'Prompts run on a schedule, each posting into a chat of its own.',

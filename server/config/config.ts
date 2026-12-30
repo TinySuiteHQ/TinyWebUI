@@ -1,3 +1,4 @@
+import type { AssistantWorkspaceDefaults } from '../../shared/assistant.ts';
 import { readFileSync, existsSync, writeFileSync, chmodSync, renameSync, rmSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -80,12 +81,14 @@ export interface Config {
   expandCharBudget: number;
   disabledTools: string[];
   assistantEnabled: boolean;
+  assistantDefaults: AssistantWorkspaceDefaults;
   assistantModel: string;
   assistantPrompt: string;
   assistantReplyPass: boolean;
   assistantNoEmDashes: boolean;
   assistantScreenshots: boolean;
   assistantCheckIn: string;
+  chatSearchAssistants: boolean;
   authMode: AuthMode;
   authPassword: string;
   sessionSecret: string;
@@ -143,6 +146,8 @@ export interface McpServerSpec {
   serve?: ServeSpec;
   /** The admin's word that this server's site icons may be shown to everyone (see siteIconsTrusted in mcp.ts). */
   siteIcons?: boolean;
+  /** This server holds long-term memories, so an assistant without memory is not given it (see isMemoryServer in bundled.ts). */
+  memory?: boolean;
   disabled?: boolean;
   /** This server's tools never offered, by the server's own names (see mcp_hidden.ts). */
   hiddenTools?: string[];
@@ -354,6 +359,7 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // their own (server/assistant/, the assistants table). Off hides them all
   // from everyone and pauses their check-ins; the threads are kept.
   assistantEnabled: true,
+  assistantDefaults: {},
   // The keys below are the workspace's defaults: an assistant follows each
   // one wherever its own definition leaves that setting out.
   // The model an assistant answers with: a catalog id, or '' for the model
@@ -373,8 +379,12 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   assistantScreenshots: true,
   // A new thread with Tiny gets a daily check-in at this time (HH:MM, in the
   // person's timezone), as an ordinary automation. '' makes none. Other
-  // assistants set their own.
+  // assistants inherit assistantDefaults.checkIn unless they set their own.
   assistantCheckIn: '09:00',
+  // Whether an ordinary chat's search_chats may also find conversations with
+  // assistants, where the assistant allows it (`searchable`). Each assistant's
+  // own search is set in its definition (`chatSearch`).
+  chatSearchAssistants: false,
   //   'local'          explicit local-only use without login
   //   'multiuser'      local accounts: first signup is admin; later signups
   //                    require an invitation from an admin
@@ -882,8 +892,8 @@ export const WRITABLE = new Set([
   'cacheTtl', 'cacheMode', 'compactThreshold', 'keepTurns', 'maxInlineChars',
   'compactMinSaved', 'maxTurnChars', 'maxHistoryTokens', 'timezone', 'theme',
   'toolApproval', 'confirmTools', 'autoApproveTools', 'disabledTools',
-  'assistantEnabled', 'assistantModel', 'assistantPrompt', 'assistantReplyPass', 'assistantNoEmDashes',
-  'assistantScreenshots', 'assistantCheckIn',
+  'assistantEnabled', 'assistantDefaults', 'assistantModel', 'assistantPrompt', 'assistantReplyPass', 'assistantNoEmDashes',
+  'assistantScreenshots', 'assistantCheckIn', 'chatSearchAssistants',
   // The deployment's endpoints and catalog: only the sole user or an admin may
   // send these (see SECRET_PATCH_KEYS in policy.js); keys are write-only.
   'baseUrl', 'apiKey', 'models', 'connectors',

@@ -17,7 +17,7 @@ import { AUTOMATION_SOURCE } from '../store/automations.ts';
 import { CONFIG_OWNED } from '../store/assistants.ts';
 import { builtInIds, themeCssProblem, THEME_ID, UPLOADED_ID } from './theme_css.ts';
 import type { Store } from '../store/index.ts';
-import type { AssistantDef } from '../../shared/assistant.ts';
+import { ASSISTANT_DEFAULT_KEYS, APPROVAL_PRESETS, type AssistantDef } from '../../shared/assistant.ts';
 
 /** `file`: a CSS file, relative to the config file's folder. */
 export interface DeclaredTheme { id: string; name: string; file: string }
@@ -73,6 +73,16 @@ export function declaredProblems(cfg: Record<string, unknown>): string[] {
     text(at, e, 'name', 60);
     text(at, e, 'file', 1000);
     if (typeof e.id === 'string' && UPLOADED_ID.test(e.id)) out.push(`${at}.id "${e.id}" looks like an uploaded theme's; choose another`);
+  }
+  if (isObject(cfg.assistantDefaults)) {
+    const defaults = cfg.assistantDefaults;
+    for (const key of Object.keys(defaults)) {
+      if (!ASSISTANT_DEFAULT_KEYS.some(k => k === key)) out.push(`unknown setting "assistantDefaults.${key}"`);
+    }
+    const checked = fromFile({ name: 'Defaults', ...defaults });
+    out.push(...checked.problems.map(p => `assistantDefaults.${p}`));
+    if (defaults.approval !== undefined && !APPROVAL_PRESETS.some(v => v === defaults.approval)) out.push('assistantDefaults.approval must be a current preset');
+    if (Array.isArray(defaults.tools) && defaults.tools.some(t => typeof t === 'string' && t.trim() !== t)) out.push('assistantDefaults.tools names must be trimmed');
   }
   for (const { at, e: { id: _, ...def } } of entries(cfg, 'assistants', out)) {
     out.push(...fromFile(def).problems.map((p) => `${at}: ${p}`));
