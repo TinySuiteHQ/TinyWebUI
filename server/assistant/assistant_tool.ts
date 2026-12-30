@@ -52,7 +52,7 @@ export function assistantToolDef(): ToolDef {
           memories: { type: 'string', enum: ['keep', 'delete'], description: 'delete: what happens to what it remembered on its own. Ask the user which.' },
           definition: {
             type: 'object',
-            description: 'create: the whole assistant (name required); update: only the fields to change (null resets one to the default).',
+            description: 'create: the whole assistant (name required); update: only the fields to change (null resets a field except tools and checkIn, which use "inherit").',
             properties: {
               name: { type: 'string', description: 'Up to 40 characters.' },
               description: { type: 'string', description: 'One line shown under its name.' },
@@ -67,9 +67,12 @@ export function assistantToolDef(): ToolDef {
               },
               model: { type: ['string', 'null'], description: 'A permitted catalog id, or null to inherit.' },
               modelSettings: { ...ASSISTANT_MODEL_SCHEMA, type: ['object', 'null'], description: 'Replaces the model overrides as a group. Keep unchanged values from list. Null resets all.' },
-              tools: { type: ['array', 'null'], items: { type: 'string' }, description: 'Server names or full tool names it may use; null for everything the user may use.' },
-              approval: { type: 'string', enum: APPROVAL_PRESETS.filter((p) => p !== 'never') },
-              memory: { type: 'string', enum: [...MEMORY_MODES], description: 'own: it remembers apart from the user\'s other assistants. none: it has no long-term memory.' },
+              tools: {
+                anyOf: [{ type: ['array', 'null'], items: { type: 'string' } }, { const: 'inherit' }],
+                description: 'Server or full tool names. Use [] for basics only, null for all permitted tools, or "inherit" on update to restore workspace defaults.'
+              },
+              approval: { type: ['string', 'null'], enum: [...APPROVAL_PRESETS.filter((p) => p !== 'never'), null] },
+              memory: { type: ['string', 'null'], enum: [...MEMORY_MODES, null], description: 'own: it remembers apart from the user\'s other assistants. none: it has no long-term memory.' },
               chatSearch: {
                 type: 'object', description: 'What it may look up with search_chats.',
                 properties: {
@@ -82,8 +85,11 @@ export function assistantToolDef(): ToolDef {
               noEmDashes: { type: ['boolean', 'null'], description: 'Replace em dashes in replies.' },
               screenshots: { type: ['boolean', 'null'], description: 'Show screenshots while browsing.' },
               checkIn: {
-                type: ['object', 'null'],
-                properties: { time: { type: 'string', description: 'HH:MM, 24-hour' }, prompt: { type: 'string', description: 'What to look for each day.' } }
+                description: 'Use null to disable or "inherit" on update to restore the workspace check-in.',
+                anyOf: [{ const: 'inherit' }, {
+                  type: ['object', 'null'],
+                  properties: { time: { type: 'string', description: 'HH:MM, 24-hour' }, prompt: { type: 'string', description: 'What to look for each day.' } }
+                }]
               }
             } satisfies Record<keyof AssistantDef, object>
           }
@@ -113,11 +119,11 @@ const searches = (def: AssistantDef) => {
   const s = { ...DEFAULT_CHAT_SEARCH, ...def.chatSearch };
   return [s.chats && 'ordinary chats', s.assistants && 'other assistants'].filter(Boolean).join(' and ') || 'nothing';
 };
-const line = (a: { id: string; shared: boolean; builtin: string | null; def: AssistantDef }) =>
+const line = (a: { id: string; shared: boolean; builtin: string | null; def: AssistantDef }, defaults: AssistantDefaults['assistantDefaults']) =>
   `- ${a.def.name} (id ${a.id}${a.builtin === CONFIG_OWNED ? ', set in the config file' : a.builtin ? ', built in' : a.shared ? ', shared' : ', yours'})${a.def.description ? `: ${a.def.description}` : ''}`
   + (a.def.model ? `; model: ${a.def.model}` : '')
   + (a.def.modelSettings ? `; modelSettings: ${JSON.stringify(a.def.modelSettings)}` : '')
-  + `; tools: ${a.def.tools ? a.def.tools.join(', ') || 'none' : 'all'}; memory: ${a.def.memory ?? 'shared'}`
+  + `; tools: ${((a.def.tools === undefined ? defaults?.tools : a.def.tools)?.join(', ') ?? 'all') || 'basics only'}; memory: ${a.def.memory ?? defaults?.memory ?? 'shared'}`
   + `; searches: ${searches(a.def)}; searchable by others: ${a.def.searchable ? 'yes' : 'no'}`;
 
 export async function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, isRunning, ownMemory, forgetMemory, automations, rearm, userId = null }: AssistantToolDeps & Pick<ToolContext, 'userId'>): Promise<string> {
@@ -125,7 +131,8 @@ export async function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, 
   const action = String(args?.action ?? '');
   if (action === 'list') {
     const all = store.assistants.visible(owner);
-    return all.length ? all.map(line).join('\n') : 'No assistants yet.';
+    const defaults = cfg().assistantDefaults;
+    return all.length ? all.map(a => line(a, defaults)).join('\n') : 'No assistants yet.';
   }
   const check = (raw: unknown, partial: boolean) => {
     const { def, problems } = checkDefinition(raw, { partial });

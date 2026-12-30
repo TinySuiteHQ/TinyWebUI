@@ -141,6 +141,36 @@ field is named rather than dropped. An assistant shared with everyone takes
 permission to change the workspace; deleting one keeps its threads as
 ordinary chats, as private as they were.
 
+### Assistant defaults
+
+Admins can edit **Settings → Assistants** or set the same defaults in
+`tinywebui.config.json`. For example, this fragment sets a daily check-in
+for new threads with custom assistants.
+
+```json
+{
+  "assistantDefaults": {
+    "modelSettings": { "temperature": 0.3, "maxTokens": 512 },
+    "tools": ["create_file"],
+    "approval": "ask-all",
+    "memory": "none",
+    "checkIn": { "time": "14:20", "prompt": "Review drafts" }
+  }
+}
+```
+
+Omitted fields inherit, including individual model parameters. The model
+name and reply options still use `assistantModel`, `assistantReplyPass`,
+`assistantNoEmDashes` and `assistantScreenshots`. Tiny uses `assistantCheckIn`
+for its own schedule. Changing defaults leaves existing automations alone.
+Conversation visibility stays with each assistant. **Show work** is a
+personal preference saved in the browser.
+
+On an assistant, `tools: null` allows all permitted tools, `tools: []` keeps
+only the basics and `checkIn: null` disables check-ins. To restore inheritance
+in an assistant PATCH, send `"inherit"` for tools or checkIn and `null` for
+other optional settings. In JSON files, omit the field.
+
 ### Model settings for one assistant
 
 In the assistant editor, **Model** sets the catalog ID and optional overrides.

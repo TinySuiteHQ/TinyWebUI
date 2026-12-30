@@ -2,7 +2,10 @@ import { json, readJson } from '../http.ts';
 import { FEATURE } from '../../shared/features.ts';
 import { isReaction, splitReplyNote, quoteOf, CORE_TOOLS, TINY_ID, type AssistantDef } from '../../shared/assistant.ts';
 import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
-import { ensureThread, updateAssistant } from '../assistant/assistant.ts';
+import { effectiveConfig, enabledEntries, findEntry, isClosed, thinkingView } from '../config/models.ts';
+import { modelsFor, roleSettingsFor } from '../access/policy.ts';
+import { COMMON_MODEL_KEYS } from '../../shared/settings.ts';
+import { assistantPrompt, ensureThread, updateAssistant } from '../assistant/assistant.ts';
 import { forgetOwnMemory } from '../assistant/memory.ts';
 import { checkDefinition, accessProblems, toFile } from '../assistant/definition.ts';
 import { ownerOf } from '../store/scope.ts';
@@ -12,7 +15,7 @@ import { actor } from '../access/auth_gate.ts';
 import type { Route, RouteDeps } from './types.ts';
 import type { SignedIn } from '../access/auth_gate.ts';
 import { CONFIG_OWNED, type Assistant } from '../store/assistants.ts';
-import type { AssistantsReply, AssistantListing, AssistantDetailReply, AssistantToolsReply } from '../../shared/api.ts';
+import type { AssistantDefaultsReply, AssistantModelView, AssistantsReply, AssistantListing, AssistantDetailReply, AssistantToolsReply } from '../../shared/api.ts';
 
 /**
  * Assistants (assistant/assistant.ts): listed like a messenger's
@@ -23,7 +26,7 @@ import type { AssistantsReply, AssistantListing, AssistantDetailReply, Assistant
  * Who may do what: anyone with chat makes and edits their own; a shared one
  * (everyone sees it) takes settings to make, edit or delete, as Tiny does.
  */
-export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub }: Pick<RouteDeps, 'store' | 'runs' | 'scheduler' | 'config' | 'toolsFor' | 'hub'>): Route[] {
+export function assistantRoutes({ store, runs, scheduler, config, modelFor, toolsFor, hub }: Pick<RouteDeps, 'store' | 'runs' | 'scheduler' | 'config' | 'modelFor' | 'toolsFor' | 'hub'>): Route[] {
   // Read per request: a Save in settings counts at once.
   const enabled = () => config().assistantEnabled !== false;
   const canShare = (auth: SignedIn) => auth.features.has(FEATURE.SETTINGS);
@@ -65,6 +68,40 @@ export function assistantRoutes({ store, runs, scheduler, config, toolsFor, hub 
       const threads = store.chats.threads(auth.userId);
       reply.assistants = store.assistants.visible(auth.userId).map((a) => listing(a, auth, threads.get(a.id) ?? null));
       return json(res, 200, reply satisfies AssistantsReply);
+    } },
+
+    // Preview the same defaults as turnSetup, without returning provider
+    // credentials, system prompts or entries outside the person's catalog.
+    { method: 'GET', path: /^\/api\/assistants\/editor\/defaults$/, feature: FEATURE.CHAT, handle: ({ res, auth, url }) => {
+      const cfg = config();
+      const id = url.searchParams.get('id');
+      const thread = id ? store.chats.findThread(id, auth.userId) : null;
+      const allowed = modelsFor(cfg, auth.role);
+      const permits = (key: string) => allowed === '*' || allowed.includes(key);
+      const view = (key: string): AssistantModelView => {
+        const entry = findEntry(cfg, key);
+        const role = roleSettingsFor(cfg, auth.role, entry?.id ?? key);
+        const active = effectiveConfig(cfg, key, role, cfg.assistantDefaults.modelSettings);
+        const values = Object.fromEntries(COMMON_MODEL_KEYS.filter(k => active[k] != null).map(k => [k, active[k]]));
+        const thinking = thinkingView(entry?.thinking);
+        const requested = cfg.assistantDefaults.modelSettings?.thinking;
+        const effort = requested && thinking ? (thinking.choices.includes(requested) ? requested : thinking.default) : undefined;
+        return {
+          id: entry?.id ?? key, name: entry?.label || entry?.id || key, thinking, values: { ...values, thinking: effort },
+          enforced: COMMON_MODEL_KEYS.filter(k => Object.hasOwn(role, k)),
+          toolApproval: cfg.toolApproval === 'all' ? 'all' : active.toolApproval
+        };
+      };
+      const fallback = cfg.assistantModel || modelFor(auth.user?.id, auth.role, thread);
+      const entry = findEntry(cfg, fallback);
+      const catalog = auth.features.has(FEATURE.MODEL_PICKER) ? enabledEntries(cfg).filter(e => permits(e.id)).map(e => view(e.id)) : [];
+      const inherited = permits(entry?.id ?? fallback) && (entry || !isClosed(cfg)) ? view(fallback) : null;
+      return json(res, 200, {
+        catalog, inherited, defaults: cfg.assistantDefaults,
+        replies: { replyPass: cfg.assistantReplyPass, noEmDashes: cfg.assistantNoEmDashes, screenshots: cfg.assistantScreenshots },
+        ...(id === TINY_ID && canShare(auth) ? { tinyPrompt: assistantPrompt(cfg) } : {}),
+        tinyTime: cfg.assistantCheckIn, ordinarySearch: cfg.chatSearchAssistants
+      } satisfies AssistantDefaultsReply);
     } },
 
     // What an assistant may be given: the person's tools by server, and which servers hold memory.

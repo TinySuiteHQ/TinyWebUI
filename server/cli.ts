@@ -22,7 +22,7 @@ import { normalizeEmail } from './access/email.ts';
 import { audit } from './audit.ts';
 import { fromFile, toFile, accessProblems, NAME_MAX, DESCRIPTION_MAX, PROMPT_MAX, CHECK_IN_PROMPT_MAX } from './assistant/definition.ts';
 import { CONFIG_OWNED } from './store/assistants.ts';
-import { APPROVAL_PRESETS, ASSISTANT_FILE, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, type AssistantDef } from '../shared/assistant.ts';
+import { ASSISTANT_DEFAULT_KEYS, APPROVAL_PRESETS, ASSISTANT_FILE, AVATAR_COLORS, AVATAR_KINDS, MEMORY_MODES, type AssistantDef } from '../shared/assistant.ts';
 import type { UserRole, UserStatus } from './store/users.ts';
 import type { ReadableStream } from 'node:stream/web';
 
@@ -640,7 +640,7 @@ export function configSchema() {
       properties: { id: { ...handle, description: 'What `theme` names to make it the default.' }, name: { type: 'string', maxLength: 60 }, file: { type: 'string', description: "Relative to this file's folder." } }
     }
   };
-  properties.assistants = {
+  const assistantSchema = {
     type: 'array', 'x-change': 'file-only', description: "Assistants shared with everyone: an exported assistant file's fields, and an id.",
     items: {
       type: 'object', additionalProperties: false, required: ['id', 'name'],
@@ -667,6 +667,11 @@ export function configSchema() {
         }
       } satisfies Record<keyof AssistantDef | 'id' | 'format' | 'version', object>
     }
+  };
+  properties.assistants = assistantSchema;
+  properties.assistantDefaults = {
+    type: 'object', additionalProperties: false, 'x-change': 'editable (UI writes it back here)',
+    properties: Object.fromEntries(ASSISTANT_DEFAULT_KEYS.map(k => [k, assistantSchema.items.properties[k]]))
   };
   properties.automations = {
     type: 'array', 'x-change': 'file-only', description: 'Prompts run on a schedule, each posting into a chat of its own.',

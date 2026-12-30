@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ModelChoice, ModelsReply } from '../../../../shared/api.ts';
+import type { AssistantDefaultsReply } from '../../../../shared/api.ts';
 /**
  * Making or changing an assistant: its face and name, who it is (the
  * prompt), the model it answers with, the tools it may use (out of the
@@ -12,11 +12,12 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import { api } from '../../core/api.ts';
 import { useAssistant } from '../../stores/assistant.ts';
 import {
-  AVATAR_COLORS, APPROVAL_PRESETS, DEFAULT_ASSISTANT_PROMPT, DEFAULT_CHAT_SEARCH,
+  AVATAR_COLORS, APPROVAL_PRESETS, DEFAULT_CHAT_SEARCH,
   isCustomColor, type ApprovalPreset, type AssistantAvatar, type AssistantDef, type AssistantModelSettings, type AvatarColor, type AvatarKind, type CustomColor, type MemoryMode
 } from '../../../../shared/assistant.ts';
 import type { AssistantDetailReply, AssistantMemoryReply, AssistantToolsReply } from '../../../../shared/api.ts';
 import Modal from '../../ui/Modal.vue';
+import { APPROVAL_WORDS, MCP_WORDS, MEMORY_WORDS, REPLIES } from './assistant_options.ts';
 import AssistantModel from './AssistantModel.vue';
 import AssistantTools from './AssistantTools.vue';
 import PersonaAvatar from './PersonaAvatar.vue';
@@ -31,24 +32,24 @@ const loading = ref(true);
 const saving = ref(false);
 const error = ref('');
 const original = ref<AssistantDetailReply | null>(null);
-const catalog = ref<ModelChoice[]>([]);
+const defaults = ref<AssistantDefaultsReply>();
 const tools = ref<AssistantToolsReply>({ servers: [], builtins: [] });
 /** Whether that list could be read: until then nothing picked can be called missing. */
 const toolsRead = ref(false);
 const armed = ref(false);
 
 const builtin = computed(() => Boolean(original.value?.builtin));
-const editable = computed(() => !original.value || original.value.editable);
+const editable = computed(() => !!defaults.value && (!original.value || original.value.editable));
 
 type Tri = 'default' | 'on' | 'off';
 const form = reactive({
   name: '', description: '', prompt: '', model: '', modelSettings: {} as AssistantModelSettings,
   kind: 'emoji' as AvatarKind, emoji: '🤖', image: '', color: 'blue' as AvatarColor,
-  toolsAll: true, picked: new Set<string>(),
-  approval: 'workspace' as ApprovalPreset, memory: 'shared' as MemoryMode,
+  toolsAll: null as boolean | null, picked: new Set<string>(),
+  approval: 'default' as ApprovalPreset | 'default', memory: 'default' as MemoryMode | 'default',
   searchChats: DEFAULT_CHAT_SEARCH.chats, searchAssistants: DEFAULT_CHAT_SEARCH.assistants, searchable: false,
   replyPass: 'default' as Tri, noEmDashes: 'default' as Tri, screenshots: 'default' as Tri,
-  checkIn: 'off' as Tri, checkInTime: '09:00', checkInPrompt: '',
+  checkIn: 'default' as Tri, checkInTime: '09:00', checkInPrompt: '',
   shared: false
 });
 
@@ -70,25 +71,27 @@ function pickColor(e: Event) {
   if (isCustomColor(value)) form.color = ownColor.value = value;
 }
 
-const APPROVAL_WORDS: Record<ApprovalPreset, [string, string]> = {
-  workspace: ['Workspace default', 'Follow the approval rules set for your workspace.'],
-  'ask-writes': ['Ask before changes', 'Allow read-only tools. Ask before other calls, including ones with unknown effects.'],
-  'ask-all': ['Ask every time', 'Ask before each call to a connected server.'],
-  never: ['Allow automatically', 'Let connected tools run without asking whenever workspace rules permit.']
-};
+const inheritedApproval = computed(() => defaults.value?.defaults.approval ?? 'workspace');
+const currentApproval = computed(() => form.approval === 'default' ? inheritedApproval.value : form.approval);
+const activeModel = computed(() => form.model ? defaults.value?.catalog.find(m => m.id === form.model) : defaults.value?.inherited);
+function approvalLabel(p: ApprovalPreset) {
+  const rule = activeModel.value?.toolApproval;
+  return p === 'workspace' && rule ? MCP_WORDS[rule] : APPROVAL_WORDS[p][0];
+}
+const inheritedMemory = computed(() => defaults.value?.defaults.memory ?? 'shared');
+const memoryChoice = computed(() => form.memory === 'default' ? inheritedMemory.value : form.memory);
+const inheritedTime = computed(() => (builtin.value ? defaults.value?.tinyTime : defaults.value?.defaults.checkIn?.time) || 'Off');
+const replySummary = computed(() => {
+  const short = form.replyPass === 'default' ? defaults.value?.replies.replyPass : form.replyPass === 'on';
+  return short ? 'Short replies' : 'Full replies';
+});
 const approvals = computed(() => APPROVAL_PRESETS.filter((p) => p !== 'never' || assistants.canShare || form.approval === 'never'));
 const apart = computed(() => tools.value.servers.filter((s) => s.ownMemory).map((s) => s.name));
 const memoryServers = computed(() => tools.value.servers.filter((s) => s.memory).map((s) => s.name));
 /** What the memory choice comes to here: its own needs a server that can keep it apart. */
-const memoryUsed = computed<MemoryMode>(() => (form.memory === 'own' && !apart.value.length ? 'shared' : form.memory));
-const MEMORY_WORDS: Record<MemoryMode, { title: string, summary: string }> = {
-  shared: { title: 'Shared memory', summary: 'Uses shared memory.' },
-  own: { title: 'Own memory', summary: 'Keeps its own memory.' },
-  none: { title: 'No memory', summary: 'Has no long-term memory.' }
-};
-
+const memoryUsed = computed<MemoryMode>(() => (memoryChoice.value === 'own' && !apart.value.length ? 'shared' : memoryChoice.value));
 /** Its picked tools leave the search out, so the two search settings change nothing. */
-const noSearchTool = computed(() => !form.toolsAll && !form.picked.has('search_chats'));
+const noSearchTool = computed(() => form.toolsAll === null ? defaults.value?.defaults.tools?.includes('search_chats') === false : !form.toolsAll && !form.picked.has('search_chats'));
 /** The access that results, in words: the settings only make sense together. */
 const accessSummary = computed(() => {
   const found = noSearchTool.value ? [] : [form.searchChats && 'your ordinary chats', form.searchAssistants && 'other assistants that allow it'].filter(Boolean);
@@ -106,16 +109,16 @@ function fill(d: AssistantDef) {
   form.kind = a.kind; form.color = a.color ?? 'slate'; form.emoji = a.emoji ?? '🤖';
   if (isCustomColor(a.color)) ownColor.value = a.color;
   form.image = a.image ?? '';
-  form.toolsAll = d.tools == null;
+  form.toolsAll = d.tools === undefined ? null : d.tools === null;
   form.picked = new Set(d.tools ?? []);
-  form.approval = d.approval ?? 'workspace';
-  form.memory = d.memory ?? 'shared';
+  form.approval = d.approval ?? 'default';
+  form.memory = d.memory ?? 'default';
   const search = { ...DEFAULT_CHAT_SEARCH, ...d.chatSearch };
   form.searchChats = search.chats; form.searchAssistants = search.assistants;
   form.searchable = d.searchable === true;
   const tri = (v: boolean | null | undefined): Tri => (v === true ? 'on' : v === false ? 'off' : 'default');
   form.replyPass = tri(d.replyPass); form.noEmDashes = tri(d.noEmDashes); form.screenshots = tri(d.screenshots);
-  form.checkIn = d.checkIn ? 'on' : d.checkIn === undefined && builtin.value ? 'default' : 'off';
+  form.checkIn = d.checkIn ? 'on' : d.checkIn === undefined ? 'default' : 'off';
   form.checkInTime = d.checkIn?.time ?? '09:00';
   form.checkInPrompt = d.checkIn?.prompt ?? '';
 }
@@ -127,9 +130,9 @@ function toDef(): AssistantDef {
   if (form.prompt.trim()) d.prompt = form.prompt;
   if (form.model) d.model = form.model;
   if (Object.keys(form.modelSettings).length) d.modelSettings = { ...form.modelSettings };
-  if (!form.toolsAll) d.tools = [...form.picked];
-  if (form.approval !== 'workspace') d.approval = form.approval;
-  if (form.memory !== 'shared') d.memory = form.memory;
+  if (form.toolsAll !== null) d.tools = form.toolsAll ? null : [...form.picked];
+  if (form.approval !== 'default') d.approval = form.approval;
+  if (form.memory !== 'default') d.memory = form.memory;
   if (form.searchChats !== DEFAULT_CHAT_SEARCH.chats || form.searchAssistants !== DEFAULT_CHAT_SEARCH.assistants) {
     d.chatSearch = { chats: form.searchChats, assistants: form.searchAssistants };
   }
@@ -137,7 +140,7 @@ function toDef(): AssistantDef {
   const tri = (v: Tri) => (v === 'on' ? true : v === 'off' ? false : undefined);
   for (const k of ['replyPass', 'noEmDashes', 'screenshots'] as const) { const v = tri(form[k]); if (v !== undefined) d[k] = v; }
   if (form.checkIn === 'on') d.checkIn = { time: form.checkInTime, ...(form.checkInPrompt.trim() ? { prompt: form.checkInPrompt.trim() } : {}) };
-  else if (form.checkIn === 'off' && builtin.value) d.checkIn = null;
+  else if (form.checkIn === 'off') d.checkIn = null;
   return d;
 }
 
@@ -145,7 +148,7 @@ function toDef(): AssistantDef {
 function patchOf(before: AssistantDef, after: AssistantDef): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof AssistantDef>;
-  for (const k of keys) if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out[k] = after[k] === undefined ? null : after[k];
+  for (const k of keys) if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out[k] = after[k] === undefined ? (k === 'tools' || k === 'checkIn' ? 'inherit' : null) : after[k];
   return out;
 }
 
@@ -184,10 +187,10 @@ onMounted(async () => {
     const [found, toolList, models] = await Promise.all([
       props.id ? assistants.detail(props.id) : Promise.resolve(null),
       assistants.tools().then((t) => { toolsRead.value = true; return t; }).catch(() => ({ servers: [], builtins: [] } as AssistantToolsReply)),
-      api.get<ModelsReply>('/api/models?assistant=1').catch(() => ({ models: [], catalog: false }))
+      api.get<AssistantDefaultsReply>('/api/assistants/editor/defaults' + (props.id ? '?id=' + encodeURIComponent(props.id) : ''))
     ]);
     tools.value = toolList;
-    catalog.value = models.catalog ? models.models : [];
+    defaults.value = models;
     original.value = found;
     if (found) fill(found.def);
     else form.color = AVATAR_COLORS[1 + Math.floor(Math.random() * (AVATAR_COLORS.length - 1))]!;
@@ -203,6 +206,7 @@ const subtitle = computed(() => (builtin.value ? 'Built in. What you leave at it
       : props.id ? 'Yours: only you see it.' : 'A persona to talk to, in a thread of its own.'));
 
 async function save() {
+  if (!editable.value || saving.value) return;
   error.value = '';
   if (!form.name.trim()) { error.value = 'Give it a name.'; return; }
   if (form.kind === 'image' && !form.image) { error.value = 'Pick a picture, or another kind of avatar.'; return; }
@@ -280,7 +284,7 @@ async function exportIt() {
     </div>
     <form v-show="!viewing" class="modal-body assistant-form" @submit.prevent="save" @invalid.capture="revealInvalid">
       <p v-if="loading" class="field-hint">Loading…</p>
-      <div v-else class="assistant-scroll">
+      <div v-else-if="defaults" class="assistant-scroll">
       <fieldset :disabled="!editable || saving" class="assistant-fields">
         <!-- Who it is -->
         <section class="assistant-section">
@@ -320,7 +324,7 @@ async function exportIt() {
           <div class="field">
             <label class="field-label" for="assistantPrompt">Who it is</label>
             <textarea id="assistantPrompt" v-model="form.prompt" rows="6" maxlength="20000"
-                      :placeholder="builtin ? DEFAULT_ASSISTANT_PROMPT : 'e.g. You are a patient Italian chef. Suggest recipes from what I have, in metric units.'" />
+                      :placeholder="builtin ? defaults?.tinyPrompt ?? 'Workspace persona' : 'e.g. You are a patient Italian chef. Suggest recipes from what I have, in metric units.'" />
             <p class="field-hint">Added to the system prompt in its thread.
               {{ builtin ? 'Empty uses the workspace\'s persona for Tiny.' : 'It already knows to write like a messenger, react and keep it short.' }}</p>
           </div>
@@ -330,17 +334,18 @@ async function exportIt() {
           </label>
         </section>
 
-        <AssistantModel v-model:model="form.model" v-model:settings="form.modelSettings" :catalog="catalog" />
-        <AssistantTools v-model:all="form.toolsAll" v-model:picked="form.picked" :tools="tools" :loaded="toolsRead" />
+        <AssistantModel v-model:model="form.model" v-model:settings="form.modelSettings" :catalog="defaults?.catalog ?? []" :inherited="defaults?.inherited" />
+        <AssistantTools v-model:all="form.toolsAll" v-model:picked="form.picked" :tools="tools" :loaded="toolsRead" :inherited="defaults?.defaults.tools" />
         <details class="assistant-section">
-          <summary>Tool approvals <span class="meta">{{ APPROVAL_WORDS[form.approval][0] }}</span></summary>
+          <summary>Tool approvals <span class="meta">{{ approvalLabel(currentApproval) }}</span></summary>
           <div class="field">
             <label class="field-label" for="assistantApproval">When connected tools need permission</label>
             <select id="assistantApproval" v-model="form.approval" aria-describedby="approvalHelp">
+              <option value="default">Inherit ({{ approvalLabel(inheritedApproval) }})</option>
               <option v-for="p in approvals" :key="p" :value="p">{{ APPROVAL_WORDS[p][0] }}</option>
             </select>
-            <p id="approvalHelp" class="field-hint">{{ APPROVAL_WORDS[form.approval][1] }}</p>
-            <p class="field-hint">Required approvals still apply. Built-in tools have their own rules.</p>
+            <p id="approvalHelp" class="field-hint">{{ APPROVAL_WORDS[currentApproval][1] }}</p>
+            <p class="field-hint">Required workspace and role approvals still apply. Built-in tools have their own rules.</p>
           </div>
         </details>
         <details class="assistant-section assistant-privacy">
@@ -348,12 +353,13 @@ async function exportIt() {
           <div class="field">
             <span id="assistantMemoryLabel" class="field-label">Memory store</span>
             <div role="radiogroup" aria-labelledby="assistantMemoryLabel" class="assistant-tools-mode">
+              <label class="choice"><input v-model="form.memory" type="radio" value="default"><span><b>Inherit ({{ MEMORY_WORDS[inheritedMemory].title }})</b></span></label>
               <label class="choice"><input v-model="form.memory" type="radio" value="shared"><span><b>Shared</b><small>Uses your personal long-term memories.</small></span></label>
               <label class="choice"><input v-model="form.memory" type="radio" value="own"><span><b>Its own</b><small>Keeps separate long-term memories.</small></span></label>
               <label class="choice"><input v-model="form.memory" type="radio" value="none"><span><b>None</b><small>Does not use long-term memory.</small></span></label>
             </div>
-            <p v-if="form.memory === 'own'" class="field-hint">{{ apart.length ? `Kept apart on ${apart.join(', ')}.` : 'Separate memory is not available here: no connected server can keep it apart, so it uses the shared one.' }}</p>
-            <p v-else-if="form.memory === 'none'" class="field-hint">{{ memoryServers.length ? `It is not given the tools of ${memoryServers.join(', ')}.` : 'No connected server is known to hold memories, so this changes nothing now.' }}</p>
+            <p v-if="memoryChoice === 'own'" class="field-hint">{{ apart.length ? `Kept apart on ${apart.join(', ')}.` : 'Separate memory is not available here: no connected server can keep it apart, so it uses the shared one.' }}</p>
+            <p v-else-if="memoryChoice === 'none'" class="field-hint">{{ memoryServers.length ? `It is not given the tools of ${memoryServers.join(', ')}.` : 'No connected server is known to hold memories, so this changes nothing now.' }}</p>
           </div>
           <div class="field">
             <span id="assistantSearchLabel" class="field-label">Chat history</span>
@@ -368,6 +374,7 @@ async function exportIt() {
             <div role="group" aria-labelledby="assistantPrivacyLabel" class="assistant-tools-mode">
               <label class="choice"><input v-model="form.searchable" type="checkbox"><span><b>Allow others to search this conversation</b><small>Makes this thread available to chats and assistants with permission to search it.</small></span></label>
             </div>
+            <p v-if="form.searchable && !defaults?.ordinarySearch" class="field-hint">The workspace blocks searches from ordinary chats. Other assistants still need permission.</p>
             <p v-if="!form.searchable && memoryUsed === 'shared'" class="field-hint">This conversation is excluded from chat search. Information saved to shared memory remains available to other assistants.</p>
           </div>
           <p class="assistant-access" aria-live="polite">{{ accessSummary }}</p>
@@ -375,35 +382,35 @@ async function exportIt() {
 
         <!-- How it writes, and when it writes first -->
         <details class="assistant-section">
-          <summary>Replies <span class="meta">{{ form.replyPass === 'on' ? 'Short replies' : form.replyPass === 'off' ? 'Full replies' : 'Workspace style' }}</span></summary>
-          <div class="assistant-tri">
-            <label for="assistantReplyPass">Short replies</label>
-            <select id="assistantReplyPass" v-model="form.replyPass"><option value="default">Default</option><option value="on">Shorten long replies</option><option value="off">Keep full replies</option></select>
-            <label for="assistantNoEmDashes">Em dashes</label>
-            <select id="assistantNoEmDashes" v-model="form.noEmDashes"><option value="default">Default</option><option value="on">Replace</option><option value="off">Keep</option></select>
-            <label for="assistantScreenshots">Page screenshots</label>
-            <select id="assistantScreenshots" v-model="form.screenshots"><option value="default">Default</option><option value="on">Show while browsing</option><option value="off">Don't show</option></select>
+          <summary>Replies <span class="meta">{{ replySummary }}</span></summary>
+          <div v-for="r in REPLIES" :key="r.key" class="field">
+            <label class="field-label" :for="r.workspace">{{ r.label }}</label>
+            <select :id="r.workspace" v-model="form[r.key]">
+              <option value="default">Inherit ({{ defaults?.replies[r.key] ? r.on : r.off }})</option>
+              <option value="on">{{ r.on }}</option><option value="off">{{ r.off }}</option>
+            </select>
           </div>
         </details>
         <details class="assistant-section">
-          <summary>Daily check-in <span class="meta">{{ form.checkIn === 'on' ? form.checkInTime : form.checkIn === 'off' ? 'Off' : 'Workspace default' }}</span></summary>
+          <summary>Daily check-in <span class="meta">{{ form.checkIn === 'on' ? form.checkInTime : form.checkIn === 'off' ? 'Off' : `Inherit (${inheritedTime})` }}</span></summary>
           <div class="field">
             <select id="assistantCheckIn" v-model="form.checkIn" aria-label="Daily check-in">
-              <option v-if="builtin" value="default">The workspace's time</option>
+              <option value="default">Inherit ({{ inheritedTime }})</option>
               <option value="off">None</option>
               <option value="on">Every day at…</option>
             </select>
+            <p v-if="form.checkIn === 'default' && !builtin && defaults.defaults.checkIn?.prompt" class="field-hint">{{ defaults.defaults.checkIn.prompt }}</p>
             <template v-if="form.checkIn === 'on'">
               <input id="assistantCheckInTime" v-model="form.checkInTime" type="time" aria-label="Check-in time" required>
               <textarea v-model="form.checkInPrompt" rows="2" maxlength="4000" aria-label="What to look for"
                         placeholder="What to look for (optional): e.g. new releases of the tools I use" />
             </template>
-            <p class="field-hint">It messages you only when it finds something worth it. Each person has their own schedule.</p>
+            <p class="field-hint">The default applies to new threads. Changing this setting updates your schedule. See Automations for the current schedule.</p>
           </div>
         </details>
       </fieldset>
       </div>
-      <button v-if="original && apart.length && original.def.memory === 'own'" type="button" class="assistant-memories-open" @click="viewMemories">View its memories</button>
+      <button v-if="original && apart.length && (original.def.memory ?? inheritedMemory) === 'own'" type="button" class="assistant-memories-open" @click="viewMemories">View its memories</button>
       <div v-if="armed && remembered !== 0" class="field">
         <span id="assistantFateLabel" class="field-label">{{ remembered === null ? 'It may have memories of its own' : `It has ${remembered} ${remembered === 1 ? 'memory' : 'memories'} of its own` }}</span>
         <div role="radiogroup" aria-labelledby="assistantFateLabel" class="assistant-tools-mode">

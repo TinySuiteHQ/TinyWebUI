@@ -43,7 +43,12 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
   // drops it); for tools and checkIn null is a value, read with the field below.
   const cleared = (k: string) => partial && raw[k] === null && k !== 'name' && k !== 'tools' && k !== 'checkIn';
   if (partial) for (const k of FIELDS) if (cleared(k)) (def as Record<string, unknown>)[k] = null;
-  const has = (k: string) => raw[k] !== undefined && !cleared(k);
+  // null already means all tools or no check-in. A patch must also be able
+  // to remove those explicit choices and resume following workspace defaults.
+  const inherit = (k: string) => partial && (k === 'tools' || k === 'checkIn') && raw[k] === 'inherit';
+  if (inherit('tools')) def.tools = undefined;
+  if (inherit('checkIn')) def.checkIn = undefined;
+  const has = (k: string) => raw[k] !== undefined && !cleared(k) && !inherit(k);
   const text = (k: 'name' | 'description' | 'prompt' | 'model', max: number) => {
     if (!has(k)) return;
     if (typeof raw[k] !== 'string') { problems.push(`${k} must be text`); return; }
@@ -170,7 +175,7 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
 export function mergeDefinition(current: AssistantDef, patch: Partial<AssistantDef>): AssistantDef {
   const next = { ...current, ...patch } as AssistantDef & Record<string, unknown>;
   if (patch.chatSearch && current.chatSearch) next.chatSearch = { ...current.chatSearch, ...patch.chatSearch };
-  for (const k of Object.keys(next)) if (next[k] === null && k !== 'tools' && k !== 'checkIn') delete next[k];
+  for (const k of Object.keys(next)) if (next[k] === undefined || (next[k] === null && k !== 'tools' && k !== 'checkIn')) delete next[k];
   return next;
 }
 

@@ -2,8 +2,8 @@
 import { computed, ref } from 'vue';
 import type { AssistantToolsReply } from '../../../../shared/api.ts';
 
-const props = defineProps<{ tools: AssistantToolsReply, loaded: boolean }>();
-const all = defineModel<boolean>('all', { required: true });
+const props = defineProps<{ tools: AssistantToolsReply, loaded: boolean, workspace?: boolean, inherited?: string[] | null }>();
+const all = defineModel<boolean | null>('all', { required: true });
 const picked = defineModel<Set<string>>('picked', { required: true });
 const query = ref('');
 const search = computed(() => query.value.trim().toLowerCase());
@@ -35,7 +35,9 @@ const groups = computed(() => {
     return { name, title, whole, rows, visible, count: rows.filter(t => t.checked).length };
   }).filter(g => g.visible.length || (g.name && !search.value));
 });
+const inheritedText = computed(() => !props.inherited ? 'All tools' : !props.inherited.length ? 'Basics only' : props.inherited.length + ' selected');
 const summary = computed(() => {
+  if (all.value === null) return `Inherit (${inheritedText.value})`;
   if (all.value) return 'All tools';
   if (!picked.value.size) return 'Basics only';
   if (!props.loaded) return 'Custom';
@@ -70,10 +72,12 @@ function toggle(name: string, group?: Group) {
   <details class="assistant-section">
     <summary><span>Tools</span><span class="meta">{{ summary }}</span></summary>
     <div class="assistant-tools-mode tool-scope" role="radiogroup" aria-label="Tool access">
+      <label v-if="!workspace" class="choice inherit-tools"><input v-model="all" type="radio" name="toolScope" :value="null"><b>Inherit ({{ inheritedText }})</b></label>
       <label class="choice"><input v-model="all" type="radio" name="toolScope" :value="true"><b>All tools</b></label>
       <label class="choice"><input v-model="all" type="radio" name="toolScope" :value="false"><b>Custom</b></label>
     </div>
-    <p v-if="all" class="field-hint">Includes tools you gain access to later.</p>
+    <p v-if="all === null" class="field-hint">{{ inherited?.length ? inherited.map(t => labels.get(t) ?? t).join(', ') : 'Follows the workspace default for assistants.' }}</p>
+    <p v-else-if="all" class="field-hint">Includes tools you gain access to later.</p>
     <template v-else>
       <p class="field-hint">The assistant can always ask questions, track tasks, read attachments and retrieve earlier context.</p>
       <p v-if="!loaded" class="int-error">Couldn’t load tools. Your saved choices are preserved. Reopen this editor to try again.</p>

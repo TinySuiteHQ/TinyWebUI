@@ -9,7 +9,7 @@
  * still read as loose JSON, api.ts's default, and move here as their area is
  * next touched.
  */
-import type { AssistantAvatar, AssistantDef, SearchAs } from './assistant.ts';
+import type { AssistantAvatar, AssistantDef, AssistantWorkspaceDefaults, AssistantModelSettings, SearchAs } from './assistant.ts';
 import type { ToolPrefs } from './tool_prefs.ts';
 import type { AuthMode, CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKey, RoleSettingKey, ThinkingChoice, ThinkingLevel, ThinkingSend, ToolApproval } from './settings.ts';
 
@@ -306,6 +306,21 @@ export interface AssistantDetailReply extends AssistantListing {
   def: AssistantDef;
 }
 
+export interface AssistantModelView extends ModelChoice {
+  values: AssistantModelSettings;
+  enforced: string[];
+  toolApproval?: ToolApproval;
+}
+export interface AssistantDefaultsReply {
+  catalog: AssistantModelView[];
+  inherited: AssistantModelView | null;
+  defaults: AssistantWorkspaceDefaults;
+  replies: { replyPass: boolean; noEmDashes: boolean; screenshots: boolean };
+  tinyPrompt?: string;
+  tinyTime: string;
+  ordinarySearch: boolean;
+}
+
 /** GET /api/assistants/tools: what an assistant may be given, out of what this person may use. */
 export interface AssistantToolsReply {
   /**
@@ -353,6 +368,7 @@ export interface ConfigReply {
   autoTitle?: boolean;
   progressUpdates?: boolean;
   assistantEnabled?: boolean;
+  assistantDefaults?: AssistantWorkspaceDefaults;
   assistantModel?: string;
   assistantPrompt?: string;
   assistantReplyPass?: boolean;

@@ -853,6 +853,114 @@
       "type": "boolean",
       "x-change": "editable (UI writes it back here)"
     },
+    "assistantDefaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-change": "editable (UI writes it back here)",
+      "properties": {
+        "modelSettings": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "temperature": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 2
+            },
+            "maxTokens": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "maxToolRounds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            },
+            "thinking": {
+              "enum": [
+                "provider",
+                "off",
+                "minimal",
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            },
+            "cacheMode": {
+              "enum": [
+                "auto",
+                "implicit",
+                "explicit",
+                "rolling",
+                "off"
+              ]
+            },
+            "cacheTtl": {
+              "enum": [
+                "5m",
+                "1h"
+              ]
+            },
+            "reasoningReplay": {
+              "enum": [
+                "auto",
+                "omit",
+                "reasoning_content",
+                "reasoning_details"
+              ]
+            }
+          }
+        },
+        "tools": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "description": "Server names, tool names or built-in tools; null or unset: all."
+        },
+        "approval": {
+          "enum": [
+            "ask-writes",
+            "ask-all",
+            "workspace",
+            "never"
+          ]
+        },
+        "memory": {
+          "enum": [
+            "shared",
+            "own",
+            "none"
+          ]
+        },
+        "checkIn": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "required": [
+            "time"
+          ],
+          "properties": {
+            "time": {
+              "type": "string",
+              "description": "HH:MM"
+            },
+            "prompt": {
+              "type": "string",
+              "maxLength": 4000
+            }
+          }
+        }
+      }
+    },
     "assistantModel": {
       "type": "string",
       "x-change": "editable (UI writes it back here)"

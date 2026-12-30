@@ -5,6 +5,7 @@
  * /api/config, turned back into a config patch on save. Keys are write-only:
  * a blank key field means "keep it".
  */
+import type { AssistantWorkspaceDefaults } from '../../../../shared/assistant.ts';
 import { newId } from '../../core/id.ts';
 import * as SETTING from '../../../../shared/settings.ts';
 import { CACHE_MODES, CACHE_TTLS, REASONING_REPLAY, MODEL_NUMBER_FIELDS, MODEL_SELECT_FIELDS, options } from '../../chat/composer/model_options.ts';
@@ -59,6 +60,7 @@ export type Form = Record<string, string>;
 
 export type Draft = {
   form: Form,
+  assistantDefaults: AssistantWorkspaceDefaults,
   connectors: ConnectorDraft[],
   models: ModelDraft[],
   /** Whether the top-level endpoint serves anything (set in code or the environment). */
@@ -133,6 +135,7 @@ export function fromConfig(cfg: ConfigReply): Draft {
   };
   return {
     form,
+    assistantDefaults: { ...cfg.assistantDefaults },
     connectors: (cfg.connectors || []).map(connectorDraft),
     models: (cfg.models || []).map(modelDraft),
     defaultEndpoint: Boolean(cfg.usesDefaultEndpoint),
@@ -255,6 +258,7 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
       reasoningReplay: f.reasoningReplay,
       extraBody: (f.extraBody || '').trim() ? JSON.parse(f.extraBody || "{}") : {},
       // Tiny assistant (panels/tiny): the workspace's, so an admin's like the catalog.
+      assistantDefaults: d.assistantDefaults,
       assistantEnabled: f.assistantEnabled === 'true',
       assistantModel: (f.assistantModel || '').trim(),
       // Kept as typed, like systemPrompt; only blank means the built-in.

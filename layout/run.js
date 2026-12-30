@@ -559,7 +559,7 @@ const STATES = [
       await page.click('#newAssistant');
       await page.waitForSelector('dialog[open] .assistant-fields');
       await page.locator('.assistant-section > summary').filter({ hasText: /^Tools/ }).click();
-      await page.locator('dialog[open] .assistant-tools-mode input[type=radio]').nth(1).check();
+      await page.getByRole('radio', { name: 'Custom', exact: true }).check();
       await settle(page);
       return true;
     }
@@ -688,6 +688,20 @@ const STATES = [
     }
   },
   {
+    name: 'assistant workspace defaults',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-tiny');
+      await page.waitForSelector('#tiny.open .assistant-defaults');
+      await page.locator('#tiny .assistant-section > summary').evaluateAll(rows => {
+        for (const row of rows) row.parentElement.open = true;
+        rows[0].scrollIntoView({ block: 'start' });
+      });
+      await settle(page);
+      return true;
+    }
+  },
+  {
     name: 'assistant model overrides',
     run: async (page, shape) => {
       await openSidebarItem(page, shape, '#open-assistants');
@@ -727,7 +741,7 @@ const STATES = [
       await page.locator('.assistant-section > summary').filter({ hasText: /^Tools/ }).click();
       await page.getByRole('radio', { name: 'Custom', exact: true }).check();
       await page.getByRole('checkbox', { name: 'Search conversations' }).check();
-      await page.getByRole('radio', { name: 'All tools' }).check();
+      await page.getByRole('radio', { name: 'All tools', exact: true }).check();
       await page.getByRole('radio', { name: 'Custom', exact: true }).check();
       assert.equal(await page.getByRole('checkbox', { name: 'Search conversations' }).isChecked(), true);
       await page.locator('summary').filter({ hasText: /^Tool approvals/ }).click();
@@ -752,7 +766,7 @@ const STATES = [
       await page.click('#newAssistant');
       await page.waitForSelector('dialog[open] .assistant-fields');
       await page.locator('.assistant-section > summary').filter({ hasText: /^Tools/ }).click();
-      await page.locator('dialog[open] .assistant-tools-mode input[type=radio]').nth(1).check();
+      await page.getByRole('radio', { name: 'Custom', exact: true }).check();
       const tools = page.locator('.assistant-tools');
       const server = tools.locator('.assistant-server').filter({ hasText: 'toy' });
       await server.locator('summary').click();

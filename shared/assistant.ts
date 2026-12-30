@@ -110,6 +110,11 @@ export interface AssistantDef {
   checkIn?: { time: string; prompt?: string } | null;
 }
 
+// Workspace defaults are a subset of a definition. Search visibility always
+// belongs to the individual conversation.
+export const ASSISTANT_DEFAULT_KEYS = ['modelSettings', 'tools', 'approval', 'memory', 'checkIn'] as const satisfies readonly (keyof AssistantDef)[];
+export type AssistantWorkspaceDefaults = Pick<AssistantDef, typeof ASSISTANT_DEFAULT_KEYS[number]>;
+
 /** The file an assistant is exported to and created from (`tinywebui assistants create <file>`). */
 export const ASSISTANT_FILE = 'tinywebui.assistant';
 

@@ -745,3 +745,13 @@ button.live-shot:active:not(:disabled) { transform: none; }
 
 .assistant-model .field, .assistant-model > details, .assistant-model > .link { margin-block: .875rem; }
 .assistant-model .meta { max-width: 70%; overflow-wrap: anywhere; text-align: right; }
+.tool-scope .inherit-tools { grid-column: 1 / -1; }
+.tool-scope + .field-hint { overflow-wrap: anywhere; }
+.assistant-section[open] > .field + .field { margin-top: .875rem; }
+#tiny .assistant-defaults { border: 0; min-width: 0; margin: 0; padding: 0; }
+#tiny .assistant-section { padding: .875rem 0; border-top: 1px solid var(--line); font-size: var(--fs-ui); }
+#tiny .assistant-model .field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; }
+#tiny .assistant-model .field .field-hint { grid-column: 1 / -1; }
+@container (max-width: 480px) {
+  #tiny .assistant-model .field { grid-template-columns: minmax(0, 1fr); }
+}

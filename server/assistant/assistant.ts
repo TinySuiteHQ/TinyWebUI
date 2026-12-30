@@ -20,7 +20,7 @@
  */
 import {
   ASSISTANT_KIND, ASSISTANT_NAME, DEFAULT_ASSISTANT_PROMPT, REACTIONS, NOTHING_TODAY, CORE_TOOLS, TINY_ID, isReaction, messengerFrame,
-  DEFAULT_CHAT_SEARCH, threadSearchAs, type ApprovalPreset, type AssistantDef, type ChatSearch, type MemoryMode
+  DEFAULT_CHAT_SEARCH, threadSearchAs, type ApprovalPreset, type AssistantDef, type AssistantWorkspaceDefaults, type ChatSearch, type MemoryMode
 } from '../../shared/assistant.ts';
 import { validateSchedule } from '../automations/automation.ts';
 import { mergeDefinition } from './definition.ts';
@@ -124,6 +124,7 @@ export function callReact(args: ToolArgs, { store, chatId, onReact }: Pick<ToolC
 
 /** The part of the config an assistant falls back to (assistant* keys: the workspace's defaults). */
 export interface AssistantDefaults {
+  assistantDefaults?: AssistantWorkspaceDefaults;
   assistantModel?: string; assistantPrompt?: string; assistantReplyPass?: boolean;
   assistantNoEmDashes?: boolean; assistantScreenshots?: boolean; assistantCheckIn?: string;
 }
@@ -160,16 +161,17 @@ export function personaPrompt(a: Assistant, cfg: AssistantDefaults): string {
 
 export function resolveAssistant(a: Assistant, cfg: AssistantDefaults): ResolvedAssistant {
   const d = a.def;
+  const defaults = cfg.assistantDefaults;
   const or = (own: boolean | null | undefined, workspace: boolean | undefined) => (typeof own === 'boolean' ? own : workspace !== false);
   return {
     id: a.id,
     name: d.name,
     model: d.model || cfg.assistantModel || null,
-    modelSettings: d.modelSettings,
+    modelSettings: defaults?.modelSettings ? { ...defaults.modelSettings, ...d.modelSettings } : d.modelSettings,
     prompt: personaPrompt(a, cfg),
-    tools: d.tools ?? null,
-    approval: d.approval ?? 'workspace',
-    memory: d.memory ?? 'shared',
+    tools: d.tools === undefined ? defaults?.tools ?? null : d.tools,
+    approval: d.approval ?? defaults?.approval ?? 'workspace',
+    memory: d.memory ?? defaults?.memory ?? 'shared',
     chatSearch: { ...DEFAULT_CHAT_SEARCH, ...d.chatSearch },
     replyPass: or(d.replyPass, cfg.assistantReplyPass),
     plain: or(d.noEmDashes, cfg.assistantNoEmDashes),
@@ -213,7 +215,10 @@ export function checkInOf(a: Assistant, cfg: AssistantDefaults): { cron: string;
   let time: string | undefined;
   let focus = '';
   if (a.def.checkIn === undefined && isTiny(a)) time = cfg.assistantCheckIn ?? '09:00';
-  else if (a.def.checkIn) { time = a.def.checkIn.time; focus = a.def.checkIn.prompt ?? ''; }
+  else {
+    const daily = a.def.checkIn === undefined ? cfg.assistantDefaults?.checkIn : a.def.checkIn;
+    if (daily) { time = daily.time; focus = daily.prompt ?? ''; }
+  }
   const at = /^(\d{2}):(\d{2})$/.exec(time ?? '');
   if (!at) return null;
   return { cron: `${Number(at[2])} ${Number(at[1])} * * *`, prompt: dailyPrompt(a.def.name, focus) };
