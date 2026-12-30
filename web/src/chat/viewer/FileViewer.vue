@@ -12,6 +12,7 @@ import { api } from '../../core/api.ts';
 import { useViewer, isPictureMime, outputUrl } from '../../stores/viewer.ts';
 import Icon from '../../ui/Icon.vue';
 import Modal from '../../ui/Modal.vue';
+import EditImage from '../transcript/EditImage.vue';
 import Markdown from '../Markdown.vue';
 
 const viewer = useViewer();
@@ -83,6 +84,7 @@ function onKey(e: KeyboardEvent) {
         <Icon :name="item.kind === 'image' ? 'image' : 'doc'" />
         <h2 id="viewerTitle" :title="item.name">{{ item.name }}</h2>
         <span v-if="viewer.items.length > 1" class="viewer-count">{{ viewer.index + 1 }} of {{ viewer.items.length }}</span>
+        <EditImage v-if="mode === 'image'" :src="picture" :name="item.name" :again="item.kind === 'output'" />
         <a v-if="download" class="btn viewer-download" :href="download" :download="item.name">Download</a>
         <button type="button" class="icon-btn" aria-label="Close" title="Close (Esc)" @click="viewer.close()"><Icon name="x" /></button>
       </header>

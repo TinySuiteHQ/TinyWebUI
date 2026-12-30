@@ -24,7 +24,7 @@ export const MANAGE_ASSISTANT = 'manage_assistant';
  * and the memory server are among them). It asks every time, narrowing or not,
  * so no assistant widens its own access on an old "always allow".
  */
-const ACCESS_FIELDS = ['memory', 'chatSearch', 'searchable', 'tools'] as const;
+const ACCESS_FIELDS = ['imageModel', 'memory', 'chatSearch', 'searchable', 'tools'] as const;
 export function changesAccess(args: ToolArgs): boolean {
   const def = args?.definition;
   // Deleting memories cannot be undone, so that asks every time too.
@@ -52,7 +52,7 @@ export function assistantToolDef(): ToolDef {
           memories: { type: 'string', enum: ['keep', 'delete'], description: 'delete: what happens to what it remembered on its own. Ask the user which.' },
           definition: {
             type: 'object',
-            description: 'create: the whole assistant (name required); update: only the fields to change (null resets a field except tools and checkIn, which use "inherit").',
+            description: 'create: the whole assistant (name required); update: only the fields to change (null resets a field except imageModel, tools and checkIn, which use "inherit").',
             properties: {
               name: { type: 'string', description: 'Up to 40 characters.' },
               description: { type: 'string', description: 'One line shown under its name.' },
@@ -66,6 +66,7 @@ export function assistantToolDef(): ToolDef {
                 }
               },
               model: { type: ['string', 'null'], description: 'A permitted catalog id, or null to inherit.' },
+              imageModel: { type: ['string','null'], description: 'Image catalog ID, null to disable, or "inherit" on update.' },
               modelSettings: { ...ASSISTANT_MODEL_SCHEMA, type: ['object', 'null'], description: 'Replaces the model overrides as a group. Keep unchanged values from list. Null resets all.' },
               tools: {
                 anyOf: [{ type: ['array', 'null'], items: { type: 'string' } }, { const: 'inherit' }],
@@ -122,6 +123,7 @@ const searches = (def: AssistantDef) => {
 const line = (a: { id: string; shared: boolean; builtin: string | null; def: AssistantDef }, defaults: AssistantDefaults['assistantDefaults']) =>
   `- ${a.def.name} (id ${a.id}${a.builtin === CONFIG_OWNED ? ', set in the config file' : a.builtin ? ', built in' : a.shared ? ', shared' : ', yours'})${a.def.description ? `: ${a.def.description}` : ''}`
   + (a.def.model ? `; model: ${a.def.model}` : '')
+  + (a.def.imageModel !== undefined ? ' image model: ' + (a.def.imageModel ?? 'off') : '')
   + (a.def.modelSettings ? `; modelSettings: ${JSON.stringify(a.def.modelSettings)}` : '')
   + `; tools: ${((a.def.tools === undefined ? defaults?.tools : a.def.tools)?.join(', ') ?? 'all') || 'basics only'}; memory: ${a.def.memory ?? defaults?.memory ?? 'shared'}`
   + `; searches: ${searches(a.def)}; searchable by others: ${a.def.searchable ? 'yes' : 'no'}`;

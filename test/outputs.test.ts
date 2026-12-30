@@ -227,7 +227,7 @@ test('imageGeneration is validated', () => {
   const base = { ...DEFAULTS, connectors: [{ id: 'img', baseUrl: 'http://x' }] };
   const problems = (g: unknown) => configProblems({ ...base, imageGeneration: g }).filter((m) => m.includes('imageGeneration'));
   assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, model: 'm', connector: 'img' }), []);
-  assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, api: 'magic' }), ['imageGeneration.api must be one of images, chat']);
+  assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, api: 'magic' }), ['imageGeneration.api must be one of images, chat, references']);
   assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, connector: 'nope' }), ['imageGeneration.connector "nope" is not one of the connectors']);
   assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, size: 'big' }), ['imageGeneration.size must look like 1024x1024']);
   assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, colour: 'red' }), ['unknown setting "imageGeneration.colour"']);

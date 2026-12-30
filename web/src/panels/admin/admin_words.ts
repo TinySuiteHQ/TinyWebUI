@@ -25,6 +25,8 @@ export const when = (ts: number | null | undefined) => (ts ? new Date(ts).toLoca
 export const FEATURE_INFO: Record<string, [string, string]> = {
   [FEATURE.CHAT]: ['Chat', 'Talk to the models'],
   [FEATURE.ATTACHMENTS]: ['Attach files', 'Add documents to a chat'],
+  [FEATURE.IMAGE_CREATE]: ['Generate images', 'Create pictures with the configured image model'],
+  [FEATURE.IMAGE_EDIT]: ['Edit images', 'Send selected images to the image model'],
   [FEATURE.IMAGES]: ['Images', 'Send pictures to models that can see'],
   [FEATURE.SEARCH]: ['Search', 'Search their past chats'],
   [FEATURE.FOLDERS]: ['Folders', 'Sort chats into folders'],
@@ -38,7 +40,7 @@ export const FEATURE_INFO: Record<string, [string, string]> = {
   [FEATURE.OVERSIGHT]: ['Oversight', "Read other people's chats; every look is audited"]
 };
 export const FEATURE_GROUPS: [string, string[]][] = [
-  ['In a chat', [FEATURE.CHAT, FEATURE.ATTACHMENTS, FEATURE.IMAGES, FEATURE.SEARCH, FEATURE.FOLDERS, FEATURE.MODEL_PICKER, FEATURE.TOOLS]],
+  ['In a chat', [FEATURE.CHAT, FEATURE.ATTACHMENTS, FEATURE.IMAGES, FEATURE.IMAGE_CREATE, FEATURE.IMAGE_EDIT, FEATURE.SEARCH, FEATURE.FOLDERS, FEATURE.MODEL_PICKER, FEATURE.TOOLS]],
   ['Their own space', [FEATURE.AUTOMATIONS, FEATURE.STATISTICS, FEATURE.INTEGRATIONS]],
   ['Running the place', [FEATURE.SETTINGS, FEATURE.MCP, FEATURE.OVERSIGHT]]
 ];

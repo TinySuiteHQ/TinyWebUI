@@ -14,6 +14,7 @@ import { FEATURE } from '../../../../shared/features.ts';
 import type { ImageSummary, ImagesReply } from '../../../../shared/api.ts';
 import { useAttachments, type Lane } from '../../stores/attachments.ts';
 import { useChat } from '../../stores/chat.ts';
+import { useChatTools } from '../../stores/tools.ts';
 import { useSession } from '../../stores/session.ts';
 import type { Doc } from '../../model/turn_model.ts';
 import Modal from '../../ui/Modal.vue';
@@ -26,6 +27,7 @@ const emit = defineEmits<{ close: [] }>();
 const attachments = useAttachments();
 const chat = useChat();
 const session = useSession();
+const imageTools = useChatTools();
 
 const rows = ref<Row[] | null>(null);
 const filter = ref('');
@@ -50,7 +52,7 @@ function imageRow(i: ImageSummary): Row {
   const name = i.filename || i.chatTitle;
   return {
     key: `i:${i.messageId}:${i.index}`, name, type: 'Image', created_at: i.created_at,
-    blocked: session.modelAcceptsImages ? '' : 'The current model does not take images',
+    blocked: (session.modelAcceptsImages || imageTools.imageEditor) ? '' : 'The current model does not take images',
     attach: async () => {
       const blob = await api.blob(`/api/images/${i.messageId}/${i.index}`);
       return attachments.stage(new File([blob], i.filename || `image.${i.mime.split('/')[1] || 'png'}`, { type: i.mime }), props.lane);

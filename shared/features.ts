@@ -8,6 +8,8 @@ export const FEATURE = Object.freeze({
   CHAT: 'chat',
   ATTACHMENTS: 'attachments',
   IMAGES: 'images',
+  IMAGE_CREATE: 'image-create',
+  IMAGE_EDIT: 'image-edit',
   SEARCH: 'search',
   FOLDERS: 'folders',
   AUTOMATIONS: 'automations',

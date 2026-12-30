@@ -28,3 +28,32 @@ export function rasterType(data: Buffer): string | null {
   const type = imageType(data);
   return type && RASTER_TYPES.has(type) ? type : null;
 }
+
+/** Bound decoded dimensions before handing an image to a provider or showing its output. */
+export function boundedRaster(data: Buffer, mime: string): boolean {
+  const valid = (w: number, h: number) => w > 0 && h > 0 && Math.max(w,h) <= 16384 && w*h <= 64_000_000;
+  if (data.length < 24 || rasterType(data) !== mime) return false;
+  if (mime === 'image/png') return data.toString('latin1',12,16) === 'IHDR' && valid(data.readUInt32BE(16),data.readUInt32BE(20));
+  if (mime === 'image/gif') return valid(data.readUInt16LE(6),data.readUInt16LE(8));
+  if (mime === 'image/webp' && data.length >= 30) {
+    switch (data.toString('latin1',12,16)) {
+      case 'VP8X': return valid(1+data.readUIntLE(24,3),1+data.readUIntLE(27,3));
+      case 'VP8 ': return valid(data.readUInt16LE(26)&0x3fff,data.readUInt16LE(28)&0x3fff);
+      case 'VP8L': {
+        const bits = data.readUInt32LE(21);
+        return valid(1+(bits&0x3fff),1+((bits>>>14)&0x3fff));
+      }
+    }
+  }
+  if (mime === 'image/jpeg') {
+    for (let p = 2; p+9 <= data.length && data[p] === 255;) {
+      const marker = data[p+1];
+      if (marker === 255) { p++; continue; }
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4,0xc8,0xcc].includes(marker))
+        return valid(data.readUInt16BE(p+7),data.readUInt16BE(p+5));
+      if (marker === 0xda || marker === 0xd9) break;
+      p += 2+data.readUInt16BE(p+2);
+    }
+  }
+  return false;
+}

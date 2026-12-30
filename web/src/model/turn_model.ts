@@ -28,7 +28,7 @@ export type Doc = ChatDocument;
 export type Img = ChatImage;
 /** An image as a request carries it. */
 export const wireImage = (img: Img) => img.messageId === undefined
-  ? { mime: img.mime, data: img.data ?? img.dataBase64 }
+  ? { ...(img.referenceOnly && { referenceOnly: true }), mime: img.mime, data: img.data ?? img.dataBase64 }
   : { messageId: img.messageId, index: img.index };
 export function imageSource(img: Img, chatId: string | null): string {
   if (img.messageId !== undefined && chatId) return `/api/chats/${encodeURIComponent(chatId)}/image/${img.messageId}/${img.index}`;
@@ -61,7 +61,7 @@ export type Entry =
   | { kind: 'note', id: string, text: string, at: number | null, draft: boolean }
   | { kind: 'usage', id: string, raw: RawUsage };
 
-export type Approval = { kind: 'approval', callId: string, name: string, allowAlways?: boolean };
+export type Approval = { kind: 'approval', callId: string, name: string, allowAlways?: boolean, image?: import('../../../shared/image_models.ts').ImagePreview };
 export type Question = {
   kind: 'question', callId: string | null, qid: string, question: string,
   choices: string[], allowFreeText: boolean, deadline: number | null
@@ -418,7 +418,7 @@ const HANDLERS: Record<EventType, Handler> = {
     const s = step(turn, ev.id);
     if (s) s.state = 'waiting';
     if (!turn.pending.some((p) => p.kind === 'approval' && p.callId === ev.id)) {
-      turn.pending.push({ kind: 'approval', callId: ev.id, name: ev.name || s?.name || '', ...(ev.allowAlways === false ? { allowAlways: false } : {}) });
+      turn.pending.push({ kind: 'approval', callId: ev.id, name: ev.name || s?.name || '', ...(ev.image && { image: ev.image }), ...(ev.allowAlways === false ? { allowAlways: false } : {}) });
     }
     turn.status = 'Waiting for your approval';
   },

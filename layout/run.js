@@ -668,6 +668,23 @@ const STATES = [
   },
   { name: 'drawer', run: async (page, { narrow }) => { if (!narrow) return false; await page.click('#menu'); return true; } },
   {
+    name: 'image models',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-models');
+      await page.click('#addImageModel');
+      await page.fill('#imModel0', 'example-art');
+      await page.fill('#imRefs0', '3');
+      await page.selectOption('#imApi0', 'references');
+      await page.locator('.image-entry details summary').click();
+      await page.fill('#sizes0', '1024x1024, 1536x1024');
+      await page.locator('#sizes0').blur();
+      await page.selectOption('#size0', '1024x1024');
+      await settle(page);
+      return true;
+    }
+  },
+  {
     name: 'model editor',
     run: async (page, shape) => {
       await openSettings(page, shape);

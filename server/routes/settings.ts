@@ -59,7 +59,7 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
       const patch = await readJson(req);
       // Credentials and routing: the sole user or an admin, not any role that
       // was merely granted the settings feature.
-      const secret = Object.keys(patch).filter((k) => SECRET_PATCH_KEYS.has(k) || ['toolApproval', 'confirmTools', 'autoApproveTools', 'assistantDefaults'].includes(k));
+      const secret = Object.keys(patch).filter((k) => SECRET_PATCH_KEYS.has(k) || ['toolApproval', 'confirmTools', 'autoApproveTools', 'assistantDefaults', 'imageGeneration'].includes(k));
       if (secret.length && !auth.isAdmin) return json(res, 403, { error: `only an admin can change: ${secret.join(', ')}` });
       saveConfig(patch, actor(auth));
       audit('admin.config_changed', { by: auth.userId ?? null });

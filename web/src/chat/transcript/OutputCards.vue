@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EditImage from './EditImage.vue';
 /**
  * The files a turn made (create_file, generate_image), under its answer:
  * pictures as thumbnails, everything else as a card with its size. Each
@@ -26,9 +27,12 @@ function open(out: OutputRef) {
 <template>
   <div class="turn-outputs">
     <div v-if="pictures.length" class="msg-images output-images">
-      <button v-for="o in pictures" :key="o.id" type="button" class="msg-image-btn" :title="`Open ${o.filename}`" @click="open(o)">
-        <img class="msg-image-thumb output-image" :src="outputUrl(o.id)" :alt="o.filename" loading="lazy">
-      </button>
+      <div v-for="o in pictures" :key="o.id" class="picture-actions">
+        <button type="button" class="msg-image-btn" :title="`Open ${o.filename}`" @click="open(o)">
+          <img class="msg-image-thumb output-image" :src="outputUrl(o.id)" :alt="o.filename" loading="lazy">
+        </button>
+        <EditImage :src="outputUrl(o.id)" :name="o.filename" again />
+      </div>
     </div>
     <div v-if="files.length" class="output-files">
       <div v-for="o in files" :key="o.id" class="output-file">

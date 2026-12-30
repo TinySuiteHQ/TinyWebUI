@@ -24,7 +24,7 @@ const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
 // An emoji, maybe with modifiers and joiners: short, and nothing that could be markup.
 const EMOJI = /^[^\s<>&"'`\\]{1,16}$/u;
 
-const FIELDS = new Set(['name', 'description', 'avatar', 'prompt', 'model', 'modelSettings', 'tools', 'approval', 'memory', 'chatSearch', 'searchable', 'replyPass', 'noEmDashes', 'screenshots', 'checkIn']);
+const FIELDS = new Set(['name', 'description', 'avatar', 'prompt', 'model', 'imageModel', 'modelSettings', 'tools', 'approval', 'memory', 'chatSearch', 'searchable', 'replyPass', 'noEmDashes', 'screenshots', 'checkIn']);
 // What a file carries around the definition itself.
 const FILE_FIELDS = new Set(['format', 'version']);
 
@@ -40,12 +40,13 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
   if (!isObject(raw)) return { def, problems: ['an assistant must be a JSON object'] };
   for (const key of Object.keys(raw)) if (!FIELDS.has(key) && !FILE_FIELDS.has(key)) problems.push(`"${key}" is not an assistant setting`);
   // A PATCH puts an optional setting back to its default with null (mergeDefinition
-  // drops it); for tools and checkIn null is a value, read with the field below.
-  const cleared = (k: string) => partial && raw[k] === null && k !== 'name' && k !== 'tools' && k !== 'checkIn';
+  // drops it); for tools, imageModel and checkIn null is a value, read with the field below.
+  const cleared = (k: string) => partial && raw[k] === null && k !== 'name' && k !== 'tools' && k !== 'checkIn' && k !== 'imageModel';
   if (partial) for (const k of FIELDS) if (cleared(k)) (def as Record<string, unknown>)[k] = null;
-  // null already means all tools or no check-in. A patch must also be able
+  // null already means all tools, no image model or no check-in. A patch must also be able
   // to remove those explicit choices and resume following workspace defaults.
-  const inherit = (k: string) => partial && (k === 'tools' || k === 'checkIn') && raw[k] === 'inherit';
+  const inherit = (k: string) => partial && (k === 'tools' || k === 'checkIn' || k === 'imageModel') && raw[k] === 'inherit';
+  if (inherit('imageModel')) def.imageModel = undefined;
   if (inherit('tools')) def.tools = undefined;
   if (inherit('checkIn')) def.checkIn = undefined;
   const has = (k: string) => raw[k] !== undefined && !cleared(k) && !inherit(k);
@@ -64,6 +65,10 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
   text('prompt', PROMPT_MAX);
   text('model', 200);
 
+  if (has('imageModel')) {
+    if (raw.imageModel === null || (typeof raw.imageModel === 'string' && /^(?!inherit$)[A-Za-z0-9_-]{1,64}$/.test(raw.imageModel))) def.imageModel = raw.imageModel;
+    else problems.push('imageModel must be a catalog id or null');
+  }
   if (has('modelSettings')) {
     const settings = raw.modelSettings;
     if (!isObject(settings)) problems.push('modelSettings must be an object');
@@ -175,7 +180,7 @@ export function checkDefinition(raw: unknown, { partial = false } = {}): { def: 
 export function mergeDefinition(current: AssistantDef, patch: Partial<AssistantDef>): AssistantDef {
   const next = { ...current, ...patch } as AssistantDef & Record<string, unknown>;
   if (patch.chatSearch && current.chatSearch) next.chatSearch = { ...current.chatSearch, ...patch.chatSearch };
-  for (const k of Object.keys(next)) if (next[k] === undefined || (next[k] === null && k !== 'tools' && k !== 'checkIn')) delete next[k];
+  for (const k of Object.keys(next)) if (next[k] === undefined || (next[k] === null && k !== 'tools' && k !== 'checkIn' && k !== 'imageModel')) delete next[k];
   return next;
 }
 

@@ -10,9 +10,19 @@ import { fileKind } from '../../core/file_kind.ts';
 import Icon from '../../ui/Icon.vue';
 
 const props = withDefaults(defineProps<{ lane?: Lane }>(), { lane: 'compose' });
+import { useSession } from '../../stores/session.ts';
+import { useChatTools } from '../../stores/tools.ts';
+const tools = useChatTools();
+const session = useSession();
 const attachments = useAttachments();
 const staged = computed(() => (props.lane === 'edit' ? attachments.editing : attachments.pending));
 
+const pictures = computed(() => staged.value.filter(a => a.isImage));
+function earlier(a: Staged) {
+  const idx = staged.value.indexOf(a);
+  const previous = pictures.value[pictures.value.indexOf(a)-1];
+  if (idx >= 0 && previous) staged.value.splice(staged.value.indexOf(previous),0,...staged.value.splice(idx,1));
+}
 function size(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
@@ -35,9 +45,16 @@ const detail = (a: Staged) => a.error || [fileKind(stagedName(a)).label, a.file 
           <span class="attachment-card-detail">{{ detail(a) }}</span>
         </span>
       </template>
+      <div v-if="a.isImage && (tools.imageEditor || a.referenceOnly)" class="image-choice">
+        <label><input v-model="a.referenceOnly" type="checkbox" :disabled="!session.modelAcceptsImages"> Editing only</label>
+        <button v-if="pictures.indexOf(a) > 0" type="button" class="link" @click="earlier(a)">Move earlier</button>
+      </div>
       <button type="button" class="attachment-remove" :aria-label="`Remove ${stagedName(a)}`" @click="attachments.remove(a, lane)">
         <Icon name="x" />
       </button>
     </div>
+    <small v-if="pictures.some(a => a.referenceOnly)" class="editing-note">
+      {{ tools.imageEditor ? 'Only ' + tools.imageEditor.label + ' receives these for editing. Up to ' + tools.imageEditor.maxReferences + ' sources.' : 'Editing unavailable. Enable image editing or remove the sources.' }}
+    </small>
   </div>
 </template>

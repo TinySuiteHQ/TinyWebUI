@@ -755,3 +755,10 @@ button.live-shot:active:not(:disabled) { transform: none; }
 @container (max-width: 480px) {
   #tiny .assistant-model .field { grid-template-columns: minmax(0, 1fr); }
 }
+
+.picture-actions { max-width: 100%; display: flex; flex-direction: column; align-items: start; gap: .25rem; }
+.edit-picture { font-size: var(--fs-small); white-space: nowrap; }
+.image-choice { display: grid; padding-right: .875rem; gap: .25rem; }
+.editing-note { flex-basis: 100%; color: var(--muted); overflow-wrap: anywhere; }
+.image-approval { overflow-wrap: anywhere; }
+.image-approval p { white-space: pre-wrap; max-height: 12rem; overflow: auto; }

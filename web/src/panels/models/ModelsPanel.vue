@@ -16,12 +16,14 @@ import { connectorDraft, modelDraft, type ConnectorDraft, type ModelDraft } from
 import { useSettingsDraft } from '../settings/draft_store.ts';
 import SettingsHead from '../settings/SettingsHead.vue';
 import SaveBar from '../settings/SaveBar.vue';
+import ImageModels from './ImageModels.vue';
 import ModelsHome from './ModelsHome.vue';
 import ConnectorEditor from './ConnectorEditor.vue';
 import ModelEditor from './ModelEditor.vue';
 
 type View = 'home' | 'endpoint' | 'connector' | 'model';
 
+const config = useConfig();
 const store = useSettingsDraft();
 const draft = computed(() => store.draft);
 const { locked, why } = store;
@@ -117,10 +119,13 @@ const { isOpen } = usePanel(PANEL.MODELS, {
   <section :id="PANEL.MODELS" class="set-panel" :class="{ open: isOpen }" aria-label="Models">
     <SettingsHead :title="title" :back="view !== 'home'" @back="back" />
     <div v-if="draft" ref="content" class="settings-content">
-      <ModelsHome v-if="view === 'home'" :draft="draft" :catalog-locked="catalogLocked" :model-locked="locked('model')"
+      <template v-if="view === 'home'">
+      <ModelsHome :draft="draft" :catalog-locked="catalogLocked" :model-locked="locked('model')"
                   @endpoint="show('endpoint')" @connector="show('connector', $event)" @model="show('model', $event)"
                   @add-model="newModel" @add-connector="newConnector" />
 
+      <ImageModels v-if="config.cfg?.imageGeneration" :draft="draft" :locked="locked('imageGeneration')" />
+      </template>
       <section v-else-if="view === 'endpoint'" class="set-group">
         <header><h3>Connection</h3><p>The OpenAI-compatible API used by every model that does not name a connection.</p></header>
         <div class="set-grid">

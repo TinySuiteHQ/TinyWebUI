@@ -5,6 +5,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { dirname, join } from 'node:path';
 import { PRESETS, resolveModel, findOnnxFile, sha256File, resolveRetrieval, defaultModelsDir } from './retrieval/embedding.ts';
+import { IMAGE_SCHEMA } from './config/image_models.ts';
 import { createConfigSource, DEFAULTS, WRITABLE, configProblems, type Config, type ConfigOptions, type ConfigSource, type McpServers } from './config/config.ts';
 import { declaredProblems, themeFileProblems, DECLARED_ID } from './config/declared.ts';
 import { REASONING_REPLAY, LEGACY_TAGS, THINKING_CHOICES, THINKING_SEND } from './config/models.ts';
@@ -542,6 +543,7 @@ export function configSchema() {
       'x-change': FILE_ONLY.has(k) ? 'file-only' : WRITABLE.has(k) ? 'editable (UI writes it back here)' : 'file-only'
     };
   }
+  properties.imageGeneration = IMAGE_SCHEMA;
   properties.authMode = { enum: [...AUTH_MODES], 'x-change': 'file-only' };
   properties.toolApproval = { enum: TOOL_APPROVALS, 'x-change': 'editable (UI writes it back here)' };
   properties.trustedProxyCidrs = { type: 'array', items: { type: 'string' }, 'x-change': 'file-only' };
@@ -652,6 +654,7 @@ export function configSchema() {
           properties: { kind: { enum: AVATAR_KINDS }, color: { anyOf: [{ enum: AVATAR_COLORS }, { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' }] }, emoji: { type: 'string' }, image: { type: 'string', description: 'A data: URL (png, jpeg or webp).' } }
         },
         model: { type: 'string', description: 'A catalog id it always answers with.' },
+        imageModel: { type: ['string', 'null'], pattern: '^(?!inherit$)[A-Za-z0-9_-]{1,64}$' },
         modelSettings: ASSISTANT_MODEL_SCHEMA,
         tools: { type: ['array', 'null'], items: { type: 'string' }, description: 'Server names, tool names or built-in tools; null or unset: all.' },
         approval: { enum: APPROVAL_PRESETS }, memory: { enum: MEMORY_MODES },

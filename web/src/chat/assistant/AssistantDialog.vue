@@ -18,6 +18,7 @@ import {
 import type { AssistantDetailReply, AssistantMemoryReply, AssistantToolsReply } from '../../../../shared/api.ts';
 import Modal from '../../ui/Modal.vue';
 import { APPROVAL_WORDS, MCP_WORDS, MEMORY_WORDS, REPLIES } from './assistant_options.ts';
+import ImageModelChoice from './ImageModelChoice.vue';
 import AssistantModel from './AssistantModel.vue';
 import AssistantTools from './AssistantTools.vue';
 import PersonaAvatar from './PersonaAvatar.vue';
@@ -43,7 +44,7 @@ const editable = computed(() => !!defaults.value && (!original.value || original
 
 type Tri = 'default' | 'on' | 'off';
 const form = reactive({
-  name: '', description: '', prompt: '', model: '', modelSettings: {} as AssistantModelSettings,
+  name: '', description: '', prompt: '', model: '', imageModel: undefined as string | null | undefined, modelSettings: {} as AssistantModelSettings,
   kind: 'emoji' as AvatarKind, emoji: '🤖', image: '', color: 'blue' as AvatarColor,
   toolsAll: null as boolean | null, picked: new Set<string>(),
   approval: 'default' as ApprovalPreset | 'default', memory: 'default' as MemoryMode | 'default',
@@ -104,6 +105,7 @@ function fill(d: AssistantDef) {
   form.description = d.description ?? '';
   form.prompt = d.prompt ?? '';
   form.model = d.model ?? '';
+  form.imageModel = d.imageModel;
   form.modelSettings = { ...d.modelSettings };
   const a = d.avatar ?? { kind: 'emoji', emoji: '🤖' };
   form.kind = a.kind; form.color = a.color ?? 'slate'; form.emoji = a.emoji ?? '🤖';
@@ -129,6 +131,7 @@ function toDef(): AssistantDef {
   if (form.description.trim()) d.description = form.description.trim();
   if (form.prompt.trim()) d.prompt = form.prompt;
   if (form.model) d.model = form.model;
+  if (form.imageModel !== undefined) d.imageModel = form.imageModel;
   if (Object.keys(form.modelSettings).length) d.modelSettings = { ...form.modelSettings };
   if (form.toolsAll !== null) d.tools = form.toolsAll ? null : [...form.picked];
   if (form.approval !== 'default') d.approval = form.approval;
@@ -148,7 +151,7 @@ function toDef(): AssistantDef {
 function patchOf(before: AssistantDef, after: AssistantDef): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof AssistantDef>;
-  for (const k of keys) if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out[k] = after[k] === undefined ? (k === 'tools' || k === 'checkIn' ? 'inherit' : null) : after[k];
+  for (const k of keys) if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out[k] = after[k] === undefined ? (k === 'tools' || k === 'checkIn' || k === 'imageModel' ? 'inherit' : null) : after[k];
   return out;
 }
 
@@ -335,6 +338,8 @@ async function exportIt() {
         </section>
 
         <AssistantModel v-model:model="form.model" v-model:settings="form.modelSettings" :catalog="defaults?.catalog ?? []" :inherited="defaults?.inherited" />
+        <ImageModelChoice id="assistantImage" v-model="form.imageModel" :choices="defaults.imageModels"
+          :inherited="defaults.defaults.imageModel === undefined ? defaults.defaultImageModel : defaults.defaults.imageModel" />
         <AssistantTools v-model:all="form.toolsAll" v-model:picked="form.picked" :tools="tools" :loaded="toolsRead" :inherited="defaults?.defaults.tools" />
         <details class="assistant-section">
           <summary>Tool approvals <span class="meta">{{ approvalLabel(currentApproval) }}</span></summary>

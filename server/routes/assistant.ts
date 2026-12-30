@@ -1,4 +1,5 @@
 import { json, readJson } from '../http.ts';
+import { imageCatalog, imageChoices } from '../../shared/image_models.ts';
 import { FEATURE } from '../../shared/features.ts';
 import { isReaction, splitReplyNote, quoteOf, CORE_TOOLS, TINY_ID, type AssistantDef } from '../../shared/assistant.ts';
 import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
@@ -44,7 +45,7 @@ export function assistantRoutes({ store, runs, scheduler, config, modelFor, tool
       id: a.id, name: a.def.name, ...(a.def.description ? { description: a.def.description } : {}),
       avatar: a.def.avatar ?? { kind: 'emoji', emoji: '🤖', color: 'slate' },
       shared: a.shared, builtin: a.builtin === TINY_ID, fromConfig: fromConfig(a), editable: editable(a, auth), deletable: editable(a, auth) && !a.builtin,
-      model, chatId: thread?.id ?? null, unread: unread.count > 0, unreadCount: unread.count, unreadThrough: unread.through,
+      imageModel: a.def.imageModel, model, chatId: thread?.id ?? null, unread: unread.count > 0, unreadCount: unread.count, unreadThrough: unread.through,
       running: thread ? runs.isRunning(thread.id) : false,
       last: said ? { text: quoteOf(text), at: said.at, from: said.role === 'user' ? 'you' : 'assistant' } : null,
       activeAt: thread?.updated_at ?? null
@@ -97,6 +98,8 @@ export function assistantRoutes({ store, runs, scheduler, config, modelFor, tool
       const catalog = auth.features.has(FEATURE.MODEL_PICKER) ? enabledEntries(cfg).filter(e => permits(e.id)).map(e => view(e.id)) : [];
       const inherited = permits(entry?.id ?? fallback) && (entry || !isClosed(cfg)) ? view(fallback) : null;
       return json(res, 200, {
+        imageModels: auth.features.has(FEATURE.IMAGE_CREATE) || auth.features.has(FEATURE.IMAGE_EDIT) ? imageChoices(cfg.imageGeneration) : [],
+        defaultImageModel: imageCatalog(cfg.imageGeneration).defaultModel,
         catalog, inherited, defaults: cfg.assistantDefaults,
         replies: { replyPass: cfg.assistantReplyPass, noEmDashes: cfg.assistantNoEmDashes, screenshots: cfg.assistantScreenshots },
         ...(id === TINY_ID && canShare(auth) ? { tinyPrompt: assistantPrompt(cfg) } : {}),

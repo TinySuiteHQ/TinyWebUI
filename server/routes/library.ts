@@ -51,7 +51,7 @@ export function libraryRoutes({ runs, store }: Pick<RouteDeps, 'runs' | 'store'>
         filter.group = USAGE_GROUPS.find((group) => group === q.get('group'));
         if (sort === 'requests' || sort === 'input' || sort === 'output' || sort === 'cost') filter.sort = sort;
         if (activity === 'chat' || activity === 'assistant') filter.activity = activity;
-        if (request === 'reply' || request === 'title' || request === 'checkpoint') filter.request = request;
+        if (request === 'reply' || request === 'title' || request === 'checkpoint' || request === 'generate_image' || request === 'edit_image') filter.request = request;
         return json(res, 200, { days: store.usage.rollup(auth.userId, filter),
           statistics: store.usage.statistics(auth.userId, filter), report: store.usage.report(auth.userId, filter) } satisfies UsageReply);
       }

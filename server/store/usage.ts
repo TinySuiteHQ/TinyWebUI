@@ -285,6 +285,7 @@ export class UsageStore {
       model: new Map<string, string>(), provider: new Map<string, string>() };
     const total = emptyAmount();
     const background = emptyAmount();
+    const images = { ...emptyAmount(), failed: 0, canceled: 0 };
     const groups = new Map<string, UsageBreakdown>();
     const timeline = new Map<string, UsageBreakdown>();
     const date = dateFormat(filter.zone);
@@ -316,11 +317,15 @@ export class UsageStore {
         conversation: [row.id, title], assistant: [assistant, assistantName],
         activity: [activity, activity === 'assistant' ? 'Assistants' : 'Ordinary chats'],
         model: [model, model], provider: [provider, provider || 'Unknown provider'],
-        request: [row.request, row.request === 'reply' ? 'Conversation replies' : row.request === 'title' ? 'Titles' : 'Conversation summaries'],
+        request: [row.request, row.request === 'reply' ? 'Conversation replies' : row.request === 'title' ? 'Titles' : row.request === 'edit_image' ? 'Image edits' : row.request === 'generate_image' ? 'Image generation' : 'Conversation summaries'],
         date: [day, day === 'unknown' ? 'Unknown date' : day]
       };
       addAmount(total, usage);
-      if (row.request !== 'reply') addAmount(background, usage);
+      if (row.request === 'generate_image' || row.request === 'edit_image') {
+        addAmount(images,usage);
+        if (usage?.status === 'failed') images.failed++;
+        if (usage?.status === 'canceled') images.canceled++;
+      } else if (row.request !== 'reply') addAmount(background, usage);
       add(timeline, day, dimensions.date[1], usage);
       add(groups, ...dimensions[filter.group ?? 'conversation'], usage);
     }
@@ -331,7 +336,7 @@ export class UsageStore {
     const offset = (filter.page ?? 0) * 25;
     const choices = Object.fromEntries(Object.entries(options).map(([field, values]) =>
       [field, [...values].map(([key, label]) => ({ key, label })).sort((a, b) => a.label.localeCompare(b.label))])) as UsageReport['choices'];
-    return { total, background, timeline: [...timeline.values()].sort((a, b) => a.key.localeCompare(b.key)),
+    return { total, background, ...(images.requests && { images }), timeline: [...timeline.values()].sort((a, b) => a.key.localeCompare(b.key)),
       breakdown: list.slice(offset, offset + 25), breakdownCount: list.length, choices };
   }
 

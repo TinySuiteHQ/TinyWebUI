@@ -135,6 +135,7 @@ export interface ResolvedAssistant {
   name: string;
   /** The model it always answers with, or null for the person's pick. */
   model: string | null;
+  imageModel?: string | null;
   modelSettings?: AssistantDef['modelSettings'];
   prompt: string;
   tools: string[] | null;
@@ -167,6 +168,7 @@ export function resolveAssistant(a: Assistant, cfg: AssistantDefaults): Resolved
     id: a.id,
     name: d.name,
     model: d.model || cfg.assistantModel || null,
+    imageModel: d.imageModel === undefined ? defaults?.imageModel : d.imageModel,
     modelSettings: defaults?.modelSettings ? { ...defaults.modelSettings, ...d.modelSettings } : d.modelSettings,
     prompt: personaPrompt(a, cfg),
     tools: d.tools === undefined ? defaults?.tools ?? null : d.tools,

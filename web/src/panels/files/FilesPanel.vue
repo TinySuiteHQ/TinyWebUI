@@ -14,6 +14,7 @@ import { api } from '../../core/api.ts';
 import { fileKind, IMAGE_KIND, type FileKind } from '../../core/file_kind.ts';
 import { FEATURE } from '../../../../shared/features.ts';
 import type { ImageSummary, ImagesReply, OutputSummary, OutputsReply } from '../../../../shared/api.ts';
+import { useChatTools } from '../../stores/tools.ts';
 import { useSession } from '../../stores/session.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useAttachments } from '../../stores/attachments.ts';
@@ -30,6 +31,7 @@ type Row = {
 };
 
 const session = useSession();
+const imageTools = useChatTools();
 const chat = useChat();
 const attachments = useAttachments();
 const panels = usePanels();
@@ -71,11 +73,11 @@ const rows = computed<Row[] | null>(() => {
     ...images.value.map((i): Row => ({
       key: `i:${i.messageId}:${i.index}`, name: imageName(i), kind: IMAGE_KIND, chatId: i.chatId, chatTitle: i.chatTitle,
       created_at: i.created_at, open: () => openImage(i), use: () => useImage(i),
-      useBlocked: session.modelAcceptsImages ? '' : 'The current model does not take images'
+      useBlocked: (session.modelAcceptsImages || imageTools.imageEditor) ? '' : 'The current model does not take images'
     })),
     ...outputs.value.map((o): Row => {
       const picture = o.mime.startsWith('image/') && o.mime !== 'image/svg+xml';
-      const blocked = picture ? (canImages.value && session.modelAcceptsImages ? '' : 'The current model does not take images')
+      const blocked = picture ? (canImages.value && (session.modelAcceptsImages || imageTools.imageEditor) ? '' : 'The current model does not take images')
         : (canDocs.value ? '' : 'You cannot attach files');
       return {
         key: `o:${o.id}`, name: o.filename, kind: picture ? IMAGE_KIND : fileKind(o.filename, o.mime), chatId: o.chatId, chatTitle: o.chatTitle,

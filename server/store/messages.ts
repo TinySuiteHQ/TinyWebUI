@@ -340,6 +340,22 @@ export class MessageStore {
     this.db.prepare('UPDATE messages SET images_dropped = 1 WHERE id = ?').run(messageId);
   }
 
+  /** Just metadata for a tool offer. Avoid walking years of image bytes on every turn. */
+  imageSources(userId: Scope, chatId: string, limit: number) {
+    const s = scope(userId,'c.user_id');
+    return this.db.prepare(`
+      WITH recent AS (
+        SELECT m.id, m.seq, m.images_json FROM messages m JOIN chats c ON c.id=m.chat_id
+        WHERE m.chat_id=? AND m.role='user' AND m.images_json IS NOT NULL AND ${s.sql}
+        ORDER BY m.seq DESC LIMIT ?
+      )
+      SELECT m.id AS messageId, m.seq, j.key AS idx, json_extract(j.value,'$.filename') AS filename,
+        json_extract(j.value,'$.referenceOnly') AS selected
+      FROM recent m, json_each(CASE WHEN json_valid(m.images_json) THEN m.images_json END) j
+      ORDER BY m.seq DESC,j.key LIMIT ?
+    `).all(chatId,...s.params,limit,limit) as unknown as { messageId:number; seq:number; idx:number; filename:string|null; selected:number|null }[];
+  }
+
   /**
    * Every image the user attached, newest first, for the Files page. json_each
    * reads the metadata inside SQLite, so the base64 bytes never leave it here.

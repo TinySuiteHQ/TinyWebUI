@@ -168,7 +168,7 @@ personal preference saved in the browser.
 
 On an assistant, `tools: null` allows all permitted tools, `tools: []` keeps
 only the basics and `checkIn: null` disables check-ins. To restore inheritance
-in an assistant PATCH, send `"inherit"` for tools or checkIn and `null` for
+in an assistant PATCH, send `"inherit"` for tools, imageModel or checkIn and `null` for
 other optional settings. In JSON files, omit the field.
 
 ### Model settings for one assistant
@@ -255,9 +255,25 @@ memory or tools, asks every time, even under "always allow".
 This is not isolation. What a model already copied into an answer, or saved to
 shared memory, stays readable there after search access is taken away.
 
+### Image generation and editing
+
+The [image model settings](image-models.md) describe the formats and limits.
+`shared/image_models.ts` defines the catalog and its option lists. The admin
+editor, schema, assistant settings and per-turn tool definitions use those
+same fields. `turnSetup` resolves the image model independently from the
+conversation model. It builds a short list of eligible sources for this
+turn. Uploaded images marked for editing only never enter the chat model's
+multimodal content. Their handles are scoped to this conversation.
+
+`server/tools/image_tool.ts` binds approval to the operation, source order,
+options and destination. The executor checks access before dispatch. The
+adapter in `server/files/image_generation.ts` gets the selected bytes and
+returns a raster. It never needs the transcript. Generated images are normal
+outputs and billed operations use auxiliary usage rows.
+
 ### What the model makes
 
-`create_file` and `generate_image` store a file in the chat (`outputs`) and
+`create_file`, `generate_image` and `edit_image` store a file in the chat (`outputs`) and
 answer with a note naming it. The model reads the note as the result of its
 call; the page finds the same note and draws a card under the answer. Nothing
 the model wrote runs on the app's origin: a page it wrote is shown as its

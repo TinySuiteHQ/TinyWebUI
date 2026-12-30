@@ -27,8 +27,9 @@ import { testServer } from './mcp_test.ts';
 import { serversIn, withServers } from './config/mcp_edit.ts';
 import { mcpToolDef, callManageMcp, MANAGE_MCP, type McpEditor } from './tools/mcp_tool.ts';
 import { automationToolDef, manageAutomation } from './automations/automation.ts';
-import { createFileToolDef, callCreateFile, generateImageToolDef, callGenerateImage, generateImage, GENERATE_IMAGE } from './tools/output_tool.ts';
-import { imageGenerationOn } from './files/image_generation.ts';
+import { createFileToolDef, callCreateFile, generateImageToolDef, GENERATE_IMAGE } from './tools/output_tool.ts';
+import { editImageToolDef } from './tools/image_tool.ts';
+import { EDIT_IMAGE, imageCatalog, isImageTool } from '../shared/image_models.ts';
 import { rasterType } from './files/image_type.ts';
 import { stripMetadata } from './files/image_metadata.ts';
 import { reactToolDef, callReact } from './assistant/assistant.ts';
@@ -141,9 +142,14 @@ function routeTable(app: App, setupCodeRequired = () => false): Route[] {
 // Handlers only read their dependencies when called, so a stub lists the table.
 export const API_ROUTES = routeTable({} as App).map((r) => [r.method, r.path, r.feature]);
 
+function enabledImageTool(cfg: Config, name: string) {
+  return !isImageTool(name) || imageCatalog(cfg.imageGeneration).models.some(m => m.enabled !== false &&
+    (name === EDIT_IMAGE ? !!m.maxReferences : m.generate !== false));
+}
+
 // Fields a non-admin never sees: credentials (every SECRET_KEYS key, whatever
 // its name), and where the deployment's trust boundary sits.
-const ADMIN_ONLY_FIELDS = /^(apiKey|keyHint|connectors|authPassword|sessionSecret|google|oidc|baseUrl|trusted|adminEmails|models$)/;
+const ADMIN_ONLY_FIELDS = /^(apiKey|keyHint|connectors|authPassword|sessionSecret|google|oidc|baseUrl|trusted|adminEmails|imageGeneration$|models$)/;
 
 const LOOPBACK_BINDS = ['127.0.0.1', '::1', 'localhost'];
 /** The meta-table name of the one-time pass that strips stored images' metadata. */
@@ -295,7 +301,9 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       .filter((t) => features.has(FEATURE.AUTOMATIONS) || t.function.name !== 'manage_automation')
       .filter((t) => features.has(FEATURE.MCP) || t.function.name !== MANAGE_MCP)
       // Offered only while an image model is configured.
-      .filter((t) => imageGenerationOn(app.cfg) || t.function.name !== GENERATE_IMAGE),
+      .filter(t => enabledImageTool(app.cfg,t.function.name))
+      .filter(t => t.function.name !== GENERATE_IMAGE || features.has(FEATURE.IMAGE_CREATE))
+      .filter(t => t.function.name !== EDIT_IMAGE || (features.has(FEATURE.IMAGES) && features.has(FEATURE.IMAGE_EDIT))),
 
     /** A stored owner's features: null (tiers 1-2) is the one person. */
     ownerFeatures: (userId) => featuresFor(app.cfg, userId ? store.users.get(userId)?.role : null),
@@ -307,7 +315,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       const mark = <T extends { name: string }>(t: T) => ({ ...t, approval: overrideFor(cfg, t.name) });
       return {
         // Built-ins never ask, so they carry no approval state to show.
-        internal: inv.internal.filter((t) => imageGenerationOn(cfg) || t.name !== GENERATE_IMAGE),
+        internal: inv.internal.filter((t) => enabledImageTool(cfg,t.name)),
         servers: inv.servers.map((s) => ({ ...s, tools: s.tools.map(mark) })),
         disabledTools: cfg.disabledTools || [],
         toolApproval: cfg.toolApproval
@@ -380,12 +388,11 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       .registerLocal(taskToolDef(), (args, ctx) => callManageTasks(args, {
         ...ctx, store, onChange: () => runs.get(ctx.chatId)?.emit({ type: EVENT.TASKS, tasks: store.chats.visibleTasks(ctx.chatId) })
       }), { executionMode: 'sequential' })
-      // Outputs: files the model makes in the chat. They add to the chat and
-      // change nothing else, like a message, so they never wait for approval.
+      // Image requests can transfer uploads to another provider. Their approval
+      // is checked against the selected image model in the turn executor.
       .registerLocal(createFileToolDef(), (args, ctx) => callCreateFile(args, { ...ctx, store }), { idempotent: false })
-      .registerLocal(generateImageToolDef(), (args, ctx) => callGenerateImage(args, {
-        ...ctx, store, generate: (prompt, opts) => generateImage(app.cfg, prompt, opts)
-      }), { idempotent: false })
+      .registerLocal(generateImageToolDef(), (args, ctx) => ctx.imageRun?.call(GENERATE_IMAGE, args, ctx.signal) ?? 'Error: Image model unavailable.', { executionMode: 'sequential' })
+      .registerLocal(editImageToolDef(), (args, ctx) => ctx.imageRun?.call(EDIT_IMAGE, args, ctx.signal) ?? 'Error: Image editing unavailable.', { executionMode: 'sequential' })
       // The assistant chat's reactions (runs.ts offers it only there).
       .registerLocal(reactToolDef(), (args, ctx) => callReact(args, {
         ...ctx, store, onReact: (seq, emoji) => runs.get(ctx.chatId)?.emit({ type: EVENT.REACTION, seq, by: 'assistant', emoji })

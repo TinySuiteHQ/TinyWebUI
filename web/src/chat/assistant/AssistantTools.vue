@@ -11,6 +11,8 @@ const search = computed(() => query.value.trim().toLowerCase());
 const labels = new Map(Object.entries({
   search_chats: 'Search conversations',
   create_file: 'Create files',
+  generate_image: 'Generate images',
+  edit_image: 'Edit images',
   react: 'React with emoji',
   manage_assistant: 'Manage assistants',
   manage_automation: 'Manage automations',

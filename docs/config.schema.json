@@ -640,6 +640,13 @@
             "type": "string",
             "description": "A catalog id it always answers with."
           },
+          "imageModel": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^(?!inherit$)[A-Za-z0-9_-]{1,64}$"
+          },
           "modelSettings": {
             "type": "object",
             "additionalProperties": false,
@@ -858,6 +865,13 @@
       "additionalProperties": false,
       "x-change": "editable (UI writes it back here)",
       "properties": {
+        "imageModel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^(?!inherit$)[A-Za-z0-9_-]{1,64}$"
+        },
         "modelSettings": {
           "type": "object",
           "additionalProperties": false,
@@ -1119,7 +1133,172 @@
     },
     "imageGeneration": {
       "type": "object",
-      "x-change": "file-only"
+      "x-change": "editable (UI writes it back here)",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "model": {
+              "type": "string"
+            },
+            "connector": {
+              "type": "string"
+            },
+            "api": {
+              "enum": [
+                "images",
+                "chat",
+                "references"
+              ]
+            },
+            "size": {
+              "type": "string"
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": [
+            "models"
+          ],
+          "properties": {
+            "models": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "model",
+                  "api"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "pattern": "^(?!inherit$)[A-Za-z0-9_-]{1,64}$"
+                  },
+                  "model": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "connector": {
+                    "type": "string"
+                  },
+                  "api": {
+                    "enum": [
+                      "images",
+                      "chat",
+                      "references"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "generate": {
+                    "type": "boolean"
+                  },
+                  "transparency": {
+                    "type": "boolean"
+                  },
+                  "maxReferences": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 8
+                  },
+                  "sizes": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^\\d{2,5}x\\d{2,5}$"
+                    }
+                  },
+                  "aspectRatios": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[1-9][0-9]{0,3}:[1-9][0-9]{0,3}$"
+                    }
+                  },
+                  "resolutions": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9._-]{1,64}$"
+                    }
+                  },
+                  "formats": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "enum": [
+                        "png",
+                        "jpeg",
+                        "webp"
+                      ]
+                    }
+                  },
+                  "qualities": {
+                    "type": "array",
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z0-9._-]{1,64}$"
+                    }
+                  },
+                  "defaults": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "size": {
+                        "type": "string",
+                        "pattern": "^\\d{2,5}x\\d{2,5}$"
+                      },
+                      "aspectRatio": {
+                        "type": "string",
+                        "pattern": "^[1-9][0-9]{0,3}:[1-9][0-9]{0,3}$"
+                      },
+                      "resolution": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z0-9._-]{1,64}$"
+                      },
+                      "quality": {
+                        "type": "string",
+                        "pattern": "^[a-zA-Z0-9._-]{1,64}$"
+                      },
+                      "format": {
+                        "enum": [
+                          "png",
+                          "jpeg",
+                          "webp"
+                        ]
+                      },
+                      "transparent": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "defaultModel": {
+              "type": "string"
+            },
+            "approval": {
+              "enum": [
+                "all",
+                "edits",
+                "auto"
+              ]
+            }
+          }
+        }
+      ]
     },
     "retrieval": {
       "type": "object",
@@ -1215,6 +1394,8 @@
                           "chat",
                           "attachments",
                           "images",
+                          "image-create",
+                          "image-edit",
                           "search",
                           "folders",
                           "automations",
@@ -1350,6 +1531,8 @@
                           "chat",
                           "attachments",
                           "images",
+                          "image-create",
+                          "image-edit",
                           "search",
                           "folders",
                           "automations",
@@ -1489,6 +1672,8 @@
                         "chat",
                         "attachments",
                         "images",
+                        "image-create",
+                        "image-edit",
                         "search",
                         "folders",
                         "automations",

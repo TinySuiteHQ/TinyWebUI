@@ -266,6 +266,7 @@ export interface ConnectorView {
 
 /** One assistant as the sidebar lists it, with this person's thread's state. */
 export interface AssistantListing {
+  imageModel?: string | null;
   id: string;
   name: string;
   description?: string;
@@ -312,6 +313,8 @@ export interface AssistantModelView extends ModelChoice {
   toolApproval?: ToolApproval;
 }
 export interface AssistantDefaultsReply {
+  imageModels: import('./image_models.ts').ImageChoice[];
+  defaultImageModel?: string;
   catalog: AssistantModelView[];
   inherited: AssistantModelView | null;
   defaults: AssistantWorkspaceDefaults;
@@ -369,6 +372,7 @@ export interface ConfigReply {
   progressUpdates?: boolean;
   assistantEnabled?: boolean;
   assistantDefaults?: AssistantWorkspaceDefaults;
+  imageGeneration?: import('./image_models.ts').ImageGenerationConfig;
   assistantModel?: string;
   assistantPrompt?: string;
   assistantReplyPass?: boolean;
@@ -672,7 +676,7 @@ export interface UsageStatistics {
 export const USAGE_GROUPS = ['conversation', 'assistant', 'activity', 'model', 'provider', 'request', 'date'] as const;
 export type UsageGroup = (typeof USAGE_GROUPS)[number];
 export type UsageActivity = 'chat' | 'assistant';
-export type UsageRequest = 'reply' | 'title' | 'checkpoint';
+export type UsageRequest = 'reply' | 'title' | 'checkpoint' | 'generate_image' | 'edit_image';
 export interface UsageAmount {
   requests: number;
   priced: number;
@@ -685,6 +689,7 @@ export interface UsageBreakdown extends UsageAmount { key: string; label: string
 export interface UsageReport {
   total: UsageAmount;
   background: UsageAmount;
+  images?: UsageAmount & { failed: number; canceled: number };
   timeline: UsageBreakdown[];
   breakdown: UsageBreakdown[];
   breakdownCount: number;
@@ -763,7 +768,7 @@ export interface ImportReply {
 }
 
 export interface ChatDocument { id: string; filename: string; char_len: number }
-export interface ChatImage { filename?: string; mime: string; data?: string; dataBase64?: string; messageId?: number; index?: number }
+export interface ChatImage { referenceOnly?: boolean; filename?: string; mime: string; data?: string; dataBase64?: string; messageId?: number; index?: number }
 export interface ChatQueueItem { id: string; kind: string; content: string }
 export interface ChatTask { id?: string; title: string; status: string }
 export interface ChatOrigin { type: string; name?: string; trigger?: string; cron?: string; timezone?: string; prompt?: string }
@@ -784,6 +789,7 @@ export interface StoredChatMessage {
 export interface ChatHistoryPage { start: number; end: number; hasEarlier: boolean; hasLater: boolean }
 /** GET /api/chat/tools (a new chat) and GET, PATCH /api/chats/:id/tools: what it could use, and what it leaves out. */
 export interface ChatToolsReply {
+  imageEditor?: { label: string; maxReferences: number };
   builtins: { name: string; description: string }[];
   /** Only the servers its model, the person's role and its assistant allow. */
   servers: { name: string; connected: boolean; tools: { name: string; description: string }[] }[];

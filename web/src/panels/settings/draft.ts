@@ -60,6 +60,7 @@ export type Form = Record<string, string>;
 
 export type Draft = {
   form: Form,
+  imageGeneration: import('../../../../shared/image_models.ts').ImageGenerationConfig,
   assistantDefaults: AssistantWorkspaceDefaults,
   connectors: ConnectorDraft[],
   models: ModelDraft[],
@@ -135,6 +136,7 @@ export function fromConfig(cfg: ConfigReply): Draft {
   };
   return {
     form,
+    imageGeneration: JSON.parse(JSON.stringify(cfg.imageGeneration ?? {})),
     assistantDefaults: { ...cfg.assistantDefaults },
     connectors: (cfg.connectors || []).map(connectorDraft),
     models: (cfg.models || []).map(modelDraft),
@@ -258,6 +260,7 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
       reasoningReplay: f.reasoningReplay,
       extraBody: (f.extraBody || '').trim() ? JSON.parse(f.extraBody || "{}") : {},
       // Tiny assistant (panels/tiny): the workspace's, so an admin's like the catalog.
+      imageGeneration: d.imageGeneration,
       assistantDefaults: d.assistantDefaults,
       assistantEnabled: f.assistantEnabled === 'true',
       assistantModel: (f.assistantModel || '').trim(),

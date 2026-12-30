@@ -1,3 +1,4 @@
+import { isImageTool } from '../../shared/image_models.ts';
 import { toWire, type Store } from '../store/index.ts';
 import type { NewMessage } from '../store/messages.ts';
 import { approvalFor, mandatoryApproval } from '../config/approval.ts';
@@ -53,13 +54,14 @@ function stableKey(value: unknown): string {
  * stubbing. State that spans the turn (seen calls, "always allow") lives in
  * the closure, so one executor serves exactly one turn.
  */
-export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered = null, policy = null, workspaceAll = cfg.toolApproval === 'all', roleApproval, screenshots = false, persona = null, searchAs = [], emit, unattended, approve, askUser, footer: roundFooter, hooks, signal }: {
+export function toolExecutor({ cfg, images, chatId, userId = null, store, hub, offered = null, policy = null, workspaceAll = cfg.toolApproval === 'all', roleApproval, screenshots = false, persona = null, searchAs = [], emit, unattended, approve, askUser, footer: roundFooter, hooks, signal }: {
   // Pictures tools make for the person (browser screenshots) stream to the page: the assistant chat's, when on.
   screenshots?: boolean;
   // An assistant with memory of its own: per-person servers see it as this identity, not the person's (McpHub.clientFor).
   persona?: string | null;
   // Which of the person's other conversations its tools may read (assistant/chat_access.ts).
   searchAs?: readonly SearchAs[];
+  images?: import('../tools/image_tool.ts').ImageRun;
   cfg: Config; chatId: string; userId?: string | null; store: Store; hub: McpHub; emit: Emit; unattended: boolean;
   // The names of the tools this turn offered the model; a call to any other is refused (null: all).
   offered?: string[] | null;
@@ -69,7 +71,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
   approve: Approve | null; askUser: ((request: AskRequest) => Promise<AskOutcome>) | null;
   footer: (round: number) => string; hooks: Hooks; signal?: AbortSignal;
 }) {
-  const toolCtx = { store, chatId, userId, persona, searchAs, budget: cfg.expandCharBudget || 8000, unattended, askUser: unattended ? null : askUser };
+  const toolCtx = { imageRun: images, signal, store, chatId, userId, persona, searchAs, budget: cfg.expandCharBudget || 8000, unattended, askUser: unattended ? null : askUser };
   // Same tool name + same args, seen earlier in this turn, on a tool that has
   // declared its result depends only on its arguments: re-running it only burns
   // a round. Tracked by round so the model can be told exactly when it already
@@ -85,11 +87,13 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
 
   /** Resolves one call against the approval policy: 'allow', 'deny' or 'unattended'. */
   const gate = async (name: string, args: ToolArgs, id: string) => {
-    const allowAlways = !mandatoryApproval(cfg, hub, name, args, workspaceAll, roleApproval);
+    const image = isImageTool(name) ? images?.prepare(name,args) : undefined;
+    if (isImageTool(name) && !image) return 'deny';
+    const allowAlways = !image?.ask && !mandatoryApproval(cfg, hub, name, args, workspaceAll, roleApproval);
     if (allowAlways && (allowedNow.has(name) || (policy?.(name, args) ?? approvalFor(cfg, hub, name, args)) === 'auto')) return 'allow';
     if (unattended) return 'unattended';
     if (!approve) return 'deny';
-    emit({ type: EVENT.APPROVAL, id, name, args, allowAlways });
+    emit({ type: EVENT.APPROVAL, id, name, args, allowAlways, ...(image ? { image: image.preview } : {}) });
     const picked = await approve({ id, name, args, allowAlways });
     const decision = !allowAlways && picked === 'always' ? 'allow' : picked;
     emit({ type: EVENT.APPROVAL_DONE, id, name, decision });
@@ -167,7 +171,7 @@ export function toolExecutor({ cfg, chatId, userId = null, store, hub, offered =
       };
     }
     const dupKey = `${name}:${stableKey(args)}`;
-    const seenRound = hub.isIdempotent?.(name) ? seenCalls.get(dupKey) : undefined;
+    const seenRound = isImageTool(name) || hub.isIdempotent?.(name) ? seenCalls.get(dupKey) : undefined;
     if (seenRound !== undefined) {
       return {
         name,

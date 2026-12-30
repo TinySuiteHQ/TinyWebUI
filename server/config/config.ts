@@ -1,3 +1,5 @@
+import { IMAGE_APIS, type ImageGenerationConfig } from '../../shared/image_models.ts';
+import { catalogProblems } from './image_models.ts';
 import type { AssistantWorkspaceDefaults } from '../../shared/assistant.ts';
 import { readFileSync, existsSync, writeFileSync, chmodSync, renameSync, rmSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
@@ -33,9 +35,7 @@ export interface RetrievalConfig {
   chunkOverlap: number;
 }
 
-/** How an endpoint makes images (imageGeneration.api). */
-export const IMAGE_APIS = ['images', 'chat'] as const;
-export interface ImageGenerationConfig { model: string; connector: string; api: typeof IMAGE_APIS[number]; size: string }
+export { IMAGE_APIS, type ImageGenerationConfig };
 
 /**
  * A loaded configuration. Every key but `access` has a default in DEFAULTS
@@ -464,7 +464,7 @@ export const DEFAULTS: Omit<Config, 'access'> = {
   // the Docker image -- never by the server) and the onnxruntime-node +
   // @huggingface/tokenizers optional dependencies. 'auto' is hybrid when both
   // are there and lexical, with a warning, when they are not.
-  // generate_image: pictures the model makes, stored as outputs in the chat.
+  // Preserve the single-model form. The catalog form also supports references and edits.
   // Off while `model` is empty. `connector` names the endpoint (one of
   // `connectors`; empty: the top-level baseUrl/apiKey). `api` is how that
   // endpoint makes images: 'images' is the OpenAI-style /images/generations,
@@ -640,7 +640,7 @@ export function createConfigSource(opts: ConfigOptions = {}) {
     // $TINYWEBUI_RETRIEVAL_MODE=lexical is the no-config way to opt out of hybrid.
     const envRetrieval = process.env.TINYWEBUI_RETRIEVAL_MODE ? { mode: process.env.TINYWEBUI_RETRIEVAL_MODE as RetrievalMode } : {};
     cfg.retrieval = { ...DEFAULTS.retrieval, ...(fromFile.retrieval || {}), ...envRetrieval, ...(code.retrieval || {}) };
-    cfg.imageGeneration = { ...DEFAULTS.imageGeneration, ...(fromFile.imageGeneration || {}), ...(code.imageGeneration || {}) };
+    cfg.imageGeneration = { ...(cfg.imageGeneration?.models ? {} : DEFAULTS.imageGeneration), ...(fromFile.imageGeneration || {}), ...(code.imageGeneration || {}) };
     // A mistyped authMode must fail validation rather than disable login.
     if (typeof cfg.baseUrl === 'string') cfg.baseUrl = cfg.baseUrl.replace(/\/+$/, '');
     Object.assign(cfg, flattenCatalog(cfg));
@@ -803,7 +803,8 @@ const kind = (v: unknown) => (v === null ? 'null' : Array.isArray(v) ? 'array' :
 function imageGenerationProblems(g: any, cfg: Record<string, any>): string[] {
   if (!g || typeof g !== 'object' || Array.isArray(g)) return ['imageGeneration must be an object'];
   const out: string[] = [];
-  for (const k of Object.keys(g)) if (!(k in DEFAULTS.imageGeneration)) out.push(`unknown setting "imageGeneration.${k}"`);
+  if ('models' in g) return catalogProblems(g, Array.isArray(cfg.connectors) ? cfg.connectors : []);
+  for (const k of Object.keys(g)) if (!Object.hasOwn(DEFAULTS.imageGeneration,k)) out.push(`unknown setting "imageGeneration.${k}"`);
   for (const k of ['model', 'connector', 'size']) {
     if (g[k] !== undefined && typeof g[k] !== 'string') out.push(`imageGeneration.${k} must be a string`);
   }
@@ -892,7 +893,7 @@ export const WRITABLE = new Set([
   'cacheTtl', 'cacheMode', 'compactThreshold', 'keepTurns', 'maxInlineChars',
   'compactMinSaved', 'maxTurnChars', 'maxHistoryTokens', 'timezone', 'theme',
   'toolApproval', 'confirmTools', 'autoApproveTools', 'disabledTools',
-  'assistantEnabled', 'assistantDefaults', 'assistantModel', 'assistantPrompt', 'assistantReplyPass', 'assistantNoEmDashes',
+  'imageGeneration', 'assistantEnabled', 'assistantDefaults', 'assistantModel', 'assistantPrompt', 'assistantReplyPass', 'assistantNoEmDashes',
   'assistantScreenshots', 'assistantCheckIn', 'chatSearchAssistants',
   // The deployment's endpoints and catalog: only the sole user or an admin may
   // send these (see SECRET_PATCH_KEYS in policy.js); keys are write-only.

@@ -11,6 +11,8 @@ import { computed, ref, watch } from 'vue';
 import { api } from '../core/api.ts';
 import type { AssistantsReply, AssistantListing, AssistantDetailReply, AssistantMemoryReply, AssistantToolsReply } from '../../../shared/api.ts';
 import { ASSISTANT_NAME, type AssistantDef } from '../../../shared/assistant.ts';
+import { useChatTools } from './tools.ts';
+import { useSession } from './session.ts';
 import { useChat } from './chat.ts';
 
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -93,6 +95,7 @@ export const useAssistant = defineStore('assistant', () => {
   async function update(id: string, patch: Record<string, unknown>): Promise<AssistantDetailReply> {
     const saved = await api.patch<AssistantDetailReply>(`/api/assistants/${encodeURIComponent(id)}`, { def: patch, timezone: tz() });
     put(saved);
+    if (chat.assistantId === id) { void useChatTools().load(); void useSession().loadAccess(); }
     return saved;
   }
 

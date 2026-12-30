@@ -74,10 +74,10 @@ export const withSystemParts = <C extends Config>(cfg: C, parts: SystemPart[]): 
  * the boundary moves only at an epoch, a cold request anyway, so dropping it
  * never costs cache.
  */
-export function wireHistory(rows: MessageRow[], boundarySeq: number): { working: ChatMessage[]; epochIndex: number } {
+export function wireHistory(rows: MessageRow[], boundarySeq: number, vision = true): { working: ChatMessage[]; epochIndex: number } {
   const seqOf = new Map<ChatMessage, number>();
   const working = repairToolHistory(rows.map((r) => {
-    const w = toWire(r);
+    const w = toWire(!vision && r.images_json ? { ...r, images_dropped: 1 } : r);
     if (boundarySeq >= 0 && r.seq < boundarySeq) { delete w.reasoning_details; delete w.reasoning; }
     seqOf.set(w, r.seq);
     return w;
@@ -159,7 +159,7 @@ export async function runChat({
   // A thread with an assistant (assistant/assistant.ts): its own approval
   // rule and memory identity, and a last request that turns the work into a
   // short message. null for an ordinary chat.
-  assistant = null, workspaceAll, roleApproval,
+  assistant = null, workspaceAll, roleApproval, images,
   // Which of the person's other conversations its tools may read (assistant/chat_access.ts).
   searchAs = [],
   // How many tokens a request to this model may hold, when known (its setting
@@ -170,6 +170,7 @@ export async function runChat({
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
   workspaceAll?: boolean; roleApproval?: string; searchAs?: readonly SearchAs[];
+  images?: import('../tools/image_tool.ts').ImageRun;
   assistant?: AssistantRun | null; contextWindow?: number | null;
 }): Promise<string | null> {
   const maxRounds = roundsOf(cfg);
@@ -285,13 +286,13 @@ export async function runChat({
   const systemParts = systemPartsFor({ cfg, tools, mcpServers, hub, summary: checkpoint()?.summary ?? null });
   cfg = withSystemParts(cfg, systemParts);
 
-  const { working, epochIndex } = wireHistory(rows, store.chats.byId(chatId)!.boundary_seq);
+  const { working, epochIndex } = wireHistory(rows, store.chats.byId(chatId)!.boundary_seq, cfg.images);
 
   // Whose turn this is, for MCP servers that keep data per user. Read from
   // the chat record, so it is the owner the route already authorised and not
   // anything the caller, the browser or the model could name.
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
-  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, workspaceAll, roleApproval, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, searchAs, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
+  const tools_ = toolExecutor({ cfg, images, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, workspaceAll, roleApproval, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, searchAs, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
   const saved: SavedRound[] = [];
   const remember = (round: SavedRound) => { saved.push(round); };
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({
@@ -333,7 +334,7 @@ export async function runChat({
   const draft = saved.at(-1);
   if (assistant?.replyPass && draft && !draft.assistant.tool_calls?.length && !signal?.aborted
       && needsReply(String(draft.assistant.content ?? ''), saved.some((x) => x.assistant.tool_calls?.length))) {
-    const replyRequest = [...repairToolHistory(load().map((r) => toWire(r))), { role: 'user' as const, content: replyInstruction(cfg.progressUpdates === true) }];
+    const replyRequest = [...repairToolHistory(load().map((r) => toWire(cfg.images === false && r.images_json ? { ...r, images_dropped: 1 } : r))), { role: 'user' as const, content: replyInstruction(cfg.progressUpdates === true) }];
     let announced = false;
     const reply = await streamTurn({
       cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages: replyRequest, lastCall: true, stubSwap, plain: assistant.plain,
@@ -414,7 +415,7 @@ export function measureContext({ cfg, tools, mcpServers = null, hub, summary, ro
   boundary: number; scale: number; chatId?: string;
 }) {
   const systemParts = systemPartsFor({ cfg, tools, mcpServers, hub, summary });
-  const { working, epochIndex } = wireHistory(rows, boundary);
+  const { working, epochIndex } = wireHistory(rows, boundary, cfg.images);
   const requestCfg = withSystemParts(cfg, systemParts);
   const plan = { turn: working, tools, lastCall: false, epochIndex, chatId };
   const body = buildBody(requestCfg, plan, new Set());

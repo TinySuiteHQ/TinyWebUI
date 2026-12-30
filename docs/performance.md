@@ -2,6 +2,14 @@
 
 What the page costs a browser. The latest measurement comes first; the one below it is the baseline from the move to Vue 3 + Vite. A change to how the transcript renders or streams is worth measuring again the same way.
 
+## Image editing
+
+On macOS with Chrome 159, `node layout/performance.js` measured 145,679 bytes
+of initial JavaScript and CSS. Median open times for 100, 1,000 and 10,000
+messages were 75, 77 and 81 ms. The 10,000-message fixture showed the live
+reply indicator in 17 ms with zero long tasks. This measures the ordinary
+transcript with image generation disabled.
+
 ## Reply usage summary
 
 On macOS with Chrome 159, `node layout/performance.js` measured 141,664 bytes

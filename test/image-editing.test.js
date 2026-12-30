@@ -1,0 +1,198 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Store, toWire } from '../server/store/index.ts';
+import { generateImage } from '../server/files/image_generation.ts';
+import { imageRun, editImageToolDef } from '../server/tools/image_tool.ts';
+import { configProblems, DEFAULTS } from '../server/config/config.ts';
+import { fromConfig, buildPatch } from '../web/src/panels/settings/draft.ts';
+import { checkDefinition, mergeDefinition } from '../server/assistant/definition.ts';
+import { resolveAssistant } from '../server/assistant/assistant.ts';
+import { EDIT_IMAGE, GENERATE_IMAGE, IMAGE_APIS, imageModel } from '../shared/image_models.ts';
+import { parseOutputNotes } from '../shared/output_note.ts';
+
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+const raster = { mime: 'image/png', data: Buffer.from(png,'base64') };
+const entry = { id: 'art', api: 'images', model: 'paint', maxReferences: 2, sizes: ['1024x1024'], qualities: ['high'], defaults: { quality: 'high' } };
+const imageGeneration = { defaultModel: 'art', models: [entry] };
+const cfg = { ...DEFAULTS, imageGeneration };
+const handles = run => run.describe(editImageToolDef()).function.description.match(/img_[a-f0-9]+/g) ?? [];
+
+test('the editor, config and assistant overrides agree on image models and off vs inherit', () => {
+  assert.deepEqual(configProblems(cfg), []);
+  const draft = fromConfig(cfg);
+  assert.deepEqual(buildPatch(draft,{admin:true,lockedKeys:new Set()}).imageGeneration,imageGeneration);
+  assert.ok(!('imageGeneration' in buildPatch(draft,{admin:true,lockedKeys:new Set(['imageGeneration'])})));
+  for (const bad of [{model:'mixed'}, {defaultModel:'unknown'}, {models:[entry,entry]}, {approval:'sometimes'},
+    ...[{maxReferences:-1},{maxReferences:20},{api:'other'},{defaults:{quality:'low'}},{formats:['svg']},{connector:'missing'},{key:'secret'}].map(p=>({models:[{...entry,...p}]}))])
+    assert.match(configProblems({...cfg,imageGeneration:{...imageGeneration,...bad}}).join(),/imageGeneration/);
+  const a = { def: {name:'Artist',imageModel:null} };
+  const defaults = { assistantDefaults:{imageModel:'art'} };
+  assert.equal(imageModel(imageGeneration,resolveAssistant(a,defaults).imageModel),undefined);
+  a.def = mergeDefinition(a.def,checkDefinition({imageModel:'inherit'},{partial:true}).def);
+  assert.equal(resolveAssistant(a,defaults).imageModel,'art');
+  assert.equal(imageModel(imageGeneration,'missing'),undefined);
+  assert.equal(imageModel({model:'original'}).model,'original');
+});
+
+async function provider(t) {
+  const calls = [];
+  const server = createServer(async (req,res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const bytes = Buffer.concat(chunks);
+    const type = req.headers['content-type'] || '';
+    const body = type.includes('multipart') ? await new Response(bytes,{headers:{'content-type':type}}).formData() : bytes.length ? JSON.parse(bytes) : {};
+    if (req.url.endsWith('chat/completions') && body.model === 'writer') {
+      calls.push({ chat: body });
+      const tool = body.tools?.find(t => t.function.name === EDIT_IMAGE);
+      const ref = tool?.function.description.match(/img_[a-f0-9]+/)?.[0];
+      const delta = body.messages.at(-1).role === 'user' && ref
+        ? { tool_calls:[{index:0,id:'edit',type:'function',function:{name:EDIT_IMAGE,arguments:JSON.stringify({prompt:'Make blue',reference_images:[ref]})}}] }
+        : { content:'Finished' };
+      res.writeHead(200,{'content-type':'text/event-stream'});
+      res.end('data: ' + JSON.stringify({choices:[{delta}]}) + '\n\ndata: [DONE]\n\n');
+      return;
+    }
+    if (!req.url.endsWith('/models')) calls.push({ url:req.url, body });
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify({data:[{b64_json:png,encrypted_edit_state:'opaque',image_edit_details:[{data:'opaque'}]}],
+      usage:{cost:0.02}, choices:[{message:{images:[{image_url:{url:'data:image/png;base64,'+png}}]}}] }));
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>server.close());
+  return { calls, baseUrl:'http://127.0.0.1:'+server.address().port+'/v1' };
+}
+
+test('every configured transport sends the sources in order and uses its declared defaults', async t => {
+  const {calls,baseUrl} = await provider(t);
+  const second = { ...raster, data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64') };
+  for (const api of IMAGE_APIS) {
+    const out = await generateImage({...cfg,baseUrl,imageGeneration:{...imageGeneration,models:[{...entry,api}]}}, 'test', {references:[raster,second]});
+    const {url,body} = calls.at(-1);
+    assert.deepEqual(out.data,raster.data);
+    assert.equal(out.cost,0.02);
+    if (api === 'images') {
+      assert.equal(url,'/v1/images/edits');
+      assert.equal(body.get('quality'),'high');
+      assert.equal(body.getAll('image[]').length,2);
+      for (const [i,file] of body.getAll('image[]').entries()) assert.deepEqual(Buffer.from(await file.arrayBuffer()),[raster,second][i].data);
+    } else {
+      const inputs = api === 'references' ? body.input_references : body.messages[0].content.slice(1);
+      assert.deepEqual(inputs.map(i=>i.image_url.url),[raster,second].map(r=>'data:image/png;base64,'+r.data.toString('base64')));
+    }
+  }
+});
+
+test('references are scoped and single-use approvals bind inputs. Edits preserve originals and opaque state', async t => {
+  const {calls,baseUrl} = await provider(t);
+  const store = new Store(':memory:');
+  t.after(()=>store.close());
+  const chat = store.chats.create({title:'Mine'},null).id;
+  const other = store.chats.create({title:'Other'},null).id;
+  const run = (id=chat, owner=null) => imageRun({...cfg,baseUrl},entry,store,id,owner,true,()=>true);
+  store.messages.add(chat,{role:'user',content:'blue',images:[{mime:raster.mime,data:png,referenceOnly:true}]});
+  const message = store.messages.list(chat)[0];
+  assert.ok(!JSON.stringify(toWire(message)).includes(png));
+  const images = run();
+  const [handle] = handles(images);
+  assert.ok(handle);
+  assert.deepEqual(handles(run(other)),[]);
+  assert.deepEqual(handles(run(chat,'someone')),[]);
+  const args = {prompt:'blue',reference_images:[handle]};
+  assert.throws(()=>run(other).prepare(EDIT_IMAGE,args));
+  assert.throws(()=>images.prepare(GENERATE_IMAGE,args));
+  assert.throws(()=>images.prepare(EDIT_IMAGE,{...args,reference_images:[]}));
+  assert.throws(()=>images.prepare(EDIT_IMAGE,{...args,quality:'low'}));
+  const changed = {...args};
+  assert.equal(images.prepare(EDIT_IMAGE,changed).ask,true);
+  changed.prompt='green';
+  assert.match(await images.call(EDIT_IMAGE,changed),/^Error/);
+  assert.equal(calls.length,0);
+  images.prepare(EDIT_IMAGE,args);
+  const result = await images.call(EDIT_IMAGE,args);
+  assert.equal(parseOutputNotes(result).length,1,result);
+  assert.ok(!result.includes('opaque'));
+  assert.match(await images.call(EDIT_IMAGE,args),/^Error/);
+  const next = {prompt:'red',reference_images:[result.match(/img_[a-f0-9]+/)[0]]};
+  images.prepare(EDIT_IMAGE,next);
+  await images.call(EDIT_IMAGE,next);
+  assert.equal(calls[1].body.get('encrypted_edit_state'),'opaque');
+  assert.equal(store.outputs.library(null,10,chat).length,2);
+  assert.equal(store.usage.auxiliaryFor(chat)[0].cost,0.02);
+  images.prepare(EDIT_IMAGE,args);
+  store.messages.deleteForChat(chat);
+  assert.match(await images.call(EDIT_IMAGE,args),/^Error/);
+  assert.equal(calls.length,2);
+});
+
+test('text-only chat sees handles only. Denied edits make no provider request', async t => {
+  const {calls,baseUrl} = await provider(t);
+  const dir = mkdtempSync(join(tmpdir(),'image-editor-'));
+  const { start } = await import('../server/server.ts');
+  const app = await start({port:0,host:'127.0.0.1',configFile:false,dbPath:join(dir,'chat.db'),mcpServers:{},
+    config:{authMode:'local',baseUrl,model:'writer',models:[{id:'writer',model:'writer',images:false}],imageGeneration,autoTitle:false,retrieval:{mode:'lexical'}}});
+  t.after(async()=>{ await app.shutdown(); rmSync(dir,{recursive:true,force:true}); });
+  const post = (path,body) => fetch('http://127.0.0.1:'+app.address().port+'/api/'+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(8000)});
+  for (const decision of ['deny','allow']) {
+    const res = await post('chat',{chatId:decision,message:'Blue',images:[{mime:'image/png',dataBase64:png,referenceOnly:true}]});
+    assert.equal(res.status,200);
+    let stream = '', asked = false;
+    for await (const chunk of res.body) {
+      stream += Buffer.from(chunk).toString();
+      if (!asked && stream.includes('"type":"approval"')) {
+        asked = true;
+        assert.ok(stream.includes('"allowAlways":false'));
+        assert.equal((await post('chats/'+decision+'/approve',{id:'edit',decision})).status,200);
+      }
+    }
+    assert.ok(asked,stream.slice(-400));
+    assert.equal(calls.filter(c=>c.url).length,decision==='deny'?0:1);
+    assert.ok(!JSON.stringify(calls.filter(c=>c.chat)).includes(png));
+  }
+});
+
+test('role grants separate making pictures from editing uploads and keep provider IDs private', async t => {
+  const {trustedServer} = await import('./trusted-helpers.js');
+  const {srv,as} = await trustedServer({imageGeneration,access:{roles:{
+    painter:{features:['chat','tools','image-create'],models:'*'},
+    editor:{features:['chat','tools','image-edit','images'],models:'*'},
+    restricted:{features:['chat','tools','image-edit'],models:'*'}
+  }}});
+  t.after(()=>srv.shutdown());
+  for (const [role,allowed] of [['painter',[GENERATE_IMAGE]],['editor',[EDIT_IMAGE]],['restricted',[]]]) {
+    const get = as({id:role,role});
+    const {data} = await get('/api/chat/tools');
+    assert.deepEqual(data.builtins.map(tool=>tool.name).filter(n=>[EDIT_IMAGE,GENERATE_IMAGE].includes(n)),allowed);
+    assert.ok(!('imageGeneration' in (await get('/api/config')).data));
+    assert.ok(!JSON.stringify((await get('/api/assistants/editor/defaults')).data).includes('"paint"'));
+  }
+});
+
+test('pinned providers, stale approval, bad dimensions and mixed sizing fail before dispatch', async t => {
+  const {calls,baseUrl} = await provider(t);
+  const store = new Store(':memory:');
+  t.after(()=>store.close());
+  const chat = store.chats.create({title:'Mine'},null).id;
+  let allowed = true;
+  const images = imageRun({...cfg,baseUrl},entry,store,chat,null,true,()=>allowed);
+  const request = {prompt:'paint'};
+  images.prepare(GENERATE_IMAGE,request);
+  allowed = false;
+  assert.match(await images.call(GENERATE_IMAGE,request),/^Error/);
+  const oversized = Buffer.from(raster.data);
+  oversized.writeUInt32BE(50000,16);
+  await assert.rejects(generateImage({...cfg,baseUrl},'x',{id:'missing'}),/not configured/);
+  await assert.rejects(generateImage({...cfg,baseUrl},'x',{references:[{...raster,data:oversized}]}),/dimensions/);
+  const model = {...entry,api:'references',aspectRatios:['3:2'],resolutions:['2K'],defaults:{size:'1024x1024'}};
+  const settings = {...cfg,baseUrl,imageGeneration:{...imageGeneration,models:[model]}};
+  await assert.rejects(generateImage(settings,'x',{size:'1024x1024',aspectRatio:'3:2'}),/pixel size/);
+  assert.equal(calls.length,0);
+  await generateImage(settings,'x',{aspectRatio:'3:2',resolution:'2K'});
+  assert.equal(calls[0].body.size,undefined);
+  assert.equal(calls[0].body.aspect_ratio,'3:2');
+  assert.equal(calls[0].body.resolution,'2K');
+});

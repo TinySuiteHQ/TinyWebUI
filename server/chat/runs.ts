@@ -1,3 +1,5 @@
+import { EDIT_IMAGE, GENERATE_IMAGE, isImageTool, imageModel } from '../../shared/image_models.ts';
+import { imageRun } from '../tools/image_tool.ts';
 import { isNothingToday } from '../../shared/assistant.ts';
 import { randomUUID } from 'node:crypto';
 import { searchAccess } from '../assistant/chat_access.ts';
@@ -109,6 +111,9 @@ export type Runs = ReturnType<typeof createRuns>;
  * `onRunIdle(chatId)`, called once a chat has nothing running.
  */
 export function createRuns(app: RunsApp) {
+  // Drop edit state on reconfiguration, including changes to a connector under the same ID.
+  let imageConfig = app.cfg;
+  let editStates = new Map<string,string>();
   const { store } = app;
   const runs = new Map<string, Run>();
 
@@ -183,8 +188,11 @@ export function createRuns(app: RunsApp) {
     const withoutMemory = (name: string) => { const server = serverOf(name); return server !== null && app.hub.isMemory(server); };
     // What it may read of the person's other chats; with nothing to search, it is not offered the search.
     const searchAs = searchAccess(assistant, app.cfg);
+    const image = imageModel(app.cfg.imageGeneration, assistant?.imageModel);
     const available = usesTools(entry)
       ? tools.filter((t) => t.function.name !== SEARCH_CHATS || searchAs.length > 0)
+        .filter(t => t.function.name !== GENERATE_IMAGE || (image && image.generate !== false))
+        .filter(t => t.function.name !== EDIT_IMAGE || image?.maxReferences)
         // An assistant without memory gets nothing of the servers that hold it.
         .filter((t) => !(assistant?.memory === 'none' && withoutMemory(t.function.name)))
         .filter((t) => (assistant ? toolAllowed(assistant.tools, t.function.name, serverOf) : t.function.name !== REACT))
@@ -194,10 +202,24 @@ export function createRuns(app: RunsApp) {
           return server === null || scoped.includes(server);
         }) : [];
     // Last, what this conversation leaves out. It can only take away.
-    const offered = available.filter((t) => !leavesOut(prefs, t.function.name, serverOf(t.function.name)));
+    let offered = available.filter((t) => !leavesOut(prefs, t.function.name, serverOf(t.function.name)));
+    const snapshot = app.cfg;
+    if (imageConfig !== snapshot) { imageConfig = snapshot; editStates = new Map(); }
+    const images = chatId && row && image && offered.some(t => isImageTool(t.function.name))
+      ? imageRun(snapshot, image, store, chatId, row.user_id, offered.some(t => t.function.name === EDIT_IMAGE), name => {
+        if (app.cfg !== snapshot || !store.chats.get(chatId,row.user_id) || leavesOut(store.chats.toolPrefs(chatId),name,null)) return false;
+        if (row.user_id) {
+          const user = store.users.get(row.user_id);
+          if (!user || user.status !== 'approved' || user.role !== role) return false;
+        }
+        const current = assistantOf(chatId);
+        return current?.imageModel === assistant?.imageModel && current?.model === assistant?.model &&
+          (!current || toolAllowed(current.tools, name, serverOf));
+      }, editStates) : undefined;
+    if (images) offered = offered.map(t => isImageTool(t.function.name) ? images.describe(t) : t);
     // A server's instructions explain its tools: without any of them they are prompt spent on nothing.
     const mcpServers = [...new Set(offered.flatMap((t) => serverOf(t.function.name) ?? []))];
-    return { base, cfg, entry, available, offered, mcpServers, scoped, assistant, searchAs, roleApproval: roleSettings.toolApproval };
+    return { base, cfg, entry, available, image, images, offered, mcpServers, scoped, assistant, searchAs, roleApproval: roleSettings.toolApproval };
   }
 
   /**
@@ -209,7 +231,7 @@ export function createRuns(app: RunsApp) {
   function toolChoice({ chat, tools, model = null, role = null, prefs }:
     { chat: ChatRow | null; tools: ToolDef[]; model?: string | null; role?: UserRole | null; prefs?: ToolPrefs }): ChatToolsReply {
     const persona = chat ? assistantOf(chat.id) : null;
-    const { entry, available, scoped } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions: null, thinking: null, role });
+    const { entry, available, scoped, image } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions: null, thinking: null, role });
     const brief = (t: ToolDef) => ({ name: t.function.name, description: t.function.description ?? '' });
     const byServer = new Map<string, { name: string; description: string }[]>();
     const builtins: { name: string; description: string }[] = [];
@@ -222,6 +244,7 @@ export function createRuns(app: RunsApp) {
     const down = usesTools(entry) ? app.hub.inventory().servers.filter((s) => s.status === 'error' && (!scoped || scoped.includes(s.name))
       && !(persona?.memory === 'none' && app.hub.isMemory(s.name)) && (!persona?.tools || persona.tools.includes(s.name))).map((s) => s.name) : [];
     return {
+      ...(image && available.some(t => t.function.name === EDIT_IMAGE) ? { imageEditor: { label: image.label || image.id, maxReferences: image.maxReferences ?? 0 } } : {}),
       builtins, prefs: prefs ?? store.chats.toolPrefs(chat?.id ?? null), modelTools: usesTools(entry),
       offForEveryone: app.hub.tools.filter((t) => app.cfg.disabledTools?.includes(t.function.name)).length,
       servers: [...new Set([...byServer.keys(), ...down])].sort().map((name) => ({ name, connected: !down.includes(name), tools: byServer.get(name) ?? [] }))
@@ -369,13 +392,14 @@ export function createRuns(app: RunsApp) {
     // Not awaited: the run outlives the request that started it.
     void (async () => {
       try {
-        const { base, cfg, entry, offered, mcpServers, assistant, searchAs, roleApproval } = turnSetup({ chatId: chat.id, tools, model, instructions, thinking, role });
+        const { base, cfg, entry, images, offered, mcpServers, assistant, searchAs, roleApproval } = turnSetup({ chatId: chat.id, tools: unattended || historyFromSeq != null ? tools.filter(t => t.function.name !== EDIT_IMAGE) : tools, model, instructions, thinking, role });
         // Turned off in settings: its threads stay, but nothing new runs in them.
         if (assistant && app.cfg.assistantEnabled === false) throw new Error('Assistants are turned off in settings.');
         // Snapshot discovery before kicking off the probe. This turn never waits for it.
         const contextWindow = entry?.contextWindow ?? (cfg.baseUrl ? knownContextWindow({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey }, cfg.model) : null);
         if (!entry?.contextWindow && cfg.baseUrl) void windowFor(cfg, entry);
         const reply = await runChat({
+          images,
           contextWindow, cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, mcpServers, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
           workspaceAll: app.cfg.toolApproval === 'all', roleApproval, searchAs,
           assistant: assistant && {
@@ -455,5 +479,5 @@ export function createRuns(app: RunsApp) {
     return undefined;
   }
 
-  return { get, isRunning, start, attach, announceQueue, context, toolChoice };
+  return { get, isRunning, start, attach, announceQueue, context, toolChoice, assistantOf };
 }

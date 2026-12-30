@@ -1,4 +1,5 @@
 import { extname } from 'node:path';
+import { GENERATE_IMAGE } from '../../shared/image_models.ts';
 import { outputNote } from '../../shared/output_note.ts';
 import { generateImage, type GeneratedImage } from '../files/image_generation.ts';
 import type { Store } from '../store/index.ts';
@@ -12,7 +13,7 @@ import type { ToolArgs, ToolContext, ToolDef } from './types.ts';
  */
 
 export const CREATE_FILE = 'create_file';
-export const GENERATE_IMAGE = 'generate_image';
+export { GENERATE_IMAGE };
 
 /** What the model may write, by extension: text formats only, nothing that needs a library to make. */
 const FILE_TYPES: Record<string, string> = {

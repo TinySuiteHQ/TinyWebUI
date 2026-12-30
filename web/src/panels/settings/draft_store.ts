@@ -96,7 +96,7 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
     acknowledged = '';
     try { if (Object.keys(patch).length) await api.post<void>('/api/config', patch); } catch (err) { saveMsg.value = `Couldn't save: ${err.message}`; return; }
     await config.load();
-    if (Object.keys(patch).some(k => k.startsWith('assistant'))) await useAssistant().refresh();
+    if (Object.keys(patch).some(k => k.startsWith('assistant') || k === 'imageGeneration')) await useAssistant().refresh();
     await session.loadAccess(); // a changed model changes what it can take
     await config.loadTools(); // the per-tool "default" labels follow the global settings
     if (config.loadError || !cfg.value) {
