@@ -1295,6 +1295,9 @@
                 "edits",
                 "auto"
               ]
+            },
+            "showResults": {
+              "type": "boolean"
             }
           }
         }

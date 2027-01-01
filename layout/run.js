@@ -781,6 +781,24 @@ const STATES = [
     }
   },
   {
+    name: 'image model behaviour',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-models');
+      await page.click('#models .add-image-model');
+      await page.fill('#imId0', 'studio');
+      await page.fill('#imModel0', 'example-art');
+      const back = page.locator('#settingsDialog .settings-back');
+      if (await back.isVisible()) await back.click();
+      await page.click('#toggle-chat-behaviour');
+      assert.equal(await page.inputValue('#imageShowResults'), 'false', 'results stay hidden until asked for');
+      await page.selectOption('#imageShowResults', 'true');
+      await page.locator('#imageShowResults').scrollIntoViewIfNeeded();
+      await page.locator('#chat-behaviour .save-bar .primary').waitFor();
+      return true;
+    }
+  },
+  {
     name: 'model editor',
     run: async (page, shape) => {
       await openSettings(page, shape);

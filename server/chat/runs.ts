@@ -215,7 +215,7 @@ export function createRuns(app: RunsApp) {
         const current = assistantOf(chatId);
         return current?.imageModel === assistant?.imageModel && current?.model === assistant?.model &&
           (!current || toolAllowed(current.tools, name, serverOf));
-      }, editStates) : undefined;
+      }, editStates, base.images) : undefined;
     if (images) offered = offered.map(t => isImageTool(t.function.name) ? images.describe(t) : t);
     // A server's instructions explain its tools: without any of them they are prompt spent on nothing.
     const mcpServers = [...new Set(offered.flatMap((t) => serverOf(t.function.name) ?? []))];

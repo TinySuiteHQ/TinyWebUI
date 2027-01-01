@@ -61,6 +61,14 @@ const { isOpen } = usePanel(PANEL.CHAT, {
             </select>
             <small>Ask before using image models across the workspace. Edits send source images to the provider. Requests may cost money.</small>
           </div>
+          <div v-if="store.admin && draft.imageGeneration.models?.length">
+            <label for="imageShowResults">Show results to the chat model</label>
+            <select id="imageShowResults" :value="String(draft.imageGeneration.showResults === true)" :disabled="locked('imageGeneration')"
+                    @change="draft.imageGeneration.showResults = ($event.target as HTMLSelectElement).value === 'true'">
+              <option value="false">No</option><option value="true">Yes, if it takes images</option>
+            </select>
+            <small>Lets it check each picture it makes. Adds image tokens and sends the picture to the chat model's provider. Edits of Editing only images stay hidden.</small>
+          </div>
           <div v-if="store.admin"><label for="autoTitle">New chat titles</label>
             <select id="autoTitle" v-model="draft.form.autoTitle" :disabled="locked('autoTitle')"><option value="true">Written by the chat's model</option><option value="false">The first message</option></select>
             <small>A model-written title costs one short extra request per new chat.</small></div>

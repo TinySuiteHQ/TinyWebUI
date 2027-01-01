@@ -271,7 +271,7 @@ const OPTIONAL = [
 ];
 
 /** What the picture tail says it is. A constant, like every byte the model is sent twice. */
-export const PICTURE_TAIL_TEXT = 'The page as it looks now, from the last tool call. Not a message from the user.';
+export const PICTURE_TAIL_TEXT = 'What the last tool calls showed: a page as it looks now, or a picture just made. Not a message from the user.';
 
 /**
  * The newest pictures tools made this run, as one message after all the rest,

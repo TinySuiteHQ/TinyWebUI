@@ -39,6 +39,8 @@ export interface ImageCatalog {
   models: ImageModel[];
   defaultModel?: string;
   approval?: typeof IMAGE_APPROVALS[number];
+  /** A chat model that takes pictures is shown each result, in the turn that made it. */
+  showResults?: boolean;
 }
 export interface ImageGenerationConfig extends Partial<ImageCatalog> {
   model?: string;
@@ -47,7 +49,7 @@ export interface ImageGenerationConfig extends Partial<ImageCatalog> {
   size?: string;
 }
 export function imageCatalog(g: ImageGenerationConfig = {}): ImageCatalog {
-  if (g.models) return { models: g.models, defaultModel: g.defaultModel, approval: g.approval ?? 'edits' };
+  if (g.models) return { models: g.models, defaultModel: g.defaultModel, approval: g.approval ?? 'edits', ...(g.showResults !== undefined && { showResults: g.showResults }) };
   return g.model ? { defaultModel: 'legacy', approval: 'auto', models: [{
     id: 'legacy', model: g.model, connector: g.connector, api: g.api ?? 'images',
     ...(g.size ? { sizes: [g.size], defaults: { size: g.size } } : {})

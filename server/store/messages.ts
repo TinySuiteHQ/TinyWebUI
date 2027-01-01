@@ -363,6 +363,16 @@ export class MessageStore {
     `).all(chatId,...s.params,limit,limit) as unknown as { messageId:number; seq:number; idx:number; filename:string|null; selected:number|null }[];
   }
 
+  /** Whether any upload in the chat was kept from the chat model (Editing only). */
+  hasEditingOnly(userId: Scope, chatId: string): boolean {
+    const s = scope(userId, 'c.user_id');
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM messages m JOIN chats c ON c.id = m.chat_id,
+        json_each(CASE WHEN json_valid(m.images_json) THEN m.images_json END) j
+      WHERE m.chat_id = ? AND m.role = 'user' AND json_extract(j.value, '$.referenceOnly') = 1 AND ${s.sql} LIMIT 1
+    `).get(chatId, ...s.params));
+  }
+
   /**
    * Every image the user attached, newest first, for the Files page. json_each
    * reads the metadata inside SQLite, so the base64 bytes never leave it here.

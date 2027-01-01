@@ -29,6 +29,9 @@ test('the editor, config and assistant overrides agree on image models and off v
   assert.deepEqual(configProblems(cfg), []);
   const draft = fromConfig(cfg);
   assert.deepEqual(buildPatch(draft,{admin:true,lockedKeys:new Set()}).imageGeneration,imageGeneration);
+  const shown = {...imageGeneration,showResults:true};
+  assert.deepEqual(configProblems({...cfg,imageGeneration:shown}), []);
+  assert.deepEqual(buildPatch(fromConfig({...cfg,imageGeneration:shown}),{admin:true,lockedKeys:new Set()}).imageGeneration,shown);
   assert.ok(!('imageGeneration' in buildPatch(draft,{admin:true,lockedKeys:new Set(['imageGeneration'])})));
   for (const bad of [{model:'mixed'}, {defaultModel:'unknown'}, {models:[entry,entry]}, {approval:'sometimes'},
     ...[{maxReferences:-1},{maxReferences:20},{api:'other'},{defaults:{quality:'low'}},{formats:['svg']},{connector:'missing'},{key:'secret'}].map(p=>({models:[{...entry,...p}]}))])
@@ -53,7 +56,9 @@ async function provider(t) {
     if (req.url.endsWith('chat/completions') && body.model === 'writer') {
       calls.push({ chat: body });
       const tool = body.tools?.find(t => t.function.name === EDIT_IMAGE);
-      const delta = tool && body.messages.at(-2)?.role === 'user' && /selected upload/.test(body.messages.at(-1).content)
+      const draw = body.messages.some(m => m.role === 'user' && m.content === 'Draw a fox') && !body.messages.some(m => m.role === 'tool');
+      const delta = draw ? { tool_calls:[{index:0,id:'draw',type:'function',function:{name:GENERATE_IMAGE,arguments:JSON.stringify({prompt:'A fox'})}}] }
+        : tool && body.messages.at(-2)?.role === 'user' && /selected upload/.test(body.messages.at(-1).content)
         ? { tool_calls:[{index:0,id:'edit',type:'function',function:{name:EDIT_IMAGE,arguments:JSON.stringify({prompt:'Make blue'})}}] }
         : { content:'Finished' };
       res.writeHead(200,{'content-type':'text/event-stream'});
@@ -227,6 +232,55 @@ test('text-only chat can omit handles. Denied edits make no provider request', a
     const history = previous.messages.slice(0,-1);
     assert.equal(JSON.stringify(next.messages.slice(0,history.length)),JSON.stringify(history));
   }
+});
+
+test('a vision model is shown results only when asked to, and never one made from an Editing only upload', async t => {
+  const {baseUrl} = await provider(t);
+  const store = new Store(':memory:');
+  t.after(()=>store.close());
+  const upload = {mime:raster.mime,data:png};
+  const make = async (chat, name, { showResults = true, vision = true, args = {prompt:'blue'}, run } = {}) => {
+    const images = run ?? imageRun({...cfg,baseUrl,imageGeneration:{...imageGeneration,showResults}},entry,store,chat,null,true,()=>true,new Map(),vision);
+    const seen = [];
+    images.prepare(name,args);
+    const result = await images.call(name,args,undefined,i=>seen.push(i));
+    assert.match(result, seen.length ? /shown to you during this turn only/ : /receipt only/);
+    return { images, seen, handle: result.match(/Edit handle: (img_[a-f0-9]+)/)[1] };
+  };
+  const open = store.chats.create({title:'Open'},null).id;
+  store.messages.add(open,{role:'user',content:'blue',images:[upload]});
+  assert.equal((await make(open,EDIT_IMAGE,{showResults:undefined,args:{prompt:'x'},vision:false})).seen.length,0);
+  assert.equal((await make(open,GENERATE_IMAGE,{showResults:false})).seen.length,0);
+  assert.deepEqual((await make(open,GENERATE_IMAGE)).seen,[{mime:'image/png',data:png}]);
+  const [own] = handles(imageRun({...cfg,baseUrl},entry,store,open,null,true,()=>true));
+  assert.equal((await make(open,EDIT_IMAGE,{args:{prompt:'x',reference_images:[own]}})).seen.length,1);
+
+  const kept = store.chats.create({title:'Kept'},null).id;
+  store.messages.add(kept,{role:'user',content:'blue',images:[{...upload,referenceOnly:true}]});
+  const first = await make(kept,EDIT_IMAGE);
+  assert.equal(first.seen.length,0);
+  const again = {prompt:'red',reference_images:[first.handle]};
+  assert.equal((await make(kept,EDIT_IMAGE,{run:first.images,args:{...again}})).seen.length,0,'an edit of that edit, same turn');
+  store.messages.add(kept,{role:'user',content:'and now red'});
+  assert.equal((await make(kept,EDIT_IMAGE,{args:{...again}})).seen.length,0,'an edit of that edit, a later turn');
+  assert.equal((await make(kept,GENERATE_IMAGE)).seen.length,1,'a picture made from words alone');
+  assert.match(configProblems({...cfg,imageGeneration:{...imageGeneration,showResults:'yes'}}).join(),/showResults/);
+});
+
+test('a shown result reaches the next request of its turn, and no later one', async t => {
+  const {calls,baseUrl} = await provider(t);
+  const dir = mkdtempSync(join(tmpdir(),'image-shown-'));
+  const { start } = await import('../server/server.ts');
+  const app = await start({port:0,host:'127.0.0.1',configFile:false,dbPath:join(dir,'chat.db'),mcpServers:{},
+    config:{authMode:'local',baseUrl,model:'writer',imageGeneration:{...imageGeneration,approval:'auto',showResults:true},autoTitle:false,retrieval:{mode:'lexical'}}});
+  t.after(async()=>{ await app.shutdown(); rmSync(dir,{recursive:true,force:true}); });
+  const say = async message => (await fetch('http://127.0.0.1:'+app.address().port+'/api/chat',{method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({chatId:'fox',message}),signal:AbortSignal.timeout(8000)})).text();
+  await say('Draw a fox');
+  const asked = () => calls.filter(c=>c.chat).map(c=>JSON.stringify(c.chat).includes(png));
+  assert.deepEqual(asked(),[false,true]);
+  await say('Thanks');
+  assert.deepEqual(asked(),[false,true,false]);
 });
 
 test('the tools say which one sees a picture, and never point at editing where it is not offered', async t => {

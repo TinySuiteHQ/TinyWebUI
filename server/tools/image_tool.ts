@@ -8,7 +8,8 @@ import { generateImage, endpoint, type GeneratedImage } from '../files/image_gen
 import { stripMetadata } from '../files/image_metadata.ts';
 import { boundedRaster, GENERATED_IMAGE_MAX } from '../files/image_type.ts';
 import { callGenerateImage } from './output_tool.ts';
-import type { ToolArgs, ToolDef } from './types.ts';
+import { MAX_IMAGE_BYTES } from '../../shared/images.ts';
+import type { ToolArgs, ToolDef, UserImage } from './types.ts';
 
 export function editImageToolDef(): ToolDef {
   return { type: 'function', function: {
@@ -21,7 +22,8 @@ export function editImageToolDef(): ToolDef {
   }};
 }
 
-type Source = { current?: boolean; selected?: boolean; handle: string; url: string; label: string; read: () => GeneratedImage | null };
+/** `hidden`: the person kept it from the chat model (Editing only), so what is made from it is too. */
+type Source = { hidden?: boolean; current?: boolean; selected?: boolean; handle: string; url: string; label: string; read: () => GeneratedImage | null };
 const handle = (url: string) => 'img_' + createHash('sha256').update(url).digest('hex').slice(0,12);
 function outputSource(store: Store, chat: string, owner: string | null, o: { id: string; filename: string }): Source {
   const url = '/api/outputs/' + o.id + '/raw';
@@ -36,18 +38,22 @@ function sources(store: Store, chat: string, owner: string | null): Source[] {
   const latest = store.messages.nextSeq(chat)-1;
   const uploads = store.messages.imageSources(owner,chat,12).map(i => {
     const url = '/api/chats/' + encodeURIComponent(chat) + '/image/' + i.messageId + '/' + i.idx;
-    return { handle: handle(url), url, current: i.seq === latest, selected: i.seq === latest && !!i.selected,
+    return { handle: handle(url), url, current: i.seq === latest, selected: i.seq === latest && !!i.selected, hidden: !!i.selected,
       label: (i.seq === latest ? (i.selected ? 'selected ' : 'current ') : 'earlier ') + 'upload ' + (i.idx + 1) + ' · ' + String(i.filename ?? 'image').slice(0,80),
       read: () => store.messages.image(i.messageId, i.idx, owner, chat) };
   });
+  // A stored result does not say what it was made from, so one Editing only
+  // upload in the chat keeps every edit of an earlier result hidden.
+  const hidden = store.messages.hasEditingOnly(owner, chat);
   const results = store.outputs.library(owner, 24, chat).filter(o => o.kind === 'image').slice(0,12)
-    .map(o => outputSource(store, chat, owner, o));
+    .map(o => ({ ...outputSource(store, chat, owner, o), hidden }));
   return [...uploads, ...results];
 }
 
 // Keep source bytes out of tool arguments, approval events, and the chat model.
+// `vision`: the chat model takes pictures, so it may be shown results (showResults).
 export function imageRun(cfg: Config, m: ImageModel, store: Store, chat: string, owner: string | null, canEdit: boolean,
-  stillAllowed: (name: string) => boolean, states = new Map<string,string>()) {
+  stillAllowed: (name: string) => boolean, states = new Map<string,string>(), vision = false) {
   const available = canEdit ? sources(store, chat, owner) : [];
   // Opaque state belongs only to the exact output, owner and provider that issued it.
   const stateKey = (data: Buffer) => createHash('sha256').update(JSON.stringify([chat,owner,m])).update(data).digest('hex');
@@ -58,7 +64,7 @@ export function imageRun(cfg: Config, m: ImageModel, store: Store, chat: string,
   const defaults = selected.length ? selected : current.length ? current : available;
   const defaultIds = selected.length || defaults.length === 1 ? defaults.map(s => s.handle) : undefined;
   const created = new Set<Source>();
-  const approval = imageCatalog(cfg.imageGeneration).approval;
+  const { approval, showResults } = imageCatalog(cfg.imageGeneration);
   const legacy = !cfg.imageGeneration.models;
   const receipts = new WeakMap<ToolArgs, Usage>();
   const pending = new WeakMap<ToolArgs, { key: string; refs: Source[]; options: ImageOptions }>();
@@ -118,7 +124,7 @@ export function imageRun(cfg: Config, m: ImageModel, store: Store, chat: string,
     return { ask: approval === 'all' || (editing && approval === 'edits'),
       preview: { model: m.label || m.id, host: new URL(destination.baseUrl).host, prompt, options: effective, sources: refs.map(r => r.url) } };
   }
-  async function call(name: string, args: ToolArgs, signal?: AbortSignal) {
+  async function call(name: string, args: ToolArgs, signal?: AbortSignal, onModelImage?: ((image: UserImage) => void) | null) {
     const job = pending.get(args);
     pending.delete(args);
     if (failed || !job || job.key !== name + JSON.stringify(args) || !stillAllowed(name)) return 'Error: Image settings or inputs changed. Please retry.';
@@ -153,7 +159,9 @@ export function imageRun(cfg: Config, m: ImageModel, store: Store, chat: string,
       }
       status = 'completed';
       const source = canEdit && outputSource(store,chat,owner,output);
+      const hidden = job.refs.some(r => r.hidden);
       if (source) {
+        source.hidden = hidden;
         available.push(source);
         created.add(source);
         if (continuation?.editState && continuation.data.equals(stripMetadata(continuation.data,continuation.mime) ?? Buffer.alloc(0))) {
@@ -161,7 +169,13 @@ export function imageRun(cfg: Config, m: ImageModel, store: Store, chat: string,
           states.set(stateKey(continuation.data),continuation.editState);
         }
       }
-      return result + (source ? ' Edit handle: ' + source.handle : '') + ' You received a receipt only. Do not claim to have inspected the result.';
+      // Sent with this turn's next requests and never stored, as tools' pictures are.
+      const clean = showResults && vision && !hidden && onModelImage && continuation ? stripMetadata(continuation.data,continuation.mime) : null;
+      const shown = clean && clean.length <= MAX_IMAGE_BYTES;
+      if (shown) onModelImage!({ mime: continuation!.mime, data: clean.toString('base64') });
+      return result + (source ? ' Edit handle: ' + source.handle : '') + (shown
+        ? ' The picture is shown to you during this turn only. Check it against the request and describe only what you see in it. If it misses something, say so and offer a fix; do not make another unasked. If you see no picture, say you have not seen it.'
+        : ' You received a receipt only. Do not claim to have inspected the result.');
     } finally {
       const usage = { ...counters, imageRequest: name, status: signal?.aborted ? 'canceled' : status };
       receipts.set(args, usage);

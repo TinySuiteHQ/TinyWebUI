@@ -18,7 +18,7 @@ const fields = {
 } satisfies Record<keyof ImageModel, object>;
 const catalog = {
   models: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id','model','api'], properties: fields } },
-  defaultModel: text, approval: { enum: IMAGE_APPROVALS }
+  defaultModel: text, approval: { enum: IMAGE_APPROVALS }, showResults: flag
 };
 export const IMAGE_SCHEMA = {
   type: 'object', 'x-change': 'editable (UI writes it back here)',
@@ -33,6 +33,7 @@ export function catalogProblems(g: Record<string, unknown>, connectors: {id: str
   const fail = (why: string) => errors.push('imageGeneration.' + why);
   for (const key of Object.keys(g)) if (!Object.hasOwn(catalog, key)) fail(key + ' cannot be mixed with a catalog');
   if (g.approval !== undefined && !IMAGE_APPROVALS.some(a => a === g.approval)) fail('approval is invalid');
+  if (g.showResults !== undefined && typeof g.showResults !== 'boolean') fail('showResults must be true or false');
   if (!Array.isArray(g.models)) return [...errors, 'imageGeneration.models must be an array'];
   const ids = new Set<string>();
   for (const [i,m] of g.models.entries()) {

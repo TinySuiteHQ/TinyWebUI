@@ -391,8 +391,8 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
       // Image requests can transfer uploads to another provider. Their approval
       // is checked against the selected image model in the turn executor.
       .registerLocal(createFileToolDef(), (args, ctx) => callCreateFile(args, { ...ctx, store }), { idempotent: false })
-      .registerLocal(generateImageToolDef(), (args, ctx) => ctx.imageRun?.call(GENERATE_IMAGE, args, ctx.signal) ?? 'Error: Image model unavailable.', { executionMode: 'sequential' })
-      .registerLocal(editImageToolDef(), (args, ctx) => ctx.imageRun?.call(EDIT_IMAGE, args, ctx.signal) ?? 'Error: Image editing unavailable.', { executionMode: 'sequential' })
+      .registerLocal(generateImageToolDef(), (args, ctx) => ctx.imageRun?.call(GENERATE_IMAGE, args, ctx.signal, ctx.onModelImage) ?? 'Error: Image model unavailable.', { executionMode: 'sequential' })
+      .registerLocal(editImageToolDef(), (args, ctx) => ctx.imageRun?.call(EDIT_IMAGE, args, ctx.signal, ctx.onModelImage) ?? 'Error: Image editing unavailable.', { executionMode: 'sequential' })
       // The assistant chat's reactions (runs.ts offers it only there).
       .registerLocal(reactToolDef(), (args, ctx) => callReact(args, {
         ...ctx, store, onReact: (seq, emoji) => runs.get(ctx.chatId)?.emit({ type: EVENT.REACTION, seq, by: 'assistant', emoji })

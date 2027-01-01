@@ -315,6 +315,10 @@ whose entry takes no images is never sent a picture. One that refuses them
 anyway has them dropped for the rest of the run, like a knob the provider
 refuses, and the turn goes on from the text.
 
+A picture the image model made takes the same way to the chat model, when
+`imageGeneration.showResults` is on. One made from an **Editing only** upload
+never does, since the person kept that photo from the chat model.
+
 ### Images people attach
 
 An image goes to the model as the picture and nothing more. The browser
