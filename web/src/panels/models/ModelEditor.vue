@@ -119,18 +119,18 @@ function togglePick(v: string, on: boolean) {
           <small>People can pick it from the model menu.</small>
         </div>
         <div>
-          <label :for="isDefault ? undefined : fid('default')">Default model</label>
+          <label :for="isDefault ? undefined : fid('default')">Default chat model</label>
           <span v-if="isDefault" class="chip chip-default set-chip">The default</span>
           <button v-else :id="fid('default')" type="button" class="set-inline-btn" :disabled="locked" @click="draft.form.model = model.id.trim()">Make default</button>
           <small>What a new chat starts with, unless a role or the person picks another.</small>
         </div>
         <div>
-          <label :for="fid('images')">Images</label>
+          <label :for="fid('images')">Image input</label>
           <span class="set-switch">
             <input :id="fid('images')" v-model="model.images" type="checkbox" role="switch" :disabled="locked">
             <span class="switch-track" />
           </span>
-          <small>Allow image attachments if the model accepts pictures.</small>
+          <small>Let people send pictures to this chat model. Image creation uses a separate image model.</small>
         </div>
         <div>
           <label :for="fid('tools')">Tools</label>

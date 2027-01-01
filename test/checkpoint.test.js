@@ -70,7 +70,8 @@ test('with llmCompaction the dropped turns are summarised into the system prompt
   const store = new Store(':memory:');
   const chat = longChat(store);
   try {
-    await turn(store, chat, p, { llmCompaction: true });
+    const events = await turn(store, chat, p, { llmCompaction: true });
+    assert.ok(!events.some(e => e.type === 'notice'));
     const sent = p.chats[0].messages;
     assert.match(sent[0].content, /Earlier conversation \(summary\)[\s\S]*HOUSE-7319/);
     assert.ok(!JSON.stringify(sent.slice(1)).includes('Constraint: freehold'), 'the summarised turns are gone');
@@ -109,7 +110,7 @@ test('a summary not in checkpoint form is not stored; the window still moves', a
   const c = store.chats.byId(chat.id);
   assert.equal(c.checkpoint_json, null);
   assert.ok(c.window_seq > 0);
-  assert.ok(events.some((e) => /Could not summarise/.test(e.text || '')));
+  assert.equal(events.filter(e => e.type === 'notice').length, 1);
   assert.equal(store.usage.statistics(ALL_USERS).auxiliary.requests, 1, 'billed even though rejected');
 });
 

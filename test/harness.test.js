@@ -190,6 +190,7 @@ test('a big tool block does not count as history, so it cannot force an epoch by
       chatId: chat.id, store, tools: bloat, hub: fakeHub(),
       emit: (e) => events.push(e), signal: new AbortController().signal
     });
+    assert.ok(!events.some(e => e.type === 'notice'));
     return events.some((e) => e.type === 'compacted');
   };
   try {
@@ -300,7 +301,7 @@ test('a long plain-text chat is windowed once and then stays put', async () => {
   };
   try {
     const first = await turn('next');
-    assert.ok(first.some((e) => e.type === 'notice' && /Context window full/.test(e.text)));
+    assert.ok(first.some((e) => e.type === 'notice' && /earlier messages no longer fit/.test(e.text)));
     const sent = provider.seen[0].messages;
     assert.equal(sent[1].role, 'user');
     assert.match(sent[1].content, /^\[Earlier conversation omitted/);

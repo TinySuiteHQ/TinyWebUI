@@ -71,6 +71,12 @@ async function seed(dbPath) {
     for (let n = 1; n <= 6; n++) {
       store.messages.add(CHAT_ID, { role: 'user', content: `Question ${n}: what changed in part ${n}, and how does it compare with the earlier parts?` });
       if (n === 6) {
+        const usage = { imageRequest: 'generate_image', input_tokens: 200, output_tokens: 900, image_output_tokens: 875, cost: 0.02 };
+        store.messages.add(CHAT_ID, { role: 'assistant', content: '', tool_calls: [
+          { id: 'art', type: 'function', function: { name: 'generate_image', arguments: '{}' } }
+        ] });
+        store.messages.add(CHAT_ID, { role: 'tool', tool_call_id: 'art', content: 'Created a picture.', usage });
+        store.usage.addAuxiliary(CHAT_ID, { kind: 'generate_image', model: 'studio', usage });
         // The last reply searched and read first, so it has sources to list (TurnCitations).
         const c = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
         store.messages.add(CHAT_ID, { role: 'assistant', content: '', tool_calls: [c('w1', 'tinysearch__search', { items: [{ query: 'part six' }] }), c('w2', 'tinysearch__scrape_urls', { items: [{ url: 'https://example.com/a' }] })] });
@@ -514,9 +520,12 @@ const STATES = [
     run: async (page) => {
       const button = page.locator('.turn:has(.turn-citations) .usage-summary').first();
       await button.click();
-      assert.match(await button.innerText(), /296K in · 3\.13K out · 80% cached/);
+      assert.match(await button.innerText(), /296K in · 4\.03K out · 80% cached/);
       const details = page.locator('.usage-details');
       assert.match(await details.innerText(), /237,568 \(80%\)/);
+      assert.match(await details.innerText(), /300,401/);
+      assert.match(await details.innerText(), /Image request tokens\s+1,100/);
+      assert.match(await details.innerText(), /Image output tokens\s+875/);
       await page.keyboard.press('Escape');
       await details.waitFor({ state: 'hidden' });
       await button.press('Enter');
@@ -651,6 +660,20 @@ const STATES = [
     }
   },
   {
+    name: 'usage by conversation',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-statistics');
+      await page.locator('#statistics .assistant-tag').first().waitFor();
+      const ordinary = page.locator('#statistics .usage-title', { hasText: 'A long chat' });
+      assert.equal(await ordinary.evaluate(el => getComputedStyle(el).textAlign), 'left');
+      assert.equal(await ordinary.locator('..').locator('.assistant-tag').count(), 0);
+      assert.match(await page.locator('#statistics .image-usage').innerText(), /Image request tokens\s+1,100/);
+      await ordinary.scrollIntoViewIfNeeded();
+      return true;
+    }
+  },
+  {
     name: 'usage filtered to assistants',
     run: async (page, shape) => {
       await openSettings(page, shape);
@@ -672,9 +695,10 @@ const STATES = [
     run: async (page, shape) => {
       await openSettings(page, shape);
       await page.click('#toggle-models');
-      await page.click('#addImageModel');
+      await page.click('#models .add-image-model');
+      await page.click('#models .set-back');
       await page.locator('#models .save-bar .primary').click();
-      assert.equal(await page.evaluate(() => document.activeElement?.id), 'imModel0');
+      await page.locator('#imModel0:focus').waitFor();
       await page.fill('#imId0', 'studio');
       await page.fill('#imLabel0', 'Studio pictures');
       await page.click('#models .find-models');
@@ -691,11 +715,28 @@ const STATES = [
       await page.selectOption('#imMode0', 'both');
       await page.selectOption('#imRefs0', '3');
       await page.selectOption('#imApi0', 'references');
-      await page.locator('.image-entry details summary').click();
+      await page.locator('.image-output summary').click();
       await page.fill('#sizes0', '1024x1024, 1536x1024');
       await page.locator('#sizes0').blur();
       await page.selectOption('#size0', '1024x1024');
       await settle(page);
+      return true;
+    }
+  },
+  {
+    name: 'image models by connection',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-models');
+      await page.click('#models .add-image-model');
+      await page.fill('#imId0', 'studio');
+      await page.fill('#imModel0', 'example-art');
+      await page.selectOption('#imMode0', 'both');
+      await page.click('#models .set-back');
+      const connection = page.locator('#models .ep-card').filter({ hasText: 'Default connection' });
+      await connection.getByText('Chat models', { exact: true }).waitFor();
+      await connection.getByText('Image models', { exact: true }).waitFor();
+      await connection.getByText('studio', { exact: true }).scrollIntoViewIfNeeded();
       return true;
     }
   },

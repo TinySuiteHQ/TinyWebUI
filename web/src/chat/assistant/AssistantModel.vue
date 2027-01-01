@@ -46,9 +46,9 @@ function change(key: keyof AssistantModelSettings, event: Event) {
 
 <template>
   <details class="assistant-section assistant-model">
-    <summary>Model <span class="meta">{{ model ? selected?.name || model : inherit(inherited?.name ?? undefined) }}<template v-if="count"> · {{ count }} custom</template></span></summary>
+    <summary>Chat model <span class="meta">{{ model ? selected?.name || model : inherit(inherited?.name ?? undefined) }}<template v-if="count"> · {{ count }} custom</template></span></summary>
     <div v-if="!workspace && (catalog.length || model)" class="field">
-      <label class="field-label" for="assistantModel">Model</label>
+      <label class="field-label" for="assistantModel">Chat model</label>
       <select id="assistantModel" v-model="model">
         <option value="">{{ inherit(inherited?.name ?? undefined) }}</option>
         <option v-for="m in catalog" :key="m.id" :value="m.id">{{ m.name || m.id }}</option>

@@ -16,6 +16,7 @@ import { lookup } from 'node:dns/promises';
 import { get } from 'node:https';
 import { BlockList } from 'node:net';
 import { imageModel, optionProblem, outputOptions, type ImageOptions } from '../../shared/image_models.ts';
+import { inputTokens, outputTokens, cacheReads, imageInput, imageOutput, type RawUsage } from '../../shared/usage.ts';
 import { findConnector } from '../config/models.ts';
 import { streamStallMs } from '../harness/provider.ts';
 import { stripMetadata } from './image_metadata.ts';
@@ -118,8 +119,26 @@ async function download(target: URL, signal: AbortSignal): Promise<GeneratedImag
   });
 }
 
+// Keep only billing counters. Responses may also contain provider state and image bytes.
+export function imageUsage(raw: RawUsage | null, fallbackCost?: unknown) {
+  const count = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
+  const cost = raw?.cost ?? raw?.total_cost ?? fallbackCost;
+  const input = count(imageInput(raw));
+  const output = count(imageOutput(raw));
+  const textIn = count(raw?.input_tokens_details?.text_tokens ?? raw?.prompt_tokens_details?.text_tokens);
+  const textOut = count(raw?.output_tokens_details?.text_tokens ?? raw?.completion_tokens_details?.text_tokens);
+  return {
+    input_tokens: count(inputTokens(raw)) ?? (input == null ? undefined : input + (textIn ?? 0)),
+    output_tokens: count(outputTokens(raw)) ?? (output == null ? undefined : output + (textOut ?? 0)),
+    total_tokens: count(raw?.total_tokens),
+    image_input_tokens: input, image_output_tokens: output, cached_tokens: count(cacheReads(raw)),
+    cost: typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : undefined
+  };
+}
+
 type ImageConfig = Pick<Config, 'imageGeneration' | 'connectors' | 'baseUrl' | 'apiKey'>;
 interface RequestOptions extends ImageOptions {
+  onUsage?: (usage: ReturnType<typeof imageUsage>) => void;
   signal?: AbortSignal;
   references?: GeneratedImage[];
   id?: string | null;
@@ -129,7 +148,7 @@ interface RequestOptions extends ImageOptions {
 export async function generateImage(cfg: ImageConfig, prompt: string, opts: RequestOptions = {}): Promise<GeneratedImage> {
   const limit = streamStallMs();
   const timeout = AbortSignal.timeout(limit);
-  const { signal, id, editState, references = [], ...overrides } = opts;
+  const { signal, id, editState, onUsage, references = [], ...overrides } = opts;
   const entry = imageModel(cfg.imageGeneration, id);
   if (!entry) throw new Error('image generation is not configured');
   const options = outputOptions(entry,overrides);
@@ -178,14 +197,16 @@ export async function generateImage(cfg: ImageConfig, prompt: string, opts: Requ
       } else result = await post(baseUrl + '/images/generations', apiKey, body, ac);
       image = result.data?.[0];
     }
+    // A provider can bill the request even if decoding or downloading the result fails.
+    const usage = imageUsage(result.usage, result.cost);
+    onUsage?.(usage);
     const out = typeof image?.b64_json === 'string' ? checked(Buffer.from(image.b64_json, 'base64'))
       : typeof image?.url === 'string' ? await fromUrl(image.url, baseUrl, ac) : null;
     if (!out) throw new Error('the image model answered without an image');
     const state = entry.api === 'references' && Array.isArray(image.image_edit_details) && image.image_edit_details.length === 1
       ? JSON.stringify(image.image_edit_details) : entry.api === 'images' ? image.encrypted_edit_state : undefined;
     if (typeof state === 'string' && state.length <= 256 * 1024) out.editState = state;
-    const cost = result.usage?.cost ?? result.cost;
-    if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) out.cost = cost;
+    if (usage.cost != null) out.cost = usage.cost;
     ac.throwIfAborted();
     return out;
   } catch (err) {

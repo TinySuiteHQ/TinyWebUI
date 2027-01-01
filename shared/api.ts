@@ -678,6 +678,9 @@ export type UsageGroup = (typeof USAGE_GROUPS)[number];
 export type UsageActivity = 'chat' | 'assistant';
 export type UsageRequest = 'reply' | 'title' | 'checkpoint' | 'generate_image' | 'edit_image';
 export interface UsageAmount {
+  unsplit?: number;
+  imageInput?: number;
+  imageOutput?: number;
   requests: number;
   priced: number;
   input: number;
@@ -685,11 +688,11 @@ export interface UsageAmount {
   cached: number;
   cost: number | null;
 }
-export interface UsageBreakdown extends UsageAmount { key: string; label: string }
+export interface UsageBreakdown extends UsageAmount { key: string; label: string; activity?: UsageActivity }
 export interface UsageReport {
   total: UsageAmount;
   background: UsageAmount;
-  images?: UsageAmount & { failed: number; canceled: number };
+  images?: UsageAmount & { failed: number; canceled: number; reported: number; hasInput: boolean; hasOutput: boolean };
   timeline: UsageBreakdown[];
   breakdown: UsageBreakdown[];
   breakdownCount: number;

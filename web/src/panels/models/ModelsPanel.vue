@@ -6,7 +6,7 @@ import type { ConnectorTestReply } from '../../../../shared/api.ts';
  * Model defaults or Chat behaviour and back keeps the edits, and one Save
  * writes them all.
  */
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
 import { useChat } from '../../stores/chat.ts';
 import { useConfig } from '../../stores/config.ts';
@@ -16,12 +16,15 @@ import { connectorDraft, modelDraft, type ConnectorDraft, type ModelDraft } from
 import { useSettingsDraft } from '../settings/draft_store.ts';
 import SettingsHead from '../settings/SettingsHead.vue';
 import SaveBar from '../settings/SaveBar.vue';
-import ImageModels from './ImageModels.vue';
+import ImageModelEditor from './ImageModelEditor.vue';
+import { imageCatalog, type ImageModel } from '../../../../shared/image_models.ts';
+import { imageEndpoint, suggestedApi } from '../settings/image_draft.ts';
 import ModelsHome from './ModelsHome.vue';
 import ConnectorEditor from './ConnectorEditor.vue';
 import ModelEditor from './ModelEditor.vue';
 
-type View = 'home' | 'endpoint' | 'connector' | 'model';
+type View = 'home' | 'endpoint' | 'connector' | 'model' | 'image';
+type Entry = ConnectorDraft | ModelDraft | ImageModel;
 
 const config = useConfig();
 const store = useSettingsDraft();
@@ -31,7 +34,7 @@ const { locked, why } = store;
 const catalogLocked = computed(() => store.catalogLocked || store.readOnly);
 
 const view = ref<View>('home');
-const editing = ref<ConnectorDraft | ModelDraft | null>(null);
+const editing = ref<Entry | null>(null);
 const testMsg = ref('');
 const content = ref<HTMLElement>();
 
@@ -39,11 +42,12 @@ const title = computed(() => {
   const e = editing.value;
   if (view.value === 'endpoint') return 'Default connection';
   if (view.value === 'connector' && e) return e.id || e.label || 'New connection';
-  if (view.value === 'model' && e) return e.id || e.label || 'New model';
-  return 'Models';
+  if (view.value === 'model' && e) return e.id || e.label || 'New chat model';
+  if (view.value === 'image' && e) return e.id || e.label || 'New image model';
+  return 'Connections & models';
 });
 
-function show(next: View, item: ConnectorDraft | ModelDraft | null = null) {
+function show(next: View, item: Entry | null = null) {
   view.value = next;
   editing.value = item;
   testMsg.value = '';
@@ -73,12 +77,36 @@ function newModel(connector: string) {
   show('model', m);
 }
 
+function addImage(connector: string) {
+  const d = draft.value;
+  if (!d) return;
+  const cat = imageCatalog(d.imageGeneration);
+  let id = 'image';
+  for (let n = 2; cat.models.some(m => m.id === id); n++) id = 'image-' + n;
+  const model: ImageModel = { id, model: '', connector, api: suggestedApi(imageEndpoint(d, connector)),
+    enabled: true, generate: true, maxReferences: 0 };
+  d.imageGeneration = { ...cat, models: [...cat.models, model], defaultModel: cat.models.length ? cat.defaultModel : id };
+  show('image', model);
+}
+
+function convert() {
+  const d = draft.value;
+  if (!d) return;
+  const cat = imageCatalog(d.imageGeneration);
+  d.imageGeneration = { ...cat, approval: 'edits' };
+  show('image', cat.models[0]);
+}
+
 function removeEditing() {
   const d = draft.value;
   const e = editing.value;
   if (!d || !e) return;
-  d.connectors = d.connectors.filter((c) => c !== e);
-  d.models = d.models.filter((m) => m !== e);
+  if (view.value === 'image') {
+    const g = d.imageGeneration;
+    g.models = g.models?.filter(m => m !== e);
+    if (g.defaultModel === e.id) g.defaultModel = '';
+  } else if (view.value === 'connector') d.connectors = d.connectors.filter(c => c !== e);
+  else d.models = d.models.filter(m => m !== e);
   show('home');
 }
 
@@ -90,11 +118,24 @@ watch(() => store.draft, (d) => {
   const e = editing.value;
   if (!d || !e) return;
   const id = e.id.trim();
-  const next = view.value === 'connector'
-    ? d.connectors.find((c) => c.id.trim() === id)
-    : d.models.find((m) => m.id.trim() === id);
+  const entries = view.value === 'image' ? d.imageGeneration.models : view.value === 'connector' ? d.connectors : d.models;
+  const next = entries?.find(item => item.id.trim() === id);
   if (id && next) editing.value = next;
   else show('home');
+});
+
+// Save can be pressed from any page sharing this draft.
+watch(() => store.focusImageError, async () => {
+  const error = store.imageError;
+  if (!error) return;
+  const model = draft.value?.imageGeneration.models?.[error.index];
+  if (!model) return;
+  show('image', model);
+  await nextTick();
+  const field = content.value?.querySelector<HTMLElement>('#' + error.field);
+  const section = field?.closest('details');
+  if (section) section.open = true;
+  field?.focus();
 });
 
 async function testDefault() {
@@ -116,16 +157,16 @@ const { isOpen } = usePanel(PANEL.MODELS, {
 </script>
 
 <template>
-  <section :id="PANEL.MODELS" class="set-panel" :class="{ open: isOpen }" aria-label="Models">
+  <section :id="PANEL.MODELS" class="set-panel" :class="{ open: isOpen }" aria-label="Connections &amp; models">
     <SettingsHead :title="title" :back="view !== 'home'" @back="back" />
     <div v-if="draft" ref="content" class="settings-content">
-      <template v-if="view === 'home'">
-      <ModelsHome :draft="draft" :catalog-locked="catalogLocked" :model-locked="locked('model')"
+      <ModelsHome v-if="view === 'home'" :images-visible="!!config.cfg?.imageGeneration" :images-locked="locked('imageGeneration')"
+                  @image="show('image', $event)" @add-image="addImage" @convert="convert" :draft="draft" :catalog-locked="catalogLocked" :model-locked="locked('model')"
                   @endpoint="show('endpoint')" @connector="show('connector', $event)" @model="show('model', $event)"
                   @add-model="newModel" @add-connector="newConnector" />
 
-      <ImageModels v-if="config.cfg?.imageGeneration" :draft="draft" :locked="locked('imageGeneration')" />
-      </template>
+      <ImageModelEditor v-else-if="view === 'image' && editing && 'api' in editing" :draft="draft" :model="editing"
+                        :locked="locked('imageGeneration')" @remove="removeEditing" />
       <section v-else-if="view === 'endpoint'" class="set-group">
         <header><h3>Connection</h3><p>The OpenAI-compatible API used by every model that does not name a connection.</p></header>
         <div class="set-grid">
@@ -140,9 +181,10 @@ const { isOpen } = usePanel(PANEL.MODELS, {
         </div>
       </section>
 
-      <ConnectorEditor v-else-if="view === 'connector' && editing" :key="editing.key" :draft="draft" :connector="editing as ConnectorDraft"
-                       :locked="catalogLocked" @remove="removeEditing" @add-model="newModel" />
-      <ModelEditor v-else-if="view === 'model' && editing" :key="editing.key" :draft="draft" :model="editing as ModelDraft"
+      <ConnectorEditor v-else-if="view === 'connector' && editing && 'savedId' in editing" :key="editing.key" :draft="draft" :connector="editing"
+                       :locked="catalogLocked" :allow-images="!!config.cfg?.imageGeneration && !locked('imageGeneration') && (!draft.imageGeneration.model || !!draft.imageGeneration.models)"
+                       @remove="removeEditing" @add-model="newModel" @add-image="addImage" />
+      <ModelEditor v-else-if="view === 'model' && editing && 'overrides' in editing" :key="editing.key" :draft="draft" :model="editing"
                    :locked="catalogLocked" @remove="removeEditing" />
     </div>
     <SaveBar />

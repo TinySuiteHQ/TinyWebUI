@@ -286,6 +286,14 @@ export function toolExecutor({ cfg, images, chatId, userId = null, store, hub, o
       const footer = i === calls.length - 1 ? roundFooter(round) : '';
       const msg: NewMessage & { content: string } = { role: 'tool', tool_call_id: call.id, content: text + footer, artifact_id: artifactId };
 
+      // The tool row replays the receipt in its own turn. Statistics counts the
+      // auxiliary request only, including when a run ended before this point.
+      const receipt = images?.usageFor(args);
+      if (receipt) {
+        msg.usage = receipt;
+        emit({ type: EVENT.USAGE, usage: receipt });
+      }
+
       // Two caps. Past `maxInlineChars` a result is stubbed for every LATER
       // turn: the round that asked for it still reads it whole, since a head and
       // a tail leave no way to aim a grep at the middle and blind paging costs

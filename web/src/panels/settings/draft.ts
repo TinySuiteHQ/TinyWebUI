@@ -150,7 +150,7 @@ const text = (v: unknown) => (v == null ? '' : String(v));
 const num = (v: unknown) => (text(v).trim() === '' ? null : Number(v));
 
 function readConnector(c: ConnectorDraft) {
-  if (!c.id.trim()) throw new Error('Enter a connection ID in Models.');
+  if (!c.id.trim()) throw new Error('Enter a connection ID in Connections & models.');
   try {
     if (!/^https?:$/.test(new URL(c.baseUrl).protocol)) throw new Error();
   } catch { throw new Error('Enter an API base URL starting with http:// or https:// for ' + c.id + '.'); }
@@ -189,7 +189,7 @@ function readThinking(t: ModelDraft['thinking']) {
 
 function readModel(m: ModelDraft) {
   const name = m.id.trim();
-  if (!name) throw new Error('Enter an internal model ID in Models.');
+  if (!name) throw new Error('Enter an internal model ID in Connections & models.');
   const out: ConfigPatch = {
     id: name,
     ...(m.label.trim() ? { label: m.label.trim() } : {}),

@@ -1,3 +1,4 @@
+import { logger } from '../log.ts';
 import { createHash } from 'node:crypto';
 import { attributeRequest, completeAttribution, markFinal, type InputEstimate, type SystemPart } from '../harness/attribution.ts';
 import { toWire, parseColumn, AUX_KIND, ALL_USERS, type Store } from '../store/index.ts';
@@ -22,6 +23,8 @@ import { EVENT, type RetryInfo } from '../../shared/events.ts';
 import {
   digest, planEpoch, applyEpoch, planWindow, windowRows, estimateTokens, estimateToolTokens, calibration, fitToWindow, remainingContext
 } from './compact.ts';
+
+const log = logger('chat');
 
 /**
  * How much of the next prompt is conversation history -- the only part
@@ -92,7 +95,7 @@ export interface AssistantMessage extends ChatMessage { content: string | null; 
 type SavedRound = { assistant: AssistantMessage; seq: number; hasReply: boolean };
 
 function historyTokens(rows: MessageRow[], cfg: Config, tools: ToolDef[]) {
-  const last = rows.findLastIndex((r) => r.usage_json);
+  const last = rows.findLastIndex((r) => r.role === 'assistant' && r.usage_json);
   const reported = last >= 0 ? Number(parseColumn(rows[last]!.usage_json, 'object')?.prompt_tokens) || 0 : 0;
   // Providers disagree about reporting usage and some report none at all, so
   // fall back to a size estimate rather than never compacting.
@@ -231,12 +234,6 @@ export async function runChat({
     const done = plan && applyEpoch(store, chat, plan, { minSaved: cfg.compactMinSaved || 0 });
     if (done) {
       rows = load();
-      // Not in an assistant's thread (nor the window's notice below): it reads
-      // as messages from a person, and housekeeping is not one of them.
-      if (!assistant) emit({
-        type: EVENT.NOTICE,
-        text: `Context compacted (epoch ${done.epoch}): ${done.saved.toLocaleString('en-US')} chars of earlier tool output and images moved out of the window. Use expand_context to read any of it.`
-      });
       emit({ type: EVENT.COMPACTED, epoch: done.epoch, boundarySeq: done.boundarySeq, saved: done.saved });
     }
   }
@@ -250,7 +247,6 @@ export async function runChat({
     maxTokens: maxHistory, targetTokens: Math.floor(maxHistory / 2), keepTurns, toWire
   });
   if (cut != null) {
-    const before = rows.length;
     const retained = loadWindow(store, chatId, cut, false, scopeStart ?? 0);
     const bare = assess(retained, null);
     checkCapacity(bare.body, bare.input.estimatedTotal);
@@ -269,10 +265,9 @@ export async function runChat({
       ? { window_seq: cut, checkpoint_json: JSON.stringify({ summary, throughSeq: cut - 1, scopeStart, model: cfg.model }) }
       : { window_seq: cut, checkpoint_json: null });
     rows = candidate;
-    if (!assistant) emit({
+    if (!assistant && !summary) emit({
       type: EVENT.NOTICE,
-      text: `Context window full: the ${before - rows.length} oldest messages are no longer sent to the model (they stay in the transcript)`
-        + (summary ? ' and are summarised for it instead.' : '.')
+      text: 'Some earlier messages no longer fit in the model’s context. You can still read them here.'
     });
   }
 
@@ -597,7 +592,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
 
 /**
  * Summarises the rows a window move is about to drop, merged with the
- * previous checkpoint. Returns the summary, or null after a notice when it
+ * previous checkpoint. Returns the summary, or null when it
  * could not be made: the window then moves as it always has, dropping them
  * unsummarised, rather than failing the user's turn.
  */
@@ -621,7 +616,7 @@ async function summarizeDropped({ cfg, store, chatId, emit, signal, previous, dr
     return text;
   } catch (err) {
     if (signal?.aborted) throw err;
-    emit({ type: EVENT.NOTICE, text: `Could not summarise the earlier conversation (${err.message}); it is dropped without a summary.` });
+    log.warn('Could not summarise earlier messages: ' + err.message);
     return null;
   }
 }

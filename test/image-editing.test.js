@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Store, toWire } from '../server/store/index.ts';
-import { generateImage } from '../server/files/image_generation.ts';
+import { generateImage, imageUsage } from '../server/files/image_generation.ts';
 import { imageRun, editImageToolDef } from '../server/tools/image_tool.ts';
 import { configProblems, DEFAULTS } from '../server/config/config.ts';
 import { fromConfig, buildPatch } from '../web/src/panels/settings/draft.ts';
@@ -59,7 +59,8 @@ async function provider(t) {
     if (!req.url.endsWith('/models')) calls.push({ url:req.url, body });
     res.setHeader('content-type','application/json');
     res.end(JSON.stringify({data:[{b64_json:png,encrypted_edit_state:'opaque',image_edit_details:[{data:'opaque'}]}],
-      usage:{cost:0.02}, choices:[{message:{images:[{image_url:{url:'data:image/png;base64,'+png}}]}}] }));
+      usage:{cost:0.02, input_tokens:42, output_tokens:700, total_tokens:742,
+        input_tokens_details:{image_tokens:35,text_tokens:7},output_tokens_details:{image_tokens:690},private_field:'opaque'}, choices:[{message:{images:[{image_url:{url:'data:image/png;base64,'+png}}]}}] }));
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>server.close());
@@ -190,6 +191,25 @@ test('text-only chat can omit handles. Denied edits make no provider request', a
       }
     }
     assert.ok(asked,stream.slice(-400));
+    const get = async path => (await fetch('http://127.0.0.1:'+app.address().port+'/api/'+path)).json();
+    const tool = (await get('chats/'+decision)).messages.find(m => m.role === 'tool');
+    const { report, days } = await get('usage?report=1&conversation='+decision+'&request=edit_image');
+    if (decision === 'allow') {
+      assert.match(stream, /"imageRequest":"edit_image"/);
+      assert.equal(tool.usage.input_tokens,42);
+      assert.equal(tool.usage.output_tokens,700);
+      assert.equal(tool.usage.image_input_tokens,35);
+      assert.ok(!JSON.stringify(tool.usage).includes('opaque'));
+      assert.deepEqual([report.images.requests,report.total.input,report.total.output,report.total.imageOutput], [1,42,700,690]);
+      assert.equal(report.breakdown[0].activity,'chat');
+      assert.deepEqual([days[0].in,days[0].out],[42,700]);
+      const all = await get('usage?report=1&conversation='+decision);
+      assert.deepEqual([all.days[0].in,all.days[0].out],[42,700], 'replay receipts are not extra requests');
+      assert.doesNotMatch(JSON.stringify(calls.filter(c=>c.chat)), /imageRequest/);
+    } else {
+      assert.equal(report.total.requests,0);
+      assert.equal(tool.usage,undefined);
+    }
     assert.equal(calls.filter(c=>c.url).length,decision==='deny'?0:1);
     assert.ok(!JSON.stringify(calls.filter(c=>c.chat)).includes(png));
     const previous = calls.at(-1).chat;
@@ -265,4 +285,14 @@ test('image setup distinguishes internal IDs, display names and provider IDs bef
   assert.equal(imageIssue(draft).field, 'sizes0');
   assert.equal(suggestedApi('https://openrouter.ai/api/v1'), 'chat');
   assert.equal(suggestedApi('https://example.org/v1'), 'images');
+});
+
+test('image billing retains only reported counts and never adds image detail twice', () => {
+  const u = imageUsage({prompt_tokens:100,completion_tokens:200,prompt_tokens_details:{image_tokens:90,cached_tokens:50},
+    completion_tokens_details:{image_tokens:190},total_cost:0.2,other:'private'});
+  assert.deepEqual(JSON.parse(JSON.stringify(u)), {input_tokens:100,output_tokens:200,image_input_tokens:90,
+    image_output_tokens:190,cached_tokens:50,cost:0.2});
+  assert.equal(imageUsage({input_tokens_details:{image_tokens:10,text_tokens:3}}).input_tokens,13);
+  assert.equal(imageUsage({output_tokens:-10}).output_tokens,undefined);
+  assert.equal(imageUsage({cost:0}).input_tokens,undefined);
 });

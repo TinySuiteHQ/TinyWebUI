@@ -2,7 +2,7 @@
 import type { ImageChoice } from '../../../../shared/image_models.ts';
 import { computed } from 'vue';
 
-const props = defineProps<{ id: string; choices: ImageChoice[]; inherited?: string | null }>();
+const props = defineProps<{ id: string; choices: ImageChoice[]; inherited?: string | null; workspace?: boolean }>();
 const model = defineModel<string | null>();
 const label = computed(() => !props.inherited ? 'Off' : props.choices.find(m => m.id === props.inherited)?.label ?? 'Unavailable');
 </script>
@@ -16,6 +16,6 @@ const label = computed(() => !props.inherited ? 'Off' : props.choices.find(m => 
       <option v-if="model && !choices.some(m => m.id === model)" :value="model">{{ model }} (unavailable)</option>
       <option v-for="m in choices" :key="m.id" :value="m.id">{{ m.label }}</option>
     </select>
-    <small class="field-hint">Generation and editing also require access to the corresponding tools.</small>
+    <small class="field-hint">{{ workspace ? 'Assistants inherit the image model in Model defaults unless you choose another here.' : 'Inherit the assistant default, choose a model, or turn pictures off for this assistant.' }} Image tools must also be allowed.</small>
   </div>
 </template>

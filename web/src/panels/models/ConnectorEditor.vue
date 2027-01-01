@@ -6,8 +6,8 @@ import Icon from '../../ui/Icon.vue';
 import { api } from '../../core/api.ts';
 import type { ConnectorDraft, Draft } from '../settings/draft.ts';
 
-const props = defineProps<{ draft: Draft, connector: ConnectorDraft, locked: boolean }>();
-const emit = defineEmits<{ remove: [], addModel: [connectorId: string] }>();
+const props = defineProps<{ draft: Draft, connector: ConnectorDraft, locked: boolean, allowImages: boolean }>();
+const emit = defineEmits<{ remove: [], addImage: [connectorId: string], addModel: [connectorId: string] }>();
 const uid = useId();
 const fid = (key: string) => `${uid}-${key}`;
 const msg = ref('');
@@ -102,9 +102,10 @@ function addModel() {
         </div>
       </div>
     </section>
-    <div class="set-foot">
+    <div class="set-foot cfg-actions">
       <button type="button" class="danger" :disabled="locked" @click="emit('remove')">Remove connection</button>
-      <button type="button" class="primary with-icon" :disabled="locked" @click="addModel">Add a model<Icon name="arrowRight" /></button>
+      <button v-if="allowImages" type="button" :disabled="locked" @click="ready() && emit('addImage', connector.id.trim())">Add image model</button>
+      <button type="button" class="primary with-icon" :disabled="locked" @click="addModel">Add chat model<Icon name="arrowRight" /></button>
     </div>
   </div>
 </template>

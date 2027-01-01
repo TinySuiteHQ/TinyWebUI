@@ -458,7 +458,7 @@ const HANDLERS: Record<EventType, Handler> = {
     turn.status = 'Thinking…';
   },
   [EVENT.TASKS]: (m, ev) => { m.tasks = ev.tasks || []; },
-  // Drawn by the notice that accompanies it.
+  // Routine context maintenance stays out of the transcript.
   [EVENT.COMPACTED]: () => {},
   [EVENT.USAGE]: (m, ev, now) => {
     const turn = turnOf(m, now);
@@ -549,6 +549,7 @@ export function historyToEvents(messages: StoredMessage[], documents: Doc[] = []
       if (msg.usage) out.push({ type: EVENT.USAGE, usage: msg.usage });
     } else if (msg.role === 'tool') {
       out.push({ type: EVENT.TOOL_RESULT, id: msg.tool_call_id, result: msg.content ?? '', compacted: Boolean(msg.compacted), at: msg.at });
+      if (msg.usage?.imageRequest) out.push({ type: EVENT.USAGE, usage: msg.usage });
     }
   }
   return out;

@@ -36,6 +36,7 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
   const locked = (key: string) => readOnly.value || config.lockedKeys.has(key);
   const why = (key: string) => (frozen.value ? 'frozen deployment: change the config file' : readOnly.value ? 'managed by your administrator' : config.lockedKeys.has(key) ? 'set in code' : undefined);
   const saveDisabled = computed(() => readOnly.value || frozen.value || !draft.value);
+  const focusImageError = ref(0);
   const imageError = computed(() => admin.value && draft.value && !locked('imageGeneration') ? imageIssue(draft.value) : undefined);
   const baseMsg = computed(() => {
     if (config.loadError) return config.loadError;
@@ -124,5 +125,5 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
   // A "saved" from before reads wrong once something is edited again.
   watch(dirty, (d) => { if (d) saveMsg.value = ''; });
 
-  return { draft, imageError, saveMsg, baseMsg, readOnly, admin, frozen, catalogLocked, saveDisabled, dirty, locked, why, reset, open, save, canClose };
+  return { draft, focusImageError, imageError, saveMsg, baseMsg, readOnly, admin, frozen, catalogLocked, saveDisabled, dirty, locked, why, reset, open, save, canClose };
 });

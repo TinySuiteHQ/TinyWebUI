@@ -7,7 +7,7 @@ import type { Usage } from '../harness/types.ts';
 
 /** What an aux_usage row was spent on. */
 export const AUX_KIND = { CHECKPOINT: 'checkpoint', TITLE: 'title' } as const;
-import { inputTokens, outputTokens, cacheReads, tally } from '../../shared/usage.ts';
+import { inputTokens, outputTokens, cacheReads, tally, imageInput, imageOutput, unsplitTokens, hasImageUsage } from '../../shared/usage.ts';
 
 // Token and cost statistics over stored messages.
 // One area of the Store; see index.js.
@@ -72,6 +72,11 @@ function addAmount(target: UsageAmount, usage: StoredUsage | null) {
   target.input += inputTokens(usage) ?? 0;
   target.output += outputTokens(usage) ?? 0;
   target.cached += cacheReads(usage) ?? 0;
+  const extra = unsplitTokens(usage);
+  const picturesIn = imageInput(usage), picturesOut = imageOutput(usage);
+  if (extra) target.unsplit = (target.unsplit ?? 0) + extra;
+  if (picturesIn != null) target.imageInput = (target.imageInput ?? 0) + picturesIn;
+  if (picturesOut != null) target.imageOutput = (target.imageOutput ?? 0) + picturesOut;
   const cost = reportedCost(usage);
   if (cost != null) { target.priced++; target.cost = (target.cost ?? 0) + cost; }
 }
@@ -178,7 +183,7 @@ interface StatisticsRow {
   model: string | null; usage_json: string | null; created_at: number | null;
 }
 interface ModelStatistics extends Tokens { model: string; rounds: number; pricedRounds: number; cost: number }
-interface AnswerTally { rounds: number; usageRounds: number; pricedRounds: number; cost: number; tokens: number; complete: boolean; excluded?: boolean }
+interface AnswerTally { rounds: number; usageRounds: number; pricedRounds: number; cost: number; tokens: number; complete: boolean; excluded?: boolean; missingTokens?: boolean; missingPrice?: boolean }
 interface PricedGroup {
   model: string; provider: string | null; cost: number; discount: number; discounted: number;
   rounds: { fresh: number; cached: number; inputCost: number; cost: number | null }[];
@@ -226,7 +231,7 @@ export class UsageStore {
                THEN strftime('%Y-%m-%d', m.created_at / 1000, 'unixepoch')
                ELSE 'unknown' END AS day,
              m.model, m.usage_json, m.created_at, m.request
-      FROM (SELECT chat_id, created_at, model, usage_json, 'reply' AS request FROM messages
+      FROM (SELECT chat_id, created_at, model, usage_json, 'reply' AS request FROM messages WHERE role = 'assistant'
             UNION ALL SELECT chat_id, created_at, model, usage_json, kind FROM aux_usage) m
       JOIN chats c ON c.id=m.chat_id
       WHERE m.usage_json IS NOT NULL AND ${s.sql}${chats.sql}
@@ -285,7 +290,7 @@ export class UsageStore {
       model: new Map<string, string>(), provider: new Map<string, string>() };
     const total = emptyAmount();
     const background = emptyAmount();
-    const images = { ...emptyAmount(), failed: 0, canceled: 0 };
+    const images = { ...emptyAmount(), failed: 0, canceled: 0, reported: 0, hasInput: false, hasOutput: false };
     const groups = new Map<string, UsageBreakdown>();
     const timeline = new Map<string, UsageBreakdown>();
     const date = dateFormat(filter.zone);
@@ -293,6 +298,7 @@ export class UsageStore {
       let amount = map.get(key);
       if (!amount) { amount = { key, label, ...emptyAmount() }; map.set(key, amount); }
       addAmount(amount, usage);
+      return amount;
     }
     for (const row of rows) {
       const usage = parseColumn(row.usage_json, 'object') as StoredUsage | null;
@@ -322,12 +328,17 @@ export class UsageStore {
       };
       addAmount(total, usage);
       if (row.request === 'generate_image' || row.request === 'edit_image') {
-        addAmount(images,usage);
+        addAmount(images, usage);
+        if (hasImageUsage(usage)) images.reported++;
+        images.hasInput ||= inputTokens(usage) != null;
+        images.hasOutput ||= outputTokens(usage) != null;
         if (usage?.status === 'failed') images.failed++;
         if (usage?.status === 'canceled') images.canceled++;
       } else if (row.request !== 'reply') addAmount(background, usage);
       add(timeline, day, dimensions.date[1], usage);
-      add(groups, ...dimensions[filter.group ?? 'conversation'], usage);
+      const group = filter.group ?? 'conversation';
+      const item = add(groups, ...dimensions[group], usage);
+      if (group === 'conversation') item.activity = activity;
     }
     const list = [...groups.values()];
     const sort = filter.sort ?? 'requests';
@@ -364,16 +375,28 @@ export class UsageStore {
       if (answer.complete && !answer.excluded) {
         summary.completedAnswers++;
         summary.answerRoundsTotal = (summary.answerRoundsTotal || 0) + answer.rounds;
-        if (answer.rounds && answer.pricedRounds === answer.rounds) {
+        if (!answer.missingPrice && answer.rounds && answer.pricedRounds === answer.rounds) {
           summary.pricedAnswers++;
           summary.answerCostTotal += answer.cost;
         }
-        if (answer.rounds && answer.usageRounds === answer.rounds) { summary.tokenAnswers++; summary.answerTokens += answer.tokens; }
+        if (!answer.missingTokens && answer.rounds && answer.usageRounds === answer.rounds) { summary.tokenAnswers++; summary.answerTokens += answer.tokens; }
       }
     };
     for (const row of rows) {
       if (row.chat_id !== chatId) { finishAnswer(); chatId = row.chat_id; answer = null; prevRound = null; }
       if (row.role === 'user') { finishAnswer(); answer = { rounds:0, usageRounds:0, pricedRounds:0, cost:0, tokens:0, complete:false }; continue; }
+      if (row.role === 'tool' && row.usage_json && answer && !filter.request && !filter.model && filter.provider === undefined) {
+        // Per-answer totals include the image calls made for that answer. They
+        // are not chat rounds and never participate in cache comparisons.
+        const receipt = parseColumn(row.usage_json, 'object');
+        if (receipt?.imageRequest && inRange(row.created_at, filter)) {
+          if (hasImageUsage(receipt)) answer.tokens += (inputTokens(receipt) ?? 0) + (outputTokens(receipt) ?? 0) + unsplitTokens(receipt);
+          else answer.missingTokens = true;
+          const cost = reportedCost(receipt);
+          if (cost != null) answer.cost += cost;
+          else answer.missingPrice = true;
+        }
+      }
       if (row.role !== 'assistant') continue;
       // Loose on purpose: usage is whatever the provider reported, read field by field below.
       const usage: any = parseColumn(row.usage_json, 'object') ?? null;

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { EDIT_IMAGE, IMAGE_OPTIONS, imageCatalog, outputOptions, optionProblem, type ImageModel, type ImageOptions } from '../../shared/image_models.ts';
 import { parseOutputNotes } from '../../shared/output_note.ts';
 import type { Config } from '../config/config.ts';
+import type { Usage } from '../harness/types.ts';
 import type { Store } from '../store/index.ts';
 import { generateImage, endpoint, type GeneratedImage } from '../files/image_generation.ts';
 import { stripMetadata } from '../files/image_metadata.ts';
@@ -59,6 +60,7 @@ export function imageRun(cfg: Config, m: ImageModel, store: Store, chat: string,
   const created = new Set<Source>();
   const approval = imageCatalog(cfg.imageGeneration).approval;
   const legacy = !cfg.imageGeneration.models;
+  const receipts = new WeakMap<ToolArgs, Usage>();
   const pending = new WeakMap<ToolArgs, { key: string; refs: Source[]; options: ImageOptions }>();
   let attempts = 0;
   let failed = false;
@@ -130,13 +132,13 @@ export function imageRun(cfg: Config, m: ImageModel, store: Store, chat: string,
     if (++attempts > 4) return 'Error: Image request limit reached for this turn.';
     const previous = references.length === 1 ? states.get(stateKey(references[0].data)) : undefined;
     let continuation: GeneratedImage | undefined;
-    let cost: number | undefined;
+    let counters: Usage = {};
     let status = 'failed';
     try {
       const result = await callGenerateImage(args, { store, chatId: chat, generate: async prompt => {
-        const image = await generateImage(cfg, prompt, { ...job.options, id: m.id, references, signal, editState: previous });
+        const image = await generateImage(cfg, prompt, { ...job.options, id: m.id, references, signal, editState: previous,
+          onUsage: usage => { counters = usage; } });
         continuation = image;
-        cost = image.cost;
         signal?.throwIfAborted();
         if (!store.chats.get(chat,owner)) throw new Error('Chat no longer exists');
         return image;
@@ -158,10 +160,12 @@ export function imageRun(cfg: Config, m: ImageModel, store: Store, chat: string,
       }
       return result + (source ? ' Edit handle: ' + source.handle : '') + ' You received a receipt only. Do not claim to have inspected the result.';
     } finally {
+      const usage = { ...counters, imageRequest: name, status: signal?.aborted ? 'canceled' : status };
+      receipts.set(args, usage);
       if (store.chats.get(chat,owner)) store.usage.addAuxiliary(chat, { kind: name, model: m.id,
-        usage: { provider: m.connector || 'Default connection', cost, status: signal?.aborted ? 'canceled' : status } });
+        usage: { ...usage, provider: m.connector || 'Default connection' } });
     }
   }
-  return { describe, prepare, call, sourceNote };
+  return { describe, prepare, call, sourceNote, usageFor: (args: ToolArgs) => receipts.get(args) };
 }
 export type ImageRun = ReturnType<typeof imageRun>;
