@@ -49,9 +49,8 @@ async function provider(t) {
     if (req.url.endsWith('chat/completions') && body.model === 'writer') {
       calls.push({ chat: body });
       const tool = body.tools?.find(t => t.function.name === EDIT_IMAGE);
-      const ref = tool?.function.description.match(/img_[a-f0-9]+/)?.[0];
-      const delta = body.messages.at(-1).role === 'user' && ref
-        ? { tool_calls:[{index:0,id:'edit',type:'function',function:{name:EDIT_IMAGE,arguments:JSON.stringify({prompt:'Make blue',reference_images:[ref]})}}] }
+      const delta = body.messages.at(-1).role === 'user' && tool && !tool.function.parameters.required.includes('reference_images')
+        ? { tool_calls:[{index:0,id:'edit',type:'function',function:{name:EDIT_IMAGE,arguments:JSON.stringify({prompt:'Make blue'})}}] }
         : { content:'Finished' };
       res.writeHead(200,{'content-type':'text/event-stream'});
       res.end('data: ' + JSON.stringify({choices:[{delta}]}) + '\n\ndata: [DONE]\n\n');
@@ -129,7 +128,47 @@ test('references are scoped and single-use approvals bind inputs. Edits preserve
   assert.equal(calls.length,2);
 });
 
-test('text-only chat sees handles only. Denied edits make no provider request', async t => {
+test('implicit edits pin selected uploads in order, never guess between older images or override conflicting handles', async t => {
+  const {calls,baseUrl} = await provider(t);
+  const store = new Store(':memory:');
+  t.after(()=>store.close());
+  const chat = store.chats.create({title:'Mine'},null).id;
+  const run = () => imageRun({...cfg,baseUrl},entry,store,chat,null,true,()=>true);
+  const upload = {mime:raster.mime,data:png};
+  const add = images => store.messages.add(chat,{role:'user',content:'edit',images});
+  const args = {prompt:'combine'};
+  assert.throws(()=>run().prepare(EDIT_IMAGE,args));
+  add([upload]);
+  const [old] = handles(run());
+  store.messages.add(chat,{role:'user',content:'change it'});
+  assert.equal(run().prepare(EDIT_IMAGE,args).preview.sources.length,1);
+  add([upload]);
+  const current = run();
+  const [latest] = handles(current);
+  assert.notEqual(latest,old);
+  assert.deepEqual(current.prepare(EDIT_IMAGE,args).preview.sources,
+    current.prepare(EDIT_IMAGE,{...args,reference_images:[latest]}).preview.sources);
+  add([upload,upload]);
+  assert.throws(()=>run().prepare(EDIT_IMAGE,args));
+  const selected = {...upload,referenceOnly:true};
+  add([selected,upload,selected]);
+  const images = run();
+  const ids = handles(images);
+  assert.throws(()=>images.prepare(GENERATE_IMAGE,args));
+  for (const reference_images of [[old],ids.slice().reverse(),[],null,['bogus']])
+    assert.throws(()=>images.prepare(EDIT_IMAGE,{...args,reference_images}));
+  const {preview} = images.prepare(EDIT_IMAGE,args);
+  assert.deepEqual(preview.sources.map(url=>url.split('/').at(-1)),['0','2']);
+  assert.match(await images.call(EDIT_IMAGE,args),/Edit handle/);
+  assert.equal(calls[0].body.getAll('image[]').length,2);
+  store.messages.add(chat,{role:'user',content:'what about earlier?'});
+  const later = run();
+  assert.ok(later.describe(editImageToolDef()).function.parameters.required.includes('reference_images'));
+  assert.throws(()=>later.prepare(EDIT_IMAGE,args));
+  assert.equal(later.prepare(EDIT_IMAGE,{...args,reference_images:[old]}).preview.sources.length,1);
+});
+
+test('text-only chat can omit handles. Denied edits make no provider request', async t => {
   const {calls,baseUrl} = await provider(t);
   const dir = mkdtempSync(join(tmpdir(),'image-editor-'));
   const { start } = await import('../server/server.ts');

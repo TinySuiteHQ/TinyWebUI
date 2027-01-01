@@ -31,6 +31,12 @@ still receives source handles, labels and your instructions. The editor gets
 the prompt and selected images. With more than one selected source, use
 **Move earlier** to arrange them before sending.
 
+For edits, TinyWebUI automatically supplies all **Editing only** uploads
+from the current message in the order shown. Otherwise, an edit can omit
+`reference_images` when there is one current upload or just one available
+image in the chat. With several possible sources and no such default, the
+tool requires explicit handles. Check the source previews before approving.
+
 Use **Edit image** on an upload or **Edit again** on a result, or refer to
 a recent picture in the same conversation. Each edit creates a new file.
 The viewer opens the full image and offers Download. Clicking an edit button
