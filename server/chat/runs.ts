@@ -3,7 +3,6 @@ import { imageRun } from '../tools/image_tool.ts';
 import { isNothingToday } from '../../shared/assistant.ts';
 import { randomUUID } from 'node:crypto';
 import { searchAccess } from '../assistant/chat_access.ts';
-import { currentDocument, documentToolDef, READ_DOCUMENT } from '../tools/document_tool.ts';
 import { SEARCH_CHATS } from '../tools/chat_search_tool.ts';
 import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
@@ -217,8 +216,6 @@ export function createRuns(app: RunsApp) {
         return current?.imageModel === assistant?.imageModel && current?.model === assistant?.model &&
           (!current || toolAllowed(current.tools, name, serverOf));
       }, editStates) : undefined;
-    if (chatId && offered.some(t => t.function.name === READ_DOCUMENT) && currentDocument(store,chatId))
-      offered = offered.map(t => t.function.name === READ_DOCUMENT ? documentToolDef(true) : t);
     if (images) offered = offered.map(t => isImageTool(t.function.name) ? images.describe(t) : t);
     // A server's instructions explain its tools: without any of them they are prompt spent on nothing.
     const mcpServers = [...new Set(offered.flatMap((t) => serverOf(t.function.name) ?? []))];
@@ -264,9 +261,9 @@ export function createRuns(app: RunsApp) {
     { chat: ChatRow | null; tools: ToolDef[]; model?: string | null; instructions?: string | null; thinking?: string | null; role?: UserRole | null; prefs?: ToolPrefs }) {
     // As start() does: an assistant answers with the model its definition names.
     const persona = chat ? assistantOf(chat.id) : null;
-    const { cfg, entry, offered, mcpServers } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions, thinking, role, prefs });
+    const { cfg, entry, offered, images, mcpServers } = turnSetup({ chatId: chat?.id ?? null, tools, model: persona?.model ?? model, instructions, thinking, role, prefs });
     const { parts, calibrated, overhead, reply, estimated } = previewContext({
-      cfg, chatId: chat?.id ?? null, store, tools: offered, mcpServers, hub: app.hub, entryId: entry?.id ?? null
+      cfg, chatId: chat?.id ?? null, store, tools: offered, sourceNote: images?.sourceNote, mcpServers, hub: app.hub, entryId: entry?.id ?? null
     });
     const { window, from } = await windowFor(cfg, entry);
     // The limit a turn would trim at, fitted under the window as runChat fits it.

@@ -17,18 +17,18 @@ import type { ToolArgs, ToolContext, ToolDef } from './types.ts';
 
 export const READ_DOCUMENT = 'read_document';
 
-export function currentDocument(store: Store, chatId: string): string | undefined {
+function currentDocument(store: Store, chatId: string): string | undefined {
   const { ids } = splitAttachmentNotes(store.messages.latestUserContent(chatId));
   return ids.length === 1 ? ids[0] : undefined;
 }
 
-export function documentToolDef(single = false): ToolDef {
+export function documentToolDef(): ToolDef {
   return {
     type: 'function',
     function: {
       name: READ_DOCUMENT,
       description: [
-        single ? 'Read the current attachment by omitting document_id. For any other document use its exact ID.' : 'Read an attached document by its exact ID.',
+        'Read an attached document by its exact ID. Omit document_id only to read the sole document attached to the latest user message.',
         'Documents appear as',
         '"[Attached document: ... (id: <id>, ...)]" notes in the conversation.',
         '',
@@ -56,7 +56,7 @@ export function documentToolDef(single = false): ToolDef {
             description: 'Maximum characters to return. Capped by the server budget.'
           }
         },
-        required: single ? [] : ['document_id']
+        required: []
       }
     }
   };

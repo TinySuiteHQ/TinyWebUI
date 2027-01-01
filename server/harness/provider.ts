@@ -296,9 +296,11 @@ function pictureTail(cfg: ProviderConfig, pictures: RequestPlan['pictures'], dis
 }
 
 /** Builds one request body, leaving out whatever this endpoint has refused. */
-export function buildBody(cfg: ProviderConfig, { turn, tools, lastCall, epochIndex, chatId, relax, pictures }: RequestPlan,
+export function buildBody(cfg: ProviderConfig, { turn, tools, lastCall, epochIndex, chatId, relax, pictures, sourceNote }: RequestPlan,
   disabled: Set<string>): RequestBody {
   const messages = buildMessages(disabled.has('cache') ? { ...cfg, cache: false } : cfg, turn, epochIndex);
+  // Changing edit sources belong after the cache breakpoints, like tool pictures.
+  if (sourceNote && !lastCall) messages.push({ role: 'user', content: sourceNote });
   const tail = pictureTail(cfg, pictures, disabled);
   if (tail) messages.push(tail);
   const body: RequestBody = {

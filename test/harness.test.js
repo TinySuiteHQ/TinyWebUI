@@ -463,3 +463,53 @@ test('a scheduled run refuses a call that would ask, without asking anyone', asy
   assert.equal(calls.length, 0);
   assert.match(rows.find((r) => r.role === 'tool').content, /unattended scheduled run/);
 });
+
+test('a reply pass and follow-up preserve the compacted request prefix byte for byte', async t => {
+  const provider = await scripted([{ text: 'report '.repeat(100) }, { text: 'short' }, { text: 'done' }]);
+  t.after(() => provider.close());
+  const store = new Store(':memory:');
+  const { id } = store.chats.create({ title: 'thread' });
+  store.messages.add(id, { role: 'user', content: 'first' });
+  store.messages.add(id, { role: 'assistant', content: 'answer', reasoning_details: [{ text: 'old' }] });
+  store.chats.touch(id, { boundary_seq: store.messages.nextSeq(id) });
+  store.messages.add(id, { role: 'user', content: 'second' });
+  store.messages.add(id, { role: 'assistant', content: 'answer', reasoning_details: [{ text: 'recent' }] });
+  for (const content of ['report', 'again']) {
+    store.messages.add(id, { role: 'user', content });
+    await runChat({ cfg: { baseUrl: provider.baseUrl, model: 'm', systemPrompt: 'sys', reasoningReplay: 'reasoning_details' },
+      chatId: id, store, tools: TOOLS, hub: fakeHub(), emit: () => {}, signal: new AbortController().signal,
+      assistant: { policy: null, screenshots: false, plain: true, replyPass: true, persona: null } });
+  }
+  assert.equal(provider.seen.length, 3);
+  const [first, ...later] = provider.seen;
+  assert.equal(first.messages[2].reasoning_details, undefined);
+  assert.deepEqual(first.messages[4].reasoning_details, [{ text: 'recent' }]);
+  for (const body of later) {
+    assert.equal(JSON.stringify(body.tools), JSON.stringify(first.tools));
+    assert.equal(JSON.stringify(body.messages.slice(0, first.messages.length)), JSON.stringify(first.messages));
+  }
+});
+
+test('the reply pass retains full tool results until the next user turn', async t => {
+  const provider = await scripted([
+    { calls: [['search', '{}']] }, { text: 'report '.repeat(100) }, { text: 'short' }, { text: 'done' }
+  ]);
+  t.after(() => provider.close());
+  const store = new Store(':memory:');
+  t.after(() => store.close());
+  const { id } = store.chats.create({ title: 'thread' });
+  const result = 'z'.repeat(1500);
+  const hub = fakeHub({ results: { search: result } });
+  for (const content of ['report', 'again']) {
+    store.messages.add(id, { role: 'user', content });
+    await runChat({ cfg: { baseUrl: provider.baseUrl, model: 'm', systemPrompt: 'sys', maxToolRounds: 4,
+      maxInlineChars: 1000, maxTurnChars: 2000 },
+      chatId: id, store, tools: TOOLS, hub, emit: () => {}, signal: new AbortController().signal,
+      assistant: { policy: null, screenshots: false, plain: true, replyPass: true, persona: null } });
+  }
+  assert.equal(provider.seen.length, 4);
+  const [, draft, reply, followup] = provider.seen;
+  assert.ok(draft.messages.find(m => m.role === 'tool').content.startsWith(result));
+  assert.equal(JSON.stringify(reply.messages.slice(0, draft.messages.length)), JSON.stringify(draft.messages));
+  assert.match(followup.messages.find(m => m.role === 'tool').content, /^\[compacted: artifact /);
+});

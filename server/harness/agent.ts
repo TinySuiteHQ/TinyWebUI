@@ -46,12 +46,12 @@ export type Hook<C, O> = (ctx: C) => O | undefined | void | Promise<O | undefine
  *     answers -- and appended before the next model call. Input delivered on
  *     an answer keeps the run going, so the model sees it in the same run.
  *
+ * Extends `messages` in place with the wire history so a final pass can reuse it.
  * Returns the messages appended during the run, in transcript order.
  */
-export async function runAgentLoop<A extends ChatMessage, M>({ messages, maxRounds, runtime, signal }: {
+export async function runAgentLoop<A extends ChatMessage, M>({ messages: working, maxRounds, runtime, signal }: {
   messages: ChatMessage[]; maxRounds: number; runtime: AgentRuntime<A, M>; signal?: AbortSignal;
 }): Promise<(A | M)[]> {
-  const working: ChatMessage[] = [...messages];
   const appended: (A | M)[] = [];
   const emit = runtime.onEvent || (() => {});
   let pictures: Picture[] = [];

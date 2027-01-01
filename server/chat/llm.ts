@@ -211,7 +211,7 @@ export async function runChat({
   // counted in the provider's tokens through this chat's own scale.
   const scale = contextWindow ? calibration(rows, cfg.model, entryId ?? null) ?? 1 : 1;
   const assess = (candidate: MessageRow[], summary: string | null) =>
-    measureContext({ cfg, tools, mcpServers, hub, summary, rows: candidate, boundary: store.chats.byId(chatId)!.boundary_seq, scale, chatId });
+    measureContext({ cfg, tools, sourceNote: images?.sourceNote, mcpServers, hub, summary, rows: candidate, boundary: store.chats.byId(chatId)!.boundary_seq, scale, chatId });
   const assessment = assess(rows, checkpoint()?.summary ?? null);
   const limits = fitToWindow(
     { threshold: cfg.compactThreshold || 0, maxHistory: cfg.maxHistoryTokens || 0, maxTokens: assessment.reply },
@@ -302,7 +302,7 @@ export async function runChat({
     runtime: {
       onEvent: emit,
       streamTurn: ({ messages, lastCall, pictures }) => streamTurn({
-        cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, plain: Boolean(assistant?.plain),
+        cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, sourceNote: images?.sourceNote, stubSwap, plain: Boolean(assistant?.plain),
         attributionContext: { systemParts, owner }, checkCapacity,
         onSaved: remember
       }),
@@ -334,7 +334,8 @@ export async function runChat({
   const draft = saved.at(-1);
   if (assistant?.replyPass && draft && !draft.assistant.tool_calls?.length && !signal?.aborted
       && needsReply(String(draft.assistant.content ?? ''), saved.some((x) => x.assistant.tool_calls?.length))) {
-    const replyRequest = [...repairToolHistory(load().map((r) => toWire(cfg.images === false && r.images_json ? { ...r, images_dropped: 1 } : r))), { role: 'user' as const, content: replyInstruction(cfg.progressUpdates === true) }];
+    // Reloading stored rows here would substitute next turn’s stubs for full tool results.
+    const replyRequest: ChatMessage[] = [...working, { role: 'user', content: replyInstruction(cfg.progressUpdates === true) }];
     let announced = false;
     const reply = await streamTurn({
       cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages: replyRequest, lastCall: true, stubSwap, plain: assistant.plain,
@@ -410,14 +411,14 @@ function outputLimit(body: RequestBody): number | null {
   return limits.length ? Math.max(...limits) : null;
 }
 
-export function measureContext({ cfg, tools, mcpServers = null, hub, summary, rows, boundary, scale, chatId }: {
+export function measureContext({ cfg, tools, sourceNote, mcpServers = null, hub, summary, rows, boundary, scale, chatId }: {
   cfg: Config; tools: ToolDef[]; mcpServers?: string[] | null; hub: McpHub | null; summary: string | null; rows: MessageRow[];
-  boundary: number; scale: number; chatId?: string;
+  boundary: number; scale: number; chatId?: string; sourceNote?: string;
 }) {
   const systemParts = systemPartsFor({ cfg, tools, mcpServers, hub, summary });
   const { working, epochIndex } = wireHistory(rows, boundary, cfg.images);
   const requestCfg = withSystemParts(cfg, systemParts);
-  const plan = { turn: working, tools, lastCall: false, epochIndex, chatId };
+  const plan = { turn: working, tools, sourceNote, lastCall: false, epochIndex, chatId };
   const body = buildBody(requestCfg, plan, new Set());
   const empty = buildBody(requestCfg, { ...plan, turn: [] }, new Set());
   const attribution = { systemParts, owner: toolOwner(hub) };
@@ -427,23 +428,24 @@ export function measureContext({ cfg, tools, mcpServers = null, hub, summary, ro
   };
 }
 
-async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, attributionContext, onSaved, checkCapacity, plain = false }: {
+async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, sourceNote, stubSwap, attributionContext, onSaved, checkCapacity, plain = false }: {
   // plain: the assistant chat's, whose text never carries an em dash (noEmDash).
   plain?: boolean;
   cfg: Config; entryId: string | null; chatId: string; store: Store; emit: Emit; signal?: AbortSignal; disabled: Set<string>; tools: ToolDef[];
   epochIndex: number; messages: ChatMessage[]; lastCall: boolean; stubSwap: boolean;
   // The newest pictures tools made this run; the reply pass sends none, since it only writes text.
-  pictures?: Picture[];
+  pictures?: Picture[]; sourceNote?: string;
   checkCapacity: (body: RequestBody, estimated: number) => void;
   attributionContext: Parameters<typeof attributeRequest>[1]; onSaved?: (round: SavedRound) => void;
 }): Promise<AssistantMessage> {
   let input: InputEstimate | undefined;
   let prefix: PrefixFingerprint | undefined;
-  const request = () => post(cfg, { turn: messages, tools, lastCall, epochIndex, chatId, pictures,
+  const request = () => post(cfg, { turn: messages, tools, lastCall, epochIndex, chatId, pictures, sourceNote,
     onRequest: (body) => {
       input = attributeRequest(body, attributionContext);
       checkCapacity(body, input.estimatedTotal);
-      prefix = prefixFingerprint(body, lastChains.get(chatId));
+      // Only the system message and history persist across requests.
+      prefix = prefixFingerprint({ tools: body.tools, messages: body.messages.slice(0, messages.length + 1) }, lastChains.get(chatId));
       // Marks a break we chose (see swapsStubThisTurn), so Statistics doesn't
       // report it as a prefix bug.
       if (stubSwap && prefix.previous != null && prefix.matched < prefix.previous) prefix.stubSwap = true;

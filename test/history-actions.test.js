@@ -15,7 +15,7 @@ const fake = createServer((req, res) => {
   req.on('data', (d) => { body += d; });
   req.on('end', () => {
     if (req.url.endsWith('/models')) { res.writeHead(404); return res.end(); }
-    sent.push(JSON.parse(body).messages);
+    sent.push(JSON.parse(body));
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: `answer ${++n}` } }] })}\n\n`);
     res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 9, completion_tokens: 2 } })}\n\n`);
@@ -88,7 +88,7 @@ test('editing an answer rewrites it in place, and the model reads the edit from 
   assert.equal(chat.messages.length, before, 'nothing removed, nothing run');
   assert.equal(chat.messages[1].content, 'EDITED ANSWER');
   await send(id, 'four');
-  assert.ok(sent.at(-1).some((m) => m.role === 'assistant' && m.content === 'EDITED ANSWER'));
+  assert.ok(sent.at(-1).messages.some((m) => m.role === 'assistant' && m.content === 'EDITED ANSWER'));
   assert.equal((await call(`/api/chats/${id}/questions/${q[0]}/answer`, { method: 'PATCH', body: { content: '  ' } })).status, 400);
 });
 
@@ -114,6 +114,25 @@ test('a fork copies up to its point, is listed under its original, and costs not
   assert.equal((await load(id)).messages.length, 6);
   await call(`/api/chats/${id}`, { method: 'DELETE' });
   assert.equal((await load(upToAnswer.data.chat.id)).messages.length, 4);
+});
+
+test('attaching one document and following up preserve the tools and previous messages', async () => {
+  const start = sent.length;
+  const id = await send(null, 'hello');
+  const up = await call(`/api/chats/${id}/documents`, { method: 'POST', body: {
+    filename: 'notes.txt', mime: 'text/plain', dataBase64: Buffer.from('heron').toString('base64')
+  } });
+  assert.equal(up.status, 200);
+  await send(id, 'read it', { documentIds: [up.data.document.id] });
+  await send(id, 'and then?');
+  const requests = sent.slice(start).filter(body => body.tools?.some(t => t.function.name === 'read_document'));
+  assert.equal(requests.length, 3);
+  assert.match(requests[1].messages.at(-1).content, /notes\.txt/);
+  for (const [i, previous] of requests.slice(0, -1).entries()) {
+    const next = requests[i + 1];
+    assert.equal(JSON.stringify(next.tools), JSON.stringify(previous.tools));
+    assert.equal(JSON.stringify(next.messages.slice(0, previous.messages.length)), JSON.stringify(previous.messages));
+  }
 });
 
 test('a fork brings the attached documents along as its own copies, or leaves them out', async () => {

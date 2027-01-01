@@ -137,6 +137,7 @@ export interface RequestPlan {
   relax?: boolean;
   /** The newest pictures tools made this run, sent after everything else (see pictureTail in provider.ts). */
   pictures?: Picture[];
+  sourceNote?: string;
   onRequest?: (body: RequestBody) => void;
 }
 

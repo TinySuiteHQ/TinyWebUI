@@ -19,7 +19,7 @@ const raster = { mime: 'image/png', data: Buffer.from(png,'base64') };
 const entry = { id: 'art', api: 'images', model: 'paint', maxReferences: 2, sizes: ['1024x1024'], qualities: ['high'], defaults: { quality: 'high' } };
 const imageGeneration = { defaultModel: 'art', models: [entry] };
 const cfg = { ...DEFAULTS, imageGeneration };
-const handles = run => run.describe(editImageToolDef()).function.description.match(/img_[a-f0-9]+/g) ?? [];
+const handles = run => run.sourceNote?.match(/img_[a-f0-9]+/g) ?? [];
 
 test('the editor, config and assistant overrides agree on image models and off vs inherit', () => {
   assert.deepEqual(configProblems(cfg), []);
@@ -49,7 +49,7 @@ async function provider(t) {
     if (req.url.endsWith('chat/completions') && body.model === 'writer') {
       calls.push({ chat: body });
       const tool = body.tools?.find(t => t.function.name === EDIT_IMAGE);
-      const delta = body.messages.at(-1).role === 'user' && tool && !tool.function.parameters.required.includes('reference_images')
+      const delta = tool && body.messages.at(-2)?.role === 'user' && /selected upload/.test(body.messages.at(-1).content)
         ? { tool_calls:[{index:0,id:'edit',type:'function',function:{name:EDIT_IMAGE,arguments:JSON.stringify({prompt:'Make blue'})}}] }
         : { content:'Finished' };
       res.writeHead(200,{'content-type':'text/event-stream'});
@@ -163,7 +163,8 @@ test('implicit edits pin selected uploads in order, never guess between older im
   assert.equal(calls[0].body.getAll('image[]').length,2);
   store.messages.add(chat,{role:'user',content:'what about earlier?'});
   const later = run();
-  assert.ok(later.describe(editImageToolDef()).function.parameters.required.includes('reference_images'));
+  assert.deepEqual(later.describe(editImageToolDef()),images.describe(editImageToolDef()));
+  assert.match(later.sourceNote,/Supply reference_images/);
   assert.throws(()=>later.prepare(EDIT_IMAGE,args));
   assert.equal(later.prepare(EDIT_IMAGE,{...args,reference_images:[old]}).preview.sources.length,1);
 });
@@ -191,6 +192,16 @@ test('text-only chat can omit handles. Denied edits make no provider request', a
     assert.ok(asked,stream.slice(-400));
     assert.equal(calls.filter(c=>c.url).length,decision==='deny'?0:1);
     assert.ok(!JSON.stringify(calls.filter(c=>c.chat)).includes(png));
+    const previous = calls.at(-1).chat;
+    assert.match(previous.messages.at(-1).content,/img_[a-f0-9]+/);
+    assert.doesNotMatch(JSON.stringify(previous.tools),/img_[a-f0-9]{12}/);
+    const followup = await post('chat',{chatId:decision,message:'What changed?'});
+    await followup.text();
+    const next = calls.at(-1).chat;
+    assert.match(next.messages.at(-1).content,/earlier upload/);
+    assert.equal(JSON.stringify(next.tools),JSON.stringify(previous.tools));
+    const history = previous.messages.slice(0,-1);
+    assert.equal(JSON.stringify(next.messages.slice(0,history.length)),JSON.stringify(history));
   }
 });
 
