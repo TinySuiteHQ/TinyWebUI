@@ -21,6 +21,7 @@ import { searchAccess, mayRead } from '../server/assistant/chat_access.ts';
 import { ensureThread, resolveAssistant, updateAssistant } from '../server/assistant/assistant.ts';
 import { checkDefinition, mergeDefinition } from '../server/assistant/definition.ts';
 import { callManageAssistant, changesAccess } from '../server/assistant/assistant_tool.ts';
+import { shortRef } from '../server/tools/references.ts';
 import { callSearchChats } from '../server/tools/chat_search_tool.ts';
 import { manageAutomation } from '../server/automations/automation.ts';
 import { buildBackup, importBackup } from '../server/transfer/backup.ts';
@@ -274,7 +275,7 @@ test('over HTTP: the search is offered only where it may find something, and a c
   const { start } = await import('../server/server.ts');
   const srv = await start({
     port: 0, host: '127.0.0.1', configFile: false, dbPath: join(dir, 'chats.db'), mcpServers: {},
-    config: { authMode: 'local', baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'k', model: 'm', autoTitle: false, toolApproval: 'off', autoApproveTools: ['manage_assistant'] }
+    config: { authMode: 'local', baseUrl: `http://127.0.0.1:${port}/v1`, apiKey: 'k', model: 'm', autoTitle: false, toolApproval: 'off', autoApproveTools: ['manage_assistant','manage_automation'] }
   } as any);
   const base = `http://127.0.0.1:${(srv.address() as any).port}`;
   const json = async (method: string, path: string, body?: unknown) => {
@@ -328,6 +329,16 @@ test('over HTTP: the search is offered only where it may find something, and a c
     assert.equal(asked.length, 0);
     assert.equal((await change({ searchable: true })).searchable, undefined, 'declined, so unchanged');
     assert.deepEqual(asked.map((e) => e.allowAlways), [false]);
+
+    const job = (await json('POST','/api/automations',{chatId:chat,name:'Actual job',prompt:'sample',cron:'0 7 * * *',timezone:'UTC',enabled:false})).data.automation;
+    script = body => body.messages.at(-1).role === 'tool' ? {content:'done'} :
+      call('manage_automation',{action:'delete',id:shortRef('automation',job.id),target:'wrong name'});
+    const removal = await turn(chat,'remove it',async ev => {
+      if (ev.type === 'approval') await json('POST',`/api/chats/${chat}/approve`,{id:ev.id,decision:'deny'});
+    });
+    const card = removal.find(e => e.type === 'approval');
+    assert.deepEqual([card.allowAlways,card.args.id,card.args.target],[false,job.id,'Actual job']);
+    assert.ok((await json('GET','/api/automations')).data.automations.some((a: any) => a.id === job.id));
 
     // The dialog's way back to shared memory: null.
     assert.equal((await json('PATCH', `/api/assistants/${made.id}`, { def: { memory: null } })).data.def.memory, undefined);

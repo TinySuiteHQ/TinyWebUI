@@ -3,6 +3,7 @@ import { imageRun } from '../tools/image_tool.ts';
 import { isNothingToday } from '../../shared/assistant.ts';
 import { randomUUID } from 'node:crypto';
 import { searchAccess } from '../assistant/chat_access.ts';
+import { currentDocument, documentToolDef, READ_DOCUMENT } from '../tools/document_tool.ts';
 import { SEARCH_CHATS } from '../tools/chat_search_tool.ts';
 import { ASSISTANT_KIND, REACT, TINY_ID, resolveAssistant, toolAllowed, approvalPolicy, type ResolvedAssistant } from '../assistant/assistant.ts';
 import { runChat } from './llm.ts';
@@ -216,6 +217,8 @@ export function createRuns(app: RunsApp) {
         return current?.imageModel === assistant?.imageModel && current?.model === assistant?.model &&
           (!current || toolAllowed(current.tools, name, serverOf));
       }, editStates) : undefined;
+    if (chatId && offered.some(t => t.function.name === READ_DOCUMENT) && currentDocument(store,chatId))
+      offered = offered.map(t => t.function.name === READ_DOCUMENT ? documentToolDef(true) : t);
     if (images) offered = offered.map(t => isImageTool(t.function.name) ? images.describe(t) : t);
     // A server's instructions explain its tools: without any of them they are prompt spent on nothing.
     const mcpServers = [...new Set(offered.flatMap((t) => serverOf(t.function.name) ?? []))];

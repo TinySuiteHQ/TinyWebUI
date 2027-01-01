@@ -1,4 +1,7 @@
 import { isImageTool } from '../../shared/image_models.ts';
+import { MANAGE_AUTOMATION } from '../automations/automation.ts';
+import { MANAGE_ASSISTANT } from '../assistant/assistant_tool.ts';
+import { resolveRef } from '../tools/references.ts';
 import { toWire, type Store } from '../store/index.ts';
 import type { NewMessage } from '../store/messages.ts';
 import { approvalFor, mandatoryApproval } from '../config/approval.ts';
@@ -85,7 +88,7 @@ export function toolExecutor({ cfg, images, chatId, userId = null, store, hub, o
   // Set by an afterToolCall hook; honoured once the batch is complete.
   let stop = false;
 
-  /** Resolves one call against the approval policy: 'allow', 'deny' or 'unattended'. */
+  /** Resolve the target of an approval before showing it to the user. */
   const gate = async (name: string, args: ToolArgs, id: string) => {
     const image = isImageTool(name) ? images?.prepare(name,args) : undefined;
     if (isImageTool(name) && !image) return 'deny';
@@ -93,8 +96,19 @@ export function toolExecutor({ cfg, images, chatId, userId = null, store, hub, o
     if (allowAlways && (allowedNow.has(name) || (policy?.(name, args) ?? approvalFor(cfg, hub, name, args)) === 'auto')) return 'allow';
     if (unattended) return 'unattended';
     if (!approve) return 'deny';
-    emit({ type: EVENT.APPROVAL, id, name, args, allowAlways, ...(image ? { image: image.preview } : {}) });
-    const picked = await approve({ id, name, args, allowAlways });
+    // Show the actual target and pin its permanent ID before waiting. A model
+    // supplied name is never evidence of what a reference points to.
+    let preview = args;
+    if ((args.action === 'delete' || args.action === 'update') && (name === MANAGE_AUTOMATION || name === MANAGE_ASSISTANT)) {
+      const target = name === MANAGE_AUTOMATION
+        ? resolveRef('automation', store.automations.list(userId), args.id)
+        : resolveRef('assistant', store.assistants.visible(userId), args.id);
+      if (!target) return 'missing';
+      args.id = target.id;
+      preview = { ...args, target: 'def' in target ? target.def.name : target.name };
+    }
+    emit({ type: EVENT.APPROVAL, id, name, args: preview, allowAlways, ...(image ? { image: image.preview } : {}) });
+    const picked = await approve({ id, name, args: preview, allowAlways });
     const decision = !allowAlways && picked === 'always' ? 'allow' : picked;
     emit({ type: EVENT.APPROVAL_DONE, id, name, decision });
     if (decision === 'always') allowedNow.add(name);
@@ -106,6 +120,7 @@ export function toolExecutor({ cfg, images, chatId, userId = null, store, hub, o
   /** Approval, as the first beforeToolCall hook. */
   const approval = async ({ name, args, call }: CallContext) => {
     const decision = await gate(name, args, call.id);
+    if (decision === 'missing') return { block: 'Error: target not found or ambiguous. List available items and use an exact ID.' };
     if (decision === 'unattended') {
       return {
         block: `Error: "${name}" needs the user's approval before it runs, and this is an`

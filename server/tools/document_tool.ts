@@ -1,4 +1,5 @@
-import { ALL_USERS, CORPUS, type Store } from '../store/index.ts';
+import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
+import { CORPUS, type Store } from '../store/index.ts';
 import type { DocumentRow } from '../store/documents.ts';
 import type { Retrieval } from '../retrieval/retrieval.ts';
 import type { ToolArgs, ToolContext, ToolDef } from './types.ts';
@@ -16,13 +17,19 @@ import type { ToolArgs, ToolContext, ToolDef } from './types.ts';
 
 export const READ_DOCUMENT = 'read_document';
 
-export function documentToolDef(): ToolDef {
+export function currentDocument(store: Store, chatId: string): string | undefined {
+  const { ids } = splitAttachmentNotes(store.messages.latestUserContent(chatId));
+  return ids.length === 1 ? ids[0] : undefined;
+}
+
+export function documentToolDef(single = false): ToolDef {
   return {
     type: 'function',
     function: {
       name: READ_DOCUMENT,
       description: [
-        'Read an attached document. Documents appear as',
+        single ? 'Read the current attachment by omitting document_id. For any other document use its exact ID.' : 'Read an attached document by its exact ID.',
+        'Documents appear as',
         '"[Attached document: ... (id: <id>, ...)]" notes in the conversation.',
         '',
         'Give a query to search the document for relevant passages (best for',
@@ -49,7 +56,7 @@ export function documentToolDef(): ToolDef {
             description: 'Maximum characters to return. Capped by the server budget.'
           }
         },
-        required: ['document_id']
+        required: single ? [] : ['document_id']
       }
     }
   };
@@ -94,12 +101,12 @@ function windowView(doc: DocumentRow, offset: number, limit: number, budget: num
 /** Runs one read. Returns a string, like every other tool result. */
 export async function callReadDocument(args: ToolArgs, { store, retrieval = null, chatId, budget = 8000 }:
   Pick<ToolContext, 'store' | 'chatId'> & { retrieval?: Retrieval | null; budget?: number }): Promise<string> {
-  const id = String(args?.document_id || '').trim();
-  if (!id) return 'Error: document_id is required.';
-
-  const doc = store.documents.get(id, ALL_USERS);
-  if (!doc) return `Error: no document "${id}". Ids appear in the "[Attached document: ...]" note.`;
-  if (doc.chat_id !== chatId) return `Error: document "${id}" does not belong to this conversation.`;
+  const id = args.document_id === undefined ? currentDocument(store,chatId)
+    : typeof args.document_id === 'string' ? args.document_id.trim() : '';
+  if (!id) return 'Error: document_id is required unless the current message has exactly one attached document.';
+  const chat = store.chats.byId(chatId);
+  const doc = chat && store.documents.get(id, chat.user_id);
+  if (!doc || doc.chat_id !== chatId) return 'Error: document unavailable in this chat. Use the ID in the attachment note.';
 
   if (args.query) return queryView(store, retrieval, doc, String(args.query), budget);
   return windowView(doc, Number(args.offset) || 0, Number(args.limit) || 0, budget);

@@ -26,7 +26,7 @@ import { taskToolDef, callManageTasks } from './tools/task_tool.ts';
 import { testServer } from './mcp_test.ts';
 import { serversIn, withServers } from './config/mcp_edit.ts';
 import { mcpToolDef, callManageMcp, MANAGE_MCP, type McpEditor } from './tools/mcp_tool.ts';
-import { automationToolDef, manageAutomation } from './automations/automation.ts';
+import { automationToolDef, manageAutomation, MANAGE_AUTOMATION } from './automations/automation.ts';
 import { createFileToolDef, callCreateFile, generateImageToolDef, GENERATE_IMAGE } from './tools/output_tool.ts';
 import { editImageToolDef } from './tools/image_tool.ts';
 import { EDIT_IMAGE, imageCatalog, isImageTool } from '../shared/image_models.ts';
@@ -298,7 +298,7 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
     /** The tools a turn gets: what is switched on, minus manage_automation for
      * anyone whose role has no automations. */
     toolsFor: (features) => app.hub.activeTools(app.cfg.disabledTools)
-      .filter((t) => features.has(FEATURE.AUTOMATIONS) || t.function.name !== 'manage_automation')
+      .filter((t) => features.has(FEATURE.AUTOMATIONS) || t.function.name !== MANAGE_AUTOMATION)
       .filter((t) => features.has(FEATURE.MCP) || t.function.name !== MANAGE_MCP)
       // Offered only while an image model is configured.
       .filter(t => enabledImageTool(app.cfg,t.function.name))
@@ -414,6 +414,10 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
         const out = manageAutomation(args, { ...ctx, store, triggerAutomation: scheduler.trigger });
         scheduler.arm();
         return out;
+      }, {
+        readOnly: args => args.action === 'list',
+        alwaysAsk: args => args.action === 'delete',
+        executionMode: 'sequential'
       })
       // Unlike the tools above it asks before anything but "list": a local
       // server is a command run on this machine, and mcp.json holds credentials.

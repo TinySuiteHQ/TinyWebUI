@@ -1,3 +1,4 @@
+import { rebindArtifact } from '../../shared/artifact_note.ts';
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ChatMessage, Role } from '../harness/types.ts';
@@ -217,7 +218,7 @@ export class MessageStore {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
     `).run(
       chatId, row.seq, row.role, content, row.tool_call_id, row.tool_calls_json,
-      row.reasoning, row.reasoning_details_json, artifactId, stubText,
+      row.reasoning, row.reasoning_details_json, artifactId, rebindArtifact(stubText, artifactId),
       row.model, row.created_at, images, row.origin_json, row.entry_id
     );
   }
@@ -232,7 +233,7 @@ export class MessageStore {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
     `).run(
       chatId, m.seq, m.role, m.content, m.toolCallId, m.toolCallsJson,
-      m.reasoning, m.reasoningDetailsJson, artifactId, m.stubText, m.usageJson,
+      m.reasoning, m.reasoningDetailsJson, artifactId, rebindArtifact(m.stubText, artifactId), m.usageJson,
       m.model, m.createdAt, m.originJson, m.entryId ?? null, m.reactionsJson ?? null
     );
   }
@@ -307,6 +308,12 @@ export class MessageStore {
     // A quiet check-in's NOTHING_TODAY is no message; the caller skips it, so a few are read.
     const said = rows.find((r) => r.role === 'user' || !isNothingToday(r.content));
     return said ? { role: said.role, content: said.content, at: said.created_at } : null;
+  }
+
+  latestUserContent(chatId: string): string | null {
+    const row = this.db.prepare("SELECT content, origin_json FROM messages WHERE chat_id = ? AND role = 'user' ORDER BY seq DESC LIMIT 1")
+      .get(chatId) as { content: string | null; origin_json: string | null } | undefined;
+    return row && row.origin_json === null ? row.content : null;
   }
 
   /** The newest message the person typed (not an automation's), or null. */
@@ -425,6 +432,13 @@ export class MessageStore {
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(id, chatId, toolName, JSON.stringify(args ?? {}), content, content.length, Date.now());
     return id;
+  }
+
+  resolveArtifact(ref: string, chatId: string): ArtifactRow | null {
+    if (!/^[a-f0-9]{10}$/.test(ref)) return this.getArtifact(ref, chatId);
+    const matches = this.db.prepare('SELECT id FROM artifacts WHERE chat_id = ? AND id GLOB ? LIMIT 2')
+      .all(chatId, ref + '*');
+    return matches.length === 1 ? this.getArtifact(String(matches[0]!.id), chatId) : null;
   }
 
   getArtifact(id: string, chatId: string): ArtifactRow | null {

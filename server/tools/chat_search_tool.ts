@@ -1,4 +1,5 @@
 import { CORPUS } from '../store/index.ts';
+import { splitAttachmentNotes } from '../../shared/attachment_note.ts';
 import type { Retrieval } from '../retrieval/retrieval.ts';
 import type { ToolArgs, ToolContext, ToolDef } from './types.ts';
 
@@ -52,21 +53,24 @@ function clip(text: unknown, max: number) {
 /** Runs one search. Returns a string, like every other tool result. */
 export async function callSearchChats(args: ToolArgs, { store, retrieval, chatId, searchAs, budget = 8000 }:
   Pick<ToolContext, 'store' | 'chatId' | 'searchAs'> & { retrieval: Retrieval; budget?: number }): Promise<string> {
-  const query = String(args?.query || '').trim();
+  const query = typeof args?.query === 'string' ? args.query.trim() : '';
   if (!query) return 'Error: query is required.';
   if (!searchAs?.length) return 'Error: this conversation is not allowed to search the user\'s other chats.';
   const limit = Math.min(MAX_RESULTS, Math.max(1, Number.parseInt(args?.limit, 10) || 5));
   const asking = chatId ? store.chats.byId(chatId) : null;
-  const owner = asking?.user_id ?? null;
-  const folder = asking?.folder || null;
-  const hits = await retrieval.search(CORPUS.CHATS, { userId: owner, searchAs, excludeChatId: chatId ?? null, folder }, query, limit);
+  if (!asking) return 'Error: chat search requires a current chat.';
+  const folder = asking.folder || null;
+  const hits = await retrieval.search(CORPUS.CHATS, { userId: asking.user_id, searchAs, excludeChatId: chatId, folder }, query, limit);
   const where = folder ? ` in folder "${folder}"` : '';
-  if (!hits.length) return `[search_chats · no earlier conversation${where} matches "${query}"]\nTry other words for the same topic.`;
+  if (!hits.length) return `[search_chats · no earlier conversation${where} matches "${query}"]\nTry a different single keyword from the question or answer. Attachment contents and tool results are not searched.`;
 
   const out = [`[search_chats · ${hits.length} turn(s)${where} matching "${query}"]`];
   const share = Math.max(400, Math.floor((budget - out[0].length) / hits.length) - 120);
   for (const h of hits) {
-    const q = clip(h.question, Math.min(600, Math.floor(share / 3)));
+    // The attachment instructions and IDs are valid only in the original chat.
+    const { text, names } = splitAttachmentNotes(h.question);
+    const question = names.length ? text + '\n[Documents in that chat only: ' + JSON.stringify(names) + ']' : text;
+    const q = clip(question, Math.min(600, Math.floor(share / 3)));
     const a = h.answer ? clip(h.answer, share - q.length) : '(no answer recorded)';
     out.push(`--- "${h.chatTitle}" · ${day(h.createdAt)} · chat ${h.chatId} ---\nQ: ${q}\nA: ${a}`);
   }

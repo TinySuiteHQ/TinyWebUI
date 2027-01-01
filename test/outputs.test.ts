@@ -52,6 +52,7 @@ test('create_file refuses what it cannot make', () => {
   const { store, chatId } = chatStore();
   assert.match(callCreateFile({ filename: 'deck.pptx', content: 'x' }, { store, chatId }), /^Error: "\.pptx" files are not supported/);
   assert.match(callCreateFile({ filename: '.md', content: 'x' }, { store, chatId }), /^Error: filename is required/);
+  assert.match(callCreateFile({ filename: ['a.md'], content: 'x' }, { store, chatId }), /^Error: filename is required/);
   assert.match(callCreateFile({ filename: 'a.md' }, { store, chatId }), /^Error: content is required/);
   assert.match(callCreateFile({ filename: 'a.txt', content: 'x'.repeat(MAX_FILE_CHARS + 1) }, { store, chatId }), /^Error: content is longer/);
   assert.equal(store.outputs.library(null).length, 0);

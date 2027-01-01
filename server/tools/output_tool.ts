@@ -69,7 +69,7 @@ export function createFileToolDef(): ToolDef {
 }
 
 export function callCreateFile(args: ToolArgs, { store, chatId }: Pick<ToolContext, 'chatId'> & { store: Store }): string {
-  const filename = cleanName(args?.filename);
+  const filename = typeof args?.filename === 'string' ? cleanName(args.filename) : '';
   const ext = extname(filename).toLowerCase();
   // extname('.md') is '': a bare extension is a hidden file's name, not a name with a type.
   if (!filename || !ext) return 'Error: filename is required, with an extension, e.g. "notes.md".';

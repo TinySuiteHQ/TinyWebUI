@@ -24,11 +24,17 @@ test('task tool creates and updates a persistent checklist scoped to one chat', 
     const a = JSON.parse(callManageTasks({ action: 'add', title: 'Search' }, ctx)).task;
     const b = JSON.parse(callManageTasks({ action: 'add', title: 'Write up' }, ctx)).task;
     const note = openTasksNote(store.chats.listTasks(first.id));
-    assert.match(note, new RegExp(`${a.id} \\[pending\\] Search`));
+    assert.match(note, new RegExp(`${a.ref} \\[pending\\] Search`));
     assert.doesNotMatch(note, /Inspect source/, 'completed tasks are left out');
-    const batch = JSON.parse(callManageTasks({ action: 'update', ids: [a.id, b.id, 'nope'], status: 'completed' }, ctx));
+    const before = changes.length;
+    for (const ids of [[a.ref,b.id,'nope'], [a.ref,a.id], [a.ref,42]]) {
+      assert.match(callManageTasks({ action: 'update', ids, status: 'completed' }, ctx), /^Error/);
+      assert.equal(changes.length,before);
+      assert.equal(openTasksNote(store.chats.listTasks(first.id)),note);
+    }
+    const batch = JSON.parse(callManageTasks({ action: 'update', ids: [a.ref, b.id], status: 'completed' }, ctx));
     assert.equal(batch.tasks.length, 2);
-    assert.deepEqual(batch.not_found, ['nope']);
+    assert.deepEqual(batch.tasks.map(t => t.ref), [a.ref,b.ref]);
     assert.equal(openTasksNote(store.chats.listTasks(first.id)), '', 'nothing open, no note');
     assert.match(callManageTasks({ action: 'update', ids: [], status: 'completed' }, ctx), /Error/);
 

@@ -141,14 +141,31 @@ export class ChatStore {
     return this.listTasks(chatId).find((task) => task.id === id);
   }
 
-  updateTask(chatId: string, id: string, status: TaskStatus): Task | null | undefined {
-    const prev = this.db.prepare('SELECT status FROM tasks WHERE chat_id = ? AND id = ?').get(chatId, id) as { status: TaskStatus } | undefined;
-    if (!prev) return null;
-    this.db.prepare('INSERT INTO task_changes (chat_id, task_id, seq, prev_status) VALUES (?, ?, ?, ?)')
-      .run(chatId, id, this.#stamp(chatId), prev.status);
-    this.db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE chat_id = ? AND id = ?')
-      .run(status, Date.now(), chatId, id);
-    return this.listTasks(chatId).find((task) => task.id === id);
+  updateTasks(chatId: string, ids: string[], status: TaskStatus): Task[] | null {
+    // The rewind log and every status in one tool call must commit together.
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const tasks = new Map(this.listTasks(chatId).map(t => [t.id, t]));
+      if (new Set(ids).size !== ids.length || ids.some(id => !tasks.has(id))) {
+        this.db.exec('ROLLBACK');
+        return null;
+      }
+      const record = this.db.prepare('INSERT INTO task_changes (chat_id, task_id, seq, prev_status) VALUES (?, ?, ?, ?)');
+      const write = this.db.prepare('UPDATE tasks SET status = ?, updated_at = ? WHERE chat_id = ? AND id = ?');
+      const seq = this.#stamp(chatId);
+      const now = Date.now();
+      const changed = ids.map(id => {
+        const task = tasks.get(id)!; // All IDs checked under the write lock above.
+        record.run(chatId, id, seq, task.status);
+        write.run(status, now, chatId, id);
+        return { ...task, status, updated_at: now };
+      });
+      this.db.exec('COMMIT');
+      return changed;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   #stamp(chatId: string) {

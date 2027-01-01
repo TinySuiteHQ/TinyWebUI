@@ -255,6 +255,19 @@ memory or tools, asks every time, even under "always allow".
 This is not isolation. What a model already copied into an answer, or saved to
 shared memory, stays readable there after search access is taken away.
 
+### Tool references
+
+`read_document` can omit the ID for a single document attached to the current
+message. Multiple attachments require an explicit ID. Compacted results carry
+a short reference for `expand_context` and the full ID for disambiguation.
+Forks and imports update both to point at the new chat's copy.
+
+Tasks, assistants and automations accept either a returned `ref` or the full
+ID in the `id` field. References stay stable when lists reorder and resolve
+only within the chat or account. A task batch updates all requested items
+together. Deleting an automation requires approval each time. Unattended
+runs can pause an automation instead.
+
 ### Image generation and editing
 
 The [image model settings](image-models.md) describe the formats and limits.
