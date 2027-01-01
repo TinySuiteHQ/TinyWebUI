@@ -1301,11 +1301,14 @@ button.primary { color: var(--bg); }
    their centre line (.5rem in, 1.25rem wide), so the column still reads as one. */
 .brand .logo { width: 2rem; height: 2rem; }
 .brand-name {
-  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-weight: 650; font-size: 1.0625rem; letter-spacing: -.03em;
 }
 /* A sidebar dragged narrow keeps the mark and its buttons; "Tin…" says nothing. */
-@container (max-width: 14rem) { .brand-name { display: none; } }
+@container (max-width: 14rem) {
+  .brand-name { display: none; }
+  .brand .brand-home { padding: .125rem; }
+}
 
 /* One grid for every row in the sidebar: rows start .5rem in, where icons,
    headings and chat titles all begin; a label after an icon starts at the
@@ -1752,9 +1755,11 @@ button.pop-item:active:not(:disabled) { transform: none; }
 textarea.mono { font-family: var(--mono, monospace); font-size: var(--fs-small); }
 .cfg-actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
 
+/* As wide as the mark and name, so the hover is only behind them; the margin
+   keeps the row's buttons at the far end. */
 .brand-home {
-  flex: 1; min-width: 0; display: flex; align-items: center; gap: .5rem;
-  min-height: 2rem; padding: .125rem .5rem .125rem .125rem; margin: 0;
+  flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: .5rem;
+  min-height: 2rem; padding: .125rem .5rem .125rem .125rem; margin: 0 auto 0 0;
   border: 0; border-radius: var(--r-pill); background: none; color: var(--fg); text-align: left;
 }
 .brand-home:hover { background: var(--accent-soft); }

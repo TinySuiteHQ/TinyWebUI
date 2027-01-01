@@ -446,7 +446,17 @@ const STATES = [
       return true;
     }
   },
-  { name: 'last chat menu', run: async (page, shape) => { await lastChatMenu(page, shape); return true; } },
+  { name: 'last chat menu', run: async (page, shape) => {
+    await lastChatMenu(page, shape);
+    const spare = await page.locator('.brand-home').evaluate((el) => {
+      const name = el.querySelector('.brand-name');
+      const text = document.createRange();
+      text.selectNodeContents(name);
+      return { after: el.getBoundingClientRect().right - text.getBoundingClientRect().right, cut: name.scrollWidth > name.clientWidth };
+    });
+    assert.ok(spare.after <= 12 && !spare.cut, `the brand's hover should fit its name: ${JSON.stringify(spare)}`);
+    return true;
+  } },
   { name: 'folder menu', run: async (page, shape) => { await folderMenu(page, shape); return true; } },
   {
     name: 'folder dialog',
@@ -459,7 +469,10 @@ const STATES = [
   },
   // The sidebar dragged as narrow as it goes.
   { name: 'narrow sidebar', narrowSide: true, run: async (page, shape) => !shape.narrow && !shape.collapsed },
-  { name: 'narrow sidebar, last chat menu', narrowSide: true, run: async (page, shape) => { if (shape.narrow || shape.collapsed) return false; await lastChatMenu(page, shape); return true; } },
+  { name: 'narrow sidebar, last chat menu', narrowSide: true, run: async (page, shape) => { if (shape.narrow || shape.collapsed) return false;
+    const home = await page.locator('.brand-home').boundingBox();
+    assert.ok(home.width <= home.height + 1, `the logo's hover is ${home.width}px wide`);
+    await lastChatMenu(page, shape); return true; } },
   { name: 'files', run: async (page, shape) => { await openSidebarItem(page, shape, '#toggle-files'); return true; } },
   {
     name: 'file viewer',
