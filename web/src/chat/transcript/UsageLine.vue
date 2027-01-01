@@ -6,7 +6,7 @@ import Modal from '../../ui/Modal.vue';
 import { tally, hasImageUsage, imageInput, imageOutput, inputTokens, outputTokens, unsplitTokens, type RawUsage } from '../../../../shared/usage.ts';
 
 const props = defineProps<{ raws: RawUsage[], summary?: boolean }>();
-const fmt = (n: number) => n.toLocaleString('en-US');
+const fmt = (n: number | null) => n == null ? '—' : n.toLocaleString('en-US');
 
 const open = ref(false);
 const usage = computed(() => tally(props.raws));
@@ -16,7 +16,7 @@ const extra = computed(() => images.value.reduce((sum, u) => sum + unsplitTokens
 const total = computed(() => usage.value.in + usage.value.out + extra.value);
 function sum(raws: RawUsage[], read: (u: RawUsage) => number | null) {
   const values = raws.map(read).filter(v => v != null);
-  return values.length ? fmt(values.reduce((a,b) => a + b, 0)) : '—';
+  return values.length ? values.reduce((a, b) => a + b, 0) : null;
 }
 const imageCount = computed(() => images.value.filter(hasImageUsage).length);
 const imageTotal = computed(() => {
@@ -76,19 +76,19 @@ const raw = computed(() => JSON.stringify(props.raws, null, 2));
           <dt>{{ images.length ? 'Chat rounds' : 'Rounds' }}</dt><dd>{{ chat.raw.length }}</dd>
           <template v-if="usage.providers.length"><dt>Provider</dt><dd>{{ usage.providers.join(' + ') }}</dd></template>
         </dl>
-        <template v-if="images.length || pictureIn !== '—' || pictureOut !== '—'">
+        <template v-if="images.length || pictureIn || pictureOut">
           <h3>Images</h3>
           <p class="page-note">Image requests include text and pictures. Their tokens are already in the total above.</p>
           <dl class="kv">
             <template v-if="images.length">
               <dt>Image requests</dt><dd>{{ fmt(images.length) }}</dd>
               <dt>Image request tokens</dt><dd>{{ imageCount ? fmt(imageTotal) : '—' }}</dd>
-              <dt>Request input</dt><dd>{{ sum(images, inputTokens) }}</dd>
-              <dt>Request output</dt><dd>{{ sum(images, outputTokens) }}</dd>
+              <dt>Request input</dt><dd>{{ fmt(sum(images, inputTokens)) }}</dd>
+              <dt>Request output</dt><dd>{{ fmt(sum(images, outputTokens)) }}</dd>
               <dt v-if="imageCount < images.length">Reporting tokens</dt><dd v-if="imageCount < images.length">{{ imageCount }} of {{ images.length }}</dd>
             </template>
-            <template v-if="pictureIn !== '—'"><dt>Image input tokens</dt><dd>{{ pictureIn }}</dd></template>
-            <template v-if="pictureOut !== '—'"><dt>Image output tokens</dt><dd>{{ pictureOut }}</dd></template>
+            <template v-if="pictureIn"><dt>Image input tokens</dt><dd>{{ fmt(pictureIn) }}</dd></template>
+            <template v-if="pictureOut"><dt>Image output tokens</dt><dd>{{ fmt(pictureOut) }}</dd></template>
           </dl>
         </template>
         <details><summary>Raw usage</summary><pre>{{ raw }}</pre></details>

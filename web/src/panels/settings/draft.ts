@@ -5,6 +5,7 @@
  * /api/config, turned back into a config patch on save. Keys are write-only:
  * a blank key field means "keep it".
  */
+import type { ImageModel } from '../../../../shared/image_models.ts';
 import type { AssistantWorkspaceDefaults } from '../../../../shared/assistant.ts';
 import { newId } from '../../core/id.ts';
 import * as SETTING from '../../../../shared/settings.ts';
@@ -68,6 +69,25 @@ export type Draft = {
   defaultEndpoint: boolean,
   defaultKey: { set: boolean, hint: string }
 };
+
+// Resolve the old default before removing it. A provider ID may be shared
+// by entries on different connections, and an internal ID takes precedence.
+export function removeModel(d: Draft, entry: ModelDraft | ImageModel) {
+  if ('overrides' in entry) {
+    const id = d.form.model.trim();
+    const enabled = d.models.filter(m => m.enabled && m.id.trim());
+    const current = enabled.find(m => m.id.trim() === id)
+      ?? enabled.find(m => m.model && m.model.trim() === id) ?? enabled[0];
+    d.models = d.models.filter(m => m !== entry);
+    if (current === entry) d.form.model = enabled.find(m => m !== entry)?.id.trim() ?? '';
+  } else {
+    const g = d.imageGeneration;
+    g.models = g.models?.filter(m => m !== entry);
+    if (g.defaultModel && g.defaultModel === entry.id) {
+      g.defaultModel = g.models?.find(m => m.enabled !== false && m.id.trim())?.id ?? '';
+    }
+  }
+}
 
 const str = (v: unknown, fallback = '') => (v == null ? fallback : String(v));
 

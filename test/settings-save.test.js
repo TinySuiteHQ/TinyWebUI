@@ -3,7 +3,7 @@
 // clash the page names before overwriting it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changedPatch, keyWords } from '../web/src/panels/settings/draft.ts';
+import { buildPatch, changedPatch, fromConfig, keyWords, removeModel } from '../web/src/panels/settings/draft.ts';
 
 const base = { systemPrompt: 'Be helpful.', temperature: null, keepTurns: 2, timezone: '' };
 
@@ -35,4 +35,37 @@ test('lists and objects compare by value', () => {
   assert.deepEqual(changedPatch(structuredClone(b), b, b).patch, {});
   const next = { ...b, models: [{ id: 'fast', enabled: false }] };
   assert.deepEqual(changedPatch(next, b, b).patch, { models: next.models });
+});
+
+test('removing a default picks the first enabled replacement of the same kind before save and after reload', () => {
+  const models = [{ id: 'old', model: 'vendor/old' }, { id: 'disabled', enabled: false }, { id: 'next' }, { id: 'other' }];
+  const draft = fromConfig({ model: 'vendor/old', models, imageGeneration: { defaultModel: 'old', models } });
+  removeModel(draft, draft.models[0]);
+  assert.equal(draft.form.model, 'next');
+  assert.equal(draft.imageGeneration.defaultModel, 'old');
+  removeModel(draft, draft.imageGeneration.models[0]);
+  assert.equal(draft.imageGeneration.defaultModel, 'next');
+  const saved = fromConfig(buildPatch(draft, { admin: true, lockedKeys: new Set() }));
+  assert.equal(saved.form.model, 'next');
+  assert.equal(saved.imageGeneration.defaultModel, 'next');
+  removeModel(saved, saved.models[1]);
+  removeModel(saved, saved.imageGeneration.models[1]);
+  assert.equal(saved.form.model, 'other');
+  assert.equal(saved.imageGeneration.defaultModel, 'other');
+  removeModel(saved, saved.models[1]);
+  removeModel(saved, saved.imageGeneration.models[1]);
+  assert.equal(saved.form.model, '');
+  assert.equal(saved.imageGeneration.defaultModel, '');
+});
+
+test('removing another model preserves explicit defaults and image Off', () => {
+  const models = [{ id: 'old' }, { id: 'first' }, { id: 'chosen' }];
+  const d = fromConfig({ model: 'chosen', models, imageGeneration: { defaultModel: 'chosen', models } });
+  removeModel(d, d.models[0]);
+  removeModel(d, d.imageGeneration.models[0]);
+  assert.equal(d.form.model, 'chosen');
+  assert.equal(d.imageGeneration.defaultModel, 'chosen');
+  d.imageGeneration.defaultModel = '';
+  removeModel(d, d.imageGeneration.models[1]);
+  assert.equal(d.imageGeneration.defaultModel, '');
 });

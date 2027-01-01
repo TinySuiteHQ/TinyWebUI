@@ -12,7 +12,7 @@ import { useChat } from '../../stores/chat.ts';
 import { useConfig } from '../../stores/config.ts';
 import { PANEL } from '../../stores/panels.ts';
 import { usePanel } from '../usePanel.ts';
-import { connectorDraft, modelDraft, type ConnectorDraft, type ModelDraft } from '../settings/draft.ts';
+import { connectorDraft, modelDraft, removeModel, type ConnectorDraft, type ModelDraft } from '../settings/draft.ts';
 import { useSettingsDraft } from '../settings/draft_store.ts';
 import SettingsHead from '../settings/SettingsHead.vue';
 import SaveBar from '../settings/SaveBar.vue';
@@ -101,12 +101,8 @@ function removeEditing() {
   const d = draft.value;
   const e = editing.value;
   if (!d || !e) return;
-  if (view.value === 'image') {
-    const g = d.imageGeneration;
-    g.models = g.models?.filter(m => m !== e);
-    if (g.defaultModel === e.id) g.defaultModel = '';
-  } else if (view.value === 'connector') d.connectors = d.connectors.filter(c => c !== e);
-  else d.models = d.models.filter(m => m !== e);
+  if ('savedId' in e) d.connectors = d.connectors.filter(c => c !== e);
+  else removeModel(d, e);
   show('home');
 }
 

@@ -85,7 +85,7 @@ async function seed(dbPath) {
         store.messages.add(CHAT_ID, { role: 'tool', tool_call_id: 'w2', content: '<url_grounded_answers>\n<pages>\n<page index="1" status="ok">\n<question>\nq\n</question>\n<title>\nExample page\n</title>\n<url>\nhttps://www.example.com/a\n</url>\n</page>\n</pages>\n</url_grounded_answers>' });
       }
       store.messages.add(CHAT_ID, { role: 'assistant', content: ANSWER(n),
-        usage: { prompt_tokens: 296175, completion_tokens: 3126, cached_tokens: 237568, provider: 'Test provider' } });
+        usage: { prompt_tokens: 296175, completion_tokens: 3126, cached_tokens: 237568, completion_tokens_details: { image_tokens: 0 }, provider: 'Test provider' } });
     }
     // One site with an icon, the others without: both looks are drawn.
     store.siteIcons.put({ 'example.com': { mime: 'image/png', data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMUlEQVR4nGNgoDaQy7vzHx+mSDNeQ4jVjNUQUjVjGDJqwLAwgOKERJWkTKwheDWTAwB/FJ1ECpWE3gAAAABJRU5ErkJggg==', 'base64') } });
@@ -117,7 +117,7 @@ async function seed(dbPath) {
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's1', content: '<results>...</results>' });
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's2', content: '<url_grounded_answers>...</url_grounded_answers>' });
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's3', content: '- Page URL: https://cooking.example.org/\n- Page Title: Cooking with what you have, a title long enough to be cut' });
-    store.messages.add(thread.id, { role: 'assistant', content: ANSWER(1), model: 'layout-model', usage: { prompt_tokens: 120, completion_tokens: 35, cost: 0.02, provider: 'Test provider' } });
+    store.messages.add(thread.id, { role: 'assistant', content: ANSWER(1), model: 'layout-model', usage: { prompt_tokens: 120, completion_tokens: 35, completion_tokens_details: { image_tokens: 0 }, cost: 0.02, provider: 'Test provider' } });
     const scout = store.chats.threadFor('tiny', 'Tiny', null).chat;
     for (let i = 0; i < 101; i++) {
       store.chats.deliver(scout.id, store.messages.add(scout.id, { role: 'assistant', content: 'An unread check-in' }));
@@ -516,6 +516,16 @@ const STATES = [
     }
   },
   {
+    name: 'text-only token usage', path: `/?chat=${CHAT_ID}`,
+    run: async (page) => {
+      await page.locator('.turn:not(:has(.turn-citations)) .usage-summary').first().click();
+      const details = page.locator('.usage-details');
+      assert.match(await details.innerText(), /299,301/);
+      assert.doesNotMatch(await details.innerText(), /Images/);
+      return true;
+    }
+  },
+  {
     name: 'token usage', path: `/?chat=${CHAT_ID}`,
     run: async (page) => {
       const button = page.locator('.turn:has(.turn-citations) .usage-summary').first();
@@ -685,6 +695,7 @@ const STATES = [
       ]);
       assert.equal(response.status(), 200, await response.text());
       await page.locator('#statistics .kpis').waitFor();
+      await page.locator('#statistics .image-usage').waitFor({ state: 'hidden' });
       assert.match(await page.locator('#statistics .data-table').first().innerText(), /Chef Luigi/);
       return true;
     }
@@ -729,10 +740,17 @@ const STATES = [
       await openSettings(page, shape);
       await page.click('#toggle-models');
       await page.click('#models .add-image-model');
-      await page.fill('#imId0', 'studio');
-      await page.fill('#imModel0', 'example-art');
-      await page.selectOption('#imMode0', 'both');
+      await page.fill('#imId0', 'old-default');
+      await page.fill('#imModel0', 'old-art');
       await page.click('#models .set-back');
+      await page.click('#models .add-image-model');
+      await page.fill('#imId1', 'studio');
+      await page.fill('#imModel1', 'example-art');
+      await page.selectOption('#imMode1', 'both');
+      await page.click('#models .set-back');
+      await page.locator('#models .model-link', { hasText: 'old-default' }).click();
+      await page.getByRole('button', { name: 'Remove image model' }).click();
+      await page.locator('#models .model-link', { hasText: 'studio' }).locator('.chip-default').waitFor();
       const connection = page.locator('#models .ep-card').filter({ hasText: 'Default connection' });
       await connection.getByText('Chat models', { exact: true }).waitFor();
       await connection.getByText('Image models', { exact: true }).waitFor();

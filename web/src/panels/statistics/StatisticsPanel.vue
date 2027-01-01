@@ -333,7 +333,7 @@ const attribution = computed(() => {
             <button type="button" :disabled="(page + 1) * 25 >= report.breakdownCount" @click="page++">Next</button>
           </div>
         </section>
-        <section v-if="report.images || report.total.imageInput != null || report.total.imageOutput != null" class="page-section image-usage">
+        <section v-if="report.images || report.total.imageInput || report.total.imageOutput" class="page-section image-usage">
           <h3>Images</h3>
           <p class="page-note">Image requests include text and pictures. Image-only counts are shown when the provider reports them.</p>
           <dl class="kv">
@@ -343,8 +343,8 @@ const attribution = computed(() => {
               <dt>Image request output</dt><dd>{{ report.images.hasOutput ? fmt(report.images.output) : '—' }}</dd>
               <template v-if="report.images.unsplit"><dt>Unsplit tokens</dt><dd>{{ fmt(report.images.unsplit) }}</dd></template>
             </template>
-            <template v-if="report.total.imageInput != null"><dt>Image input tokens</dt><dd>{{ fmt(report.total.imageInput) }}</dd></template>
-            <template v-if="report.total.imageOutput != null"><dt>Image output tokens</dt><dd>{{ fmt(report.total.imageOutput) }}</dd></template>
+            <template v-if="report.total.imageInput"><dt>Image input tokens</dt><dd>{{ fmt(report.total.imageInput) }}</dd></template>
+            <template v-if="report.total.imageOutput"><dt>Image output tokens</dt><dd>{{ fmt(report.total.imageOutput) }}</dd></template>
           </dl>
           <template v-if="report.images">
           <p>{{ fmt(report.images.reported) }} of {{ fmt(report.images.requests) }} requests reported tokens · {{ fmt(report.images.failed) }} failed · {{ fmt(report.images.canceled) }} canceled</p>
