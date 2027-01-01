@@ -6,7 +6,7 @@ import { useChatTools } from '../../stores/tools.ts';
 import { useViewer } from '../../stores/viewer.ts';
 import { api } from '../../core/api.ts';
 
-const props = defineProps<{ src: string; name: string; again?: boolean }>();
+const props = defineProps<{ src: string; name: string }>();
 const tools = useChatTools();
 const chat = useChat();
 const attachments = useAttachments();
@@ -34,6 +34,6 @@ async function edit() {
 
 <template>
   <button v-if="tools.imageEditor" class="link edit-picture" type="button" :disabled="busy" @click="edit">
-    {{ busy ? 'Preparing…' : again ? 'Edit again' : 'Edit image' }}
+    {{ busy ? 'Preparing…' : 'Edit image' }}
   </button>
 </template>

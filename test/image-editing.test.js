@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { Readable } from 'node:stream';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +13,8 @@ import { fromConfig, buildPatch } from '../web/src/panels/settings/draft.ts';
 import { checkDefinition, mergeDefinition } from '../server/assistant/definition.ts';
 import { resolveAssistant } from '../server/assistant/assistant.ts';
 import { EDIT_IMAGE, GENERATE_IMAGE, IMAGE_APIS, imageModel } from '../shared/image_models.ts';
+import { providerModels } from '../server/config/provider_models.ts';
+import { settingsRoutes } from '../server/routes/settings.ts';
 import { parseOutputNotes } from '../shared/output_note.ts';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -283,8 +286,66 @@ test('image setup distinguishes internal IDs, display names and provider IDs bef
   model.id = 'art';
   model.sizes = ['wide'];
   assert.equal(imageIssue(draft).field, 'sizes0');
-  assert.equal(suggestedApi('https://openrouter.ai/api/v1'), 'chat');
+  assert.equal(suggestedApi('https://openrouter.ai/api/v1'), 'references');
   assert.equal(suggestedApi('https://example.org/v1'), 'images');
+});
+
+const listed = (id, inputs, outputs, endpoints, extra) => ({ id, name: id, endpoints, architecture: { input_modalities: inputs, output_modalities: outputs }, ...extra });
+const IMAGES = ['/api/v1/images'];
+const BOTH = ['/api/v1/chat/completions', ...IMAGES];
+const refs = (id, min, max) => ({ id, supported_parameters: { input_references: { type: 'range', min, max } } });
+
+test('a provider model brings the request format and tools its provider lists, and nothing it does not', () => {
+  const rows = [
+    listed('muse', ['text','image'], ['image'], IMAGES),
+    listed('omni', ['text','image'], ['image','text'], BOTH),
+    listed('editor', ['text','image'], ['image'], IMAGES),
+    listed('writer-only', ['text'], ['image'], IMAGES),
+    listed('unmeasured', ['text','image'], ['image'], IMAGES),
+    listed('muse:batch', ['text','image'], ['image'], ['/api/v1/batches']),
+    listed('words', ['text'], ['text'], BOTH),
+    { id: 'plain', output_modalities: ['image'] }, null, 'junk'
+  ];
+  const found = Object.fromEntries(providerModels(rows, true, [refs('muse',0,10), refs('omni',0,3), refs('editor',1,1)]).map(m => [m.id, m.image]));
+  assert.deepEqual(found, {
+    muse: { api: 'references', maxReferences: 8, generate: true },
+    omni: { api: 'chat', maxReferences: 3, generate: true },
+    editor: { api: 'references', maxReferences: 1, generate: false },
+    'writer-only': { api: 'references', generate: true, maxReferences: 0 },
+    unmeasured: { api: 'references', generate: true, maxReferences: 1 },
+    plain: undefined
+  });
+  for (const [id, image] of Object.entries(found)) if (image)
+    assert.deepEqual(configProblems({ ...cfg, imageGeneration: { models: [{ id, model: id, ...image }] } }), []);
+  assert.ok(providerModels(rows, false).every(m => !m.image));
+});
+
+test('finding image models on OpenRouter reads its image lists, and survives losing the limits', async t => {
+  const route = settingsRoutes({ config: () => cfg }).find(r => r.path.test('/api/connectors/test'));
+  const asked = [];
+  let limits = 200;
+  t.mock.method(globalThis, 'fetch', async url => {
+    asked.push(String(url));
+    return String(url).endsWith('/images/models') ? Response.json({ data: [refs('muse',0,10)] }, { status: limits })
+      : Response.json({ data: [listed('muse', ['text','image'], ['image'], IMAGES)] });
+  });
+  const find = async (baseUrl, listModels) => {
+    const req = Readable.from([Buffer.from(JSON.stringify({ baseUrl, listModels }))]);
+    req.headers = { 'content-type': 'application/json' };
+    let body = '';
+    const res = { writeHead() { return res; }, setHeader() {}, end(s) { body = String(s); } };
+    await route.handle({ req, res, auth: { isAdmin: true } });
+    return JSON.parse(body).providerModels[0].image;
+  };
+  const router = 'https://openrouter.ai/api/v1';
+  assert.equal((await find(router, 'image')).maxReferences, 8);
+  assert.deepEqual(asked.splice(0), [router + '/models?output_modalities=image', router + '/images/models']);
+  limits = 500;
+  assert.deepEqual(await find(router, 'image'), { api: 'references', generate: true, maxReferences: 1 });
+  asked.length = 0;
+  await find(router, 'chat');
+  await find('https://example.org/v1', 'image');
+  assert.deepEqual(asked, [router + '/models', 'https://example.org/v1/models']);
 });
 
 test('image billing retains only reported counts and never adds image detail twice', () => {

@@ -723,8 +723,7 @@ const STATES = [
       assert.equal(await page.inputValue('#imModel0'), 'example-art');
       assert.equal(await page.inputValue('#imId0'), 'studio');
       assert.equal(await page.inputValue('#imLabel0'), 'Studio pictures');
-      await page.selectOption('#imMode0', 'both');
-      await page.selectOption('#imRefs0', '3');
+      assert.deepEqual([await page.inputValue('#imApi0'), await page.inputValue('#imMode0'), await page.inputValue('#imRefs0')], ['chat', 'both', '3']);
       await page.selectOption('#imApi0', 'references');
       await page.locator('.image-output summary').click();
       await page.fill('#sizes0', '1024x1024, 1536x1024');

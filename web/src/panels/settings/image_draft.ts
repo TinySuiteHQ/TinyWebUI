@@ -5,8 +5,10 @@ export function imageEndpoint(d: Draft, id?: string): string {
   return (id ? d.connectors.find(c => c.id.trim() === id)?.baseUrl : d.form.baseUrl)?.trim() ?? '';
 }
 
+// Before a model is picked: every image model OpenRouter lists takes its Images
+// API, while only the ones that also write text take chat completions.
 export function suggestedApi(url: string): ImageModel['api'] {
-  try { return new URL(url).hostname === 'openrouter.ai' ? 'chat' : 'images'; }
+  try { return new URL(url).hostname === 'openrouter.ai' ? 'references' : 'images'; }
   catch { return 'images'; }
 }
 

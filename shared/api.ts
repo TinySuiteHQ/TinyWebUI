@@ -842,7 +842,13 @@ export interface ThemesReply {
 }
 export interface ModelChoice { id: string; name: string | null; thinking?: MeReply['thinking'] }
 export interface ModelsReply { models: ModelChoice[]; supported: boolean; catalog?: boolean; restricted?: boolean; error?: string }
-export interface ConnectorTestReply { ok: boolean; error?: string; status?: number; models?: number | null; providerModels?: { id: string; name: string | null }[] }
+/** A model as its provider lists it; `image` holds only the settings the provider states. */
+export interface ProviderModel {
+  id: string;
+  name: string | null;
+  image?: Partial<Pick<import('./image_models.ts').ImageModel, 'api' | 'generate' | 'maxReferences'>>;
+}
+export interface ConnectorTestReply { ok: boolean; error?: string; status?: number; models?: number | null; providerModels?: ProviderModel[] }
 
 export interface ChatOutlineReply { questions: { seq: number; text: string | null }[] }
 export interface ChatArtifactsReply { images: ChatImage[]; outputs: OutputSummary[] }

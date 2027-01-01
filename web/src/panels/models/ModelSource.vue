@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import type { ConnectorTestReply } from '../../../../shared/api.ts';
+import type { ConnectorTestReply, ProviderModel } from '../../../../shared/api.ts';
 import type { ImageModel } from '../../../../shared/image_models.ts';
 import Popover from '../../ui/Popover.vue';
 import { useMenu } from '../../ui/use_menu.ts';
@@ -25,9 +25,10 @@ const matches = computed(() => {
     return words.every(word => text.includes(word));
   });
 });
-function pick(id?: string) {
-  if (!id) return;
-  emit('select', id);
+function pick(choice?: ProviderModel) {
+  if (!choice) return;
+  if (image.value && choice.image) Object.assign(image.value, choice.image);
+  emit('select', choice.id);
   open.value = false;
   trigger.value?.focus();
 }
@@ -102,11 +103,11 @@ async function discover() {
         </button>
         <Popover v-if="open" ref="pop" side="left" class="pick-menu provider-menu" aria-label="Choose a provider model">
           <input ref="search" v-model="query" class="pop-search" type="search" placeholder="Search by name or ID"
-                 aria-label="Search provider models" @keydown.enter.prevent="pick(matches[0]?.id)"
+                 aria-label="Search provider models" @keydown.enter.prevent="pick(matches[0])"
                  @keydown.down.prevent="pop?.el?.querySelector('button')?.focus()">
           <div class="pop-scroll" :aria-busy="busy">
             <button v-for="m in matches" :key="m.id" type="button" class="pop-item provider-option" role="menuitemradio"
-                    :aria-checked="model.model === m.id" @click="pick(m.id)">
+                    :aria-checked="model.model === m.id" @click="pick(m)">
               <span>{{ m.id }}</span>
               <small v-if="m.name">{{ m.name }}</small>
             </button>
@@ -116,7 +117,7 @@ async function discover() {
         </Popover>
       </div>
     </div>
-    <small :id="'imHelp'+index">{{ image ? 'Required. Use the exact ID for image output.' : 'Optional. Leave blank to send the model ID above. Enter a different ID only if the provider requires it.' }}</small>
+    <small :id="'imHelp'+index">{{ image ? 'Choosing a model fills in the request format and tools when the provider lists them.' : 'Optional. Leave blank to send the model ID above. Enter a different ID only if the provider requires it.' }}</small>
   </div>
   <div v-if="image">
     <label :for="'imApi'+index">Request format</label>

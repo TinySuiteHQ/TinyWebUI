@@ -6,8 +6,8 @@ The chat model can also delegate edits when it has no vision support.
 ## Set up a model
 
 1. Open **Settings → Models → Image models**. Choose **Add image model**.
-2. Select an existing connection, give the entry a stable catalog ID and enter the model ID your provider expects. Use **Test connection** to check reachability without buying a generation. This does not verify the model or its editing capability.
-3. Choose the request format from the table below. Enable generation, editing or both. Set **Maximum source images** to zero for a generation-only model, or a supported number from one through eight for editing.
+2. Select an existing connection, give the entry a stable catalog ID and choose **Find image models**, or enter the model ID your provider expects. Use **Test connection** to check reachability without buying a generation. This does not verify the model or its editing capability.
+3. Choosing a listed model fills in the request format, image tools and **Maximum source images** where the provider states them. Check them, or set them yourself for a model ID you typed: choose the request format from the table below. Enable generation, editing or both. Set **Maximum source images** to zero for a generation-only model, or a supported number from one through eight for editing.
 4. Under **Output options**, list only values the endpoint accepts. Blank lists leave the decision to the provider. Choose a default image model and approval rule, then save.
 
 | Request format | Generation | Editing |
@@ -19,7 +19,8 @@ The chat model can also delegate edits when it has no vision support.
 Use a connector base URL that already includes the API prefix. For instance, the
 [OpenAI Images API](https://developers.openai.com/api/docs/guides/image-generation)
 accepts multipart edits. The [OpenRouter Images API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
-supports the JSON references format. Verify the supported operations and fields
+supports the JSON references format. Many of its image models accept only that
+format and answer chat completions with HTTP 404. Verify the supported operations and fields
 for your chosen model. Compatible endpoints differ.
 
 ## Use it in a chat
@@ -37,9 +38,10 @@ from the current message in the order shown. Otherwise, an edit can omit
 image in the chat. With several possible sources and no such default, the
 tool requires explicit handles. Check the source previews before approving.
 
-Use **Edit image** on an upload or **Edit again** on a result, or refer to
-a recent picture in the same conversation. Each edit creates a new file.
-The viewer opens the full image and offers Download. Clicking an edit button
+To change a picture, describe the edit in the same conversation. To pick an
+exact one, use **Edit image** under an upload, or open any picture and use it
+there. Each edit creates a new file. The viewer opens the full image and offers
+Download. Clicking **Edit image**
 stages a copy as an attachment, subject to the normal upload preparation
 and size limits. Use a conversational follow-up to target a recent original
 without that preparation.
