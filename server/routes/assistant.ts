@@ -177,6 +177,7 @@ export function assistantRoutes({ store, runs, scheduler, config, modelFor, tool
     } },
 
     // ?memories=delete also deletes what it remembered on its own, for everyone who has a thread with it.
+    // ?thread=delete deletes the caller's own conversation with it too; anyone else's stays, as an ordinary chat.
     { method: 'DELETE', path: /^\/api\/assistants\/([\w.-]+)$/, feature: FEATURE.CHAT, handle: async ({ res, url, auth, params: [id] }) => {
       const a = store.assistants.get(id, auth.userId);
       if (!a) return json(res, 404, { error: 'no such assistant' });
@@ -193,6 +194,11 @@ export function assistantRoutes({ store, runs, scheduler, config, modelFor, tool
         try { for (const owner of new Set([ownerOf(auth.userId), ...threads.map((t) => t.user_id)])) await forgetOwnMemory(hub(), owner, a.id); }
         catch (err) { return json(res, 502, { error: `Its memories could not all be deleted (${(err as Error).message}), so it was kept. Try again, or keep its memories.` }); }
         audit('assistant.forget', { by: actor(auth), id: a.id });
+      }
+      if (url.searchParams.get('thread') === 'delete') {
+        // Looked up again: forgetting its memories takes a while. Before the assistant, which lets go of its threads.
+        const own = store.chats.findThread(a.id, auth.userId);
+        if (own) store.chats.delete(own.id, auth.userId);
       }
       store.assistants.delete(a.id);
       if (a.shared) audit('assistant.delete', { by: actor(auth), id: a.id, name: a.def.name });

@@ -490,6 +490,13 @@ const STATES = [
     await page.waitForSelector('.server-menu-pop');
     return true;
   } },
+  { name: 'mcp, server menu, remove asked', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#toggle-mcp');
+    await page.locator('.server-menu button').last().click();
+    await page.locator('.server-menu-pop').getByRole('menuitem', { name: 'Remove server' }).click();
+    await page.waitForSelector('.server-menu-pop .confirm-hint');
+    return true;
+  } },
   { name: 'mcp, add server dialog', run: async (page, shape) => {
     await openSidebarItem(page, shape, '#toggle-mcp');
     await page.click('#addServer');
@@ -614,7 +621,9 @@ const STATES = [
   { name: 'assistant delete, with memories', run: (page, shape) => chefMemories(page, shape, async () => {
     await page.click('dialog[open] .dialog-actions .danger');
     await page.locator('dialog[open] input[value=keep]').check();
-    await page.locator('dialog[open] input[value=keep]').scrollIntoViewIfNeeded();
+    const thread = page.locator('dialog[open] label.choice', { hasText: 'Delete the conversation too' });
+    await thread.locator('input').check();
+    await thread.scrollIntoViewIfNeeded();
   }) },
   {
     name: 'assistant memory and privacy',
@@ -762,6 +771,8 @@ const STATES = [
       await page.click('#models .set-back');
       await page.locator('#models .model-link', { hasText: 'old-default' }).click();
       await page.getByRole('button', { name: 'Remove image model' }).click();
+      await page.waitForTimeout(350); // a double-click is not a second decision
+      await page.getByRole('button', { name: 'Click again to remove' }).click();
       await page.locator('#models .model-link', { hasText: 'studio' }).locator('.chip-default').waitFor();
       const connection = page.locator('#models .ep-card').filter({ hasText: 'Default connection' });
       await connection.getByText('Chat models', { exact: true }).waitFor();

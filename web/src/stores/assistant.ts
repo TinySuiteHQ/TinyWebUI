@@ -99,9 +99,14 @@ export const useAssistant = defineStore('assistant', () => {
     return saved;
   }
 
-  /** Its thread stays, as an ordinary chat: the chat list picks it up. `memories` deletes what it remembered on its own too. */
-  async function remove(id: string, { memories = false } = {}) {
-    await api.del<void>(`/api/assistants/${encodeURIComponent(id)}${memories ? '?memories=delete' : ''}`);
+  /**
+   * Its thread stays, as an ordinary chat: the chat list picks it up. `thread` deletes the person's own
+   * thread instead, and `memories` what it remembered on its own.
+   */
+  async function remove(id: string, { memories = false, thread = false } = {}) {
+    const query = new URLSearchParams({ ...(memories ? { memories: 'delete' } : {}), ...(thread ? { thread: 'delete' } : {}) }).toString();
+    await api.del<void>(`/api/assistants/${encodeURIComponent(id)}${query ? `?${query}` : ''}`);
+    if (thread && chat.messenger && chat.assistantId === id) chat.newChat();
     list.value = list.value.filter((a) => a.id !== id);
   }
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { IMAGE_OPTIONS, MAX_REFERENCES, type ImageOptionKey, type ImageModel } from '../../../../shared/image_models.ts';
+import ConfirmButton from '../../ui/ConfirmButton.vue';
 import ModelSource from './ModelSource.vue';
 import { useAssistant } from '../../stores/assistant.ts';
 import type { Draft } from '../settings/draft.ts';
@@ -104,7 +105,7 @@ function setValues(m: ImageModel, field: typeof IMAGE_OPTIONS[number], raw: stri
         </div>
         <small v-else>The provider chooses the output settings. Add supported options above to set your own defaults.</small>
       </section>
-      <div class="set-foot"><button type="button" class="danger" @click="emit('remove')">Remove image model</button></div>
+      <div class="set-foot"><ConfirmButton class="danger" label="Remove image model" verb="remove" @confirm="emit('remove')" /></div>
     </fieldset>
   </div>
 </template>

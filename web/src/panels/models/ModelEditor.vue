@@ -7,6 +7,7 @@
 import { computed, ref, useId } from 'vue';
 import { useConfig } from '../../stores/config.ts';
 import ModelSource from './ModelSource.vue';
+import ConfirmButton from '../../ui/ConfirmButton.vue';
 import MultiPick from '../../ui/MultiPick.vue';
 import { serverOption } from '../../chat/server_option.ts';
 import { LEVELS, OVERRIDES, SECTIONS, SENDS, ownWord, pickedLevels, sendsWords, type Draft, type ModelDraft, type OverrideSpec } from '../settings/draft.ts';
@@ -233,6 +234,6 @@ function togglePick(v: string, on: boolean) {
         </div>
       </section>
     </template>
-    <div class="set-foot"><button type="button" class="danger" :disabled="locked" @click="emit('remove')">Remove model</button></div>
+    <div class="set-foot"><ConfirmButton class="danger" label="Remove model" verb="remove" :disabled="locked" @confirm="emit('remove')" /></div>
   </div>
 </template>

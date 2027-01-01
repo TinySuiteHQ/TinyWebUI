@@ -24,7 +24,6 @@ import ToolRow from './ToolRow.vue';
 import LongError from './LongError.vue';
 import ServerDialog from './ServerDialog.vue';
 import ServerMenu from './ServerMenu.vue';
-import { useConfirmation } from '../../stores/confirmation.ts';
 import Icon from '../../ui/Icon.vue';
 
 import type { IntegrationServer, IntegrationsReply, McpSaveReply, McpServersReply, McpTestReply, ToolsReply, ToolView } from '../../../../shared/api.ts';
@@ -178,10 +177,6 @@ async function toggle(name: string, disabled: boolean) {
   void loadIntegrations();
 }
 async function remove(name: string) {
-  if (!await useConfirmation().ask({
-    title: `Remove ${name}?`, label: 'Remove server',
-    detail: 'Its entry in the config file is deleted, with any credentials in it, and its tools are gone for everyone. To keep the entry, disable it instead.'
-  })) return;
   said[name] = 'Removing…';
   const rev = config.mcp?.revision;
   try { await api.del<McpServersReply>(`/api/mcp/servers/${enc(name)}${rev ? `?revision=${enc(rev)}` : ''}`); said[name] = ''; } catch (err) { said[name] = err.message; }

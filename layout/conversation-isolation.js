@@ -184,13 +184,29 @@ try {
   });
   await page.locator('.theme-preview').getByText('Layout sample', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Delete "Layout sample"' }).click();
-  const themeDialog = page.getByRole('dialog', { name: 'Delete Layout sample?' });
-  await themeDialog.waitFor();
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.confirmation-dialog')).backgroundColor === 'rgb(32, 38, 48)');
-  assert.equal(await themeDialog.getByRole('button', { name: 'Cancel' }).evaluate((button) => button === document.activeElement), true);
+  // The first click only arms it: Escape takes that back and leaves the settings open, as does a press elsewhere.
+  const again = page.locator('#appearance').getByRole('button', { name: 'Click again to delete' });
+  await again.waitFor();
   await page.keyboard.press('Escape');
-  await themeDialog.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Delete "Layout sample"' }).click();
+  await again.waitFor();
+  await page.locator('#appearance h3').first().click();
+  await again.waitFor({ state: 'hidden' });
+  // Nor is a double-click two decisions.
+  await page.getByRole('button', { name: 'Delete "Layout sample"' }).dblclick();
+  await again.waitFor();
+  await page.keyboard.press('Escape');
   await page.locator('.theme-preview').getByText('Layout sample', { exact: true }).waitFor();
+
+  // A confirmation dialog takes the theme's colours, and starts on Cancel.
+  await page.goto(base + '/?chat=media');
+  await page.getByRole('button', { name: 'Delete answer' }).click();
+  const themed = page.locator('#historyDialog[open]');
+  await themed.waitFor();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.confirmation-dialog')).backgroundColor === 'rgb(32, 38, 48)');
+  assert.equal(await themed.getByRole('button', { name: 'Cancel' }).evaluate((button) => button === document.activeElement), true);
+  await page.keyboard.press('Escape');
+  await themed.waitFor({ state: 'hidden' });
 
   await page.goto(base + '/?chat=' + thread.id);
   await page.locator('#log').getByText('Assistant answer 69', { exact: true }).waitFor();

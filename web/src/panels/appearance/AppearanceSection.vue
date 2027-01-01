@@ -3,7 +3,7 @@
  * Appearance: the theme on the page, the admin's default for everyone, and
  * themes people import. Changes apply as they are picked; there is no Save.
  */
-import { useConfirmation } from '../../stores/confirmation.ts';
+import ConfirmButton from '../../ui/ConfirmButton.vue';
 import { computed, ref } from 'vue';
 import { useConfig } from '../../stores/config.ts';
 import { useTheme } from '../../stores/theme.ts';
@@ -83,12 +83,6 @@ async function onFile() {
 async function onDelete() {
   const t = deletable.value;
   if (!t) return;
-  const everyone = t.shared && s.value?.multiUser;
-  if (!await useConfirmation().ask({
-    title: 'Delete ' + t.name + (everyone ? ' for everyone?' : '?'),
-    detail: everyone ? 'Anyone using this theme will return to the default.' : undefined,
-    label: 'Delete theme'
-  })) return;
   try {
     await theme.remove(t.id);
     say(`Deleted "${t.name}".`, true);
@@ -133,9 +127,8 @@ async function onDelete() {
       <button type="button" @click="fileInput?.click()">Import theme…</button>
       <input ref="fileInput" type="file" accept=".css,text/css" hidden @change="onFile">
       <label v-if="setsDefault" class="theme-share"><input type="checkbox" :disabled="shareForced" :checked="shareForced || share" @change="share = ($event.target as HTMLInputElement).checked"> for everyone</label>
-      <button v-if="deletable" type="button" @click="onDelete">
-        {{ deletable.shared && s.multiUser ? `Delete "${deletable.name}" for everyone` : `Delete "${deletable.name}"` }}
-      </button>
+      <ConfirmButton v-if="deletable" :label="deletable.shared && s.multiUser ? `Delete &quot;${deletable.name}&quot; for everyone` : `Delete &quot;${deletable.name}&quot;`"
+                     :hint="deletable.shared && s.multiUser ? 'Anyone using this theme will return to the default.' : undefined" @confirm="onDelete" />
       <span class="pw-msg" :class="{ ok }" role="status">{{ msg }}</span>
     </div>
   </section>

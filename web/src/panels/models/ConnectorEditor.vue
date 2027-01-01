@@ -2,6 +2,7 @@
 import type { ConnectorTestReply } from '../../../../shared/api.ts';
 /** One connector: an OpenAI-compatible API, its URL and a key if it needs one. Its models are added under it. */
 import { ref, useId } from 'vue';
+import ConfirmButton from '../../ui/ConfirmButton.vue';
 import Icon from '../../ui/Icon.vue';
 import { api } from '../../core/api.ts';
 import type { ConnectorDraft, Draft } from '../settings/draft.ts';
@@ -103,7 +104,7 @@ function addModel() {
       </div>
     </section>
     <div class="set-foot cfg-actions">
-      <button type="button" class="danger" :disabled="locked" @click="emit('remove')">Remove connection</button>
+      <ConfirmButton class="danger" label="Remove connection" verb="remove" :disabled="locked" @confirm="emit('remove')" />
       <button v-if="allowImages" type="button" :disabled="locked" @click="ready() && emit('addImage', connector.id.trim())">Add image model</button>
       <button type="button" class="primary with-icon" :disabled="locked" @click="addModel">Add chat model<Icon name="arrowRight" /></button>
     </div>

@@ -139,7 +139,8 @@ A definition from outside (the page, a file, the CLI, the model) is checked
 field by field in `assistant/definition.ts` before it is stored, and an unknown
 field is named rather than dropped. An assistant shared with everyone takes
 permission to change the workspace; deleting one keeps its threads as
-ordinary chats, as private as they were.
+ordinary chats, as private as they were, unless the person deleting it also
+deletes their own conversation with it.
 
 ### Assistant defaults
 

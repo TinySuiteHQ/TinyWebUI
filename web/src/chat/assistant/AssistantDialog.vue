@@ -235,6 +235,8 @@ const memoryBusy = ref(false);
 const viewing = ref(false);
 /** Its memories go with it, or stay: asked only when it has some, and never answered for the person. */
 const fate = ref<'delete' | 'keep' | null>(null);
+/** The person's own conversation with it goes too. Off, it stays as an ordinary chat. */
+const threadToo = ref(false);
 /** How many it has, null when a server could not say. */
 const remembered = computed(() => (memories.value ?? []).reduce<number | null>((sum, s) => (sum === null || s.count === null ? null : sum + s.count), 0));
 const memoryViews = computed(() => (memories.value ?? []).flatMap((s) => s.views.filter((v) => v.kind === 'table').map((view) => ({ server: s.name, view }))));
@@ -256,7 +258,7 @@ async function remove() {
   if (!original.value) return;
   if (!armed.value) { await readMemories(); armed.value = true; return; }
   saving.value = true;
-  try { await assistants.remove(original.value.id, { memories: fate.value === 'delete' }); emit('close'); }
+  try { await assistants.remove(original.value.id, { memories: fate.value === 'delete', thread: threadToo.value }); emit('close'); }
   catch (err) { error.value = err.message; }
   saving.value = false;
 }
@@ -423,9 +425,13 @@ async function exportIt() {
           <label class="choice"><input v-model="fate" type="radio" value="keep"><span><b>Keep them</b><small>They stay on the memory server, but no page here shows them and nothing uses them.</small></span></label>
         </div>
       </div>
+      <div v-if="armed && original?.chatId" class="field">
+        <p class="field-hint">{{ threadToo ? 'Your conversation with it goes too.' : 'Your conversation with it stays, in Chats.' }}</p>
+        <label class="choice"><input v-model="threadToo" type="checkbox"><span><b>Delete the conversation too</b><small>{{ original.shared ? 'Only yours: everyone else keeps theirs. ' : '' }}This can't be undone.</small></span></label>
+      </div>
       <p v-if="error" class="organize-error" role="alert">{{ error }}</p>
       <div class="dialog-actions">
-        <button v-if="original?.deletable" type="button" class="danger" :disabled="saving || memoryBusy || (armed && remembered !== 0 && !fate)" @click="remove">{{ armed ? 'Delete it' : 'Delete' }}</button>
+        <button v-if="original?.deletable" type="button" class="danger" :disabled="saving || memoryBusy || (armed && remembered !== 0 && !fate)" @click="remove">{{ armed ? 'Click again to delete' : 'Delete' }}</button>
         <button v-if="original" type="button" class="quiet" title="Save it as a file, to keep or to create again elsewhere" @click="exportIt">Export</button>
         <button type="button" @click="modal?.requestClose()">{{ editable ? 'Cancel' : 'Close' }}</button>
         <button v-if="editable" type="submit" class="primary" :disabled="saving || loading">{{ id ? 'Save' : 'Create' }}</button>
