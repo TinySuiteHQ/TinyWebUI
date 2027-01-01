@@ -1,16 +1,16 @@
-import { IMAGE_APIS, IMAGE_APPROVALS, IMAGE_FORMATS, IMAGE_OPTIONS, MAX_REFERENCES, optionProblem, type ImageModel, type ImageOptions } from '../../shared/image_models.ts';
+import { IMAGE_PATTERNS, IMAGE_APIS, IMAGE_APPROVALS, IMAGE_FORMATS, IMAGE_OPTIONS, MAX_REFERENCES, optionProblem, type ImageModel, type ImageOptions } from '../../shared/image_models.ts';
 
-const size = { type: 'string', pattern: '^\\d{2,5}x\\d{2,5}$' };
+const size = { type: 'string', pattern: IMAGE_PATTERNS.size };
 const text = { type: 'string' };
 const flag = { type: 'boolean' };
-const quality = { type: 'string', pattern: '^[a-zA-Z0-9._-]{1,64}$' };
+const quality = { type: 'string', pattern: IMAGE_PATTERNS.quality };
 const format = { enum: IMAGE_FORMATS };
 const list = (items: object) => ({ type: 'array', uniqueItems: true, items });
-const aspectRatio = { type: 'string', pattern: '^[1-9][0-9]{0,3}:[1-9][0-9]{0,3}$' };
+const aspectRatio = { type: 'string', pattern: IMAGE_PATTERNS.aspectRatio };
 const resolution = quality;
 const options = { size, aspectRatio, resolution, quality, format, transparent: flag } satisfies Record<keyof ImageOptions, object>;
 const fields = {
-  id: { type: 'string', pattern: '^(?!inherit$)[A-Za-z0-9_-]{1,64}$' }, model: { type: 'string', minLength: 1 },
+  id: { type: 'string', pattern: IMAGE_PATTERNS.id }, model: { type: 'string', minLength: 1 },
   label: text, connector: text, api: { enum: IMAGE_APIS }, enabled: flag, generate: flag, transparency: flag,
   maxReferences: { type: 'integer', minimum: 0, maximum: MAX_REFERENCES },
   sizes: list(size), aspectRatios: list(aspectRatio), resolutions: list(resolution), formats: list(format), qualities: list(quality),

@@ -13,6 +13,7 @@ import { useAssistant } from '../../stores/assistant.ts';
 import { useConfig } from '../../stores/config.ts';
 import { useSession } from '../../stores/session.ts';
 import { PANEL, type PanelName } from '../../stores/panels.ts';
+import { imageIssue } from './image_draft.ts';
 import { buildPatch, changedPatch, fromConfig, keyWords, type Draft } from './draft.ts';
 
 /** The pages that edit the draft: switching between them is not leaving it. */
@@ -35,6 +36,7 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
   const locked = (key: string) => readOnly.value || config.lockedKeys.has(key);
   const why = (key: string) => (frozen.value ? 'frozen deployment: change the config file' : readOnly.value ? 'managed by your administrator' : config.lockedKeys.has(key) ? 'set in code' : undefined);
   const saveDisabled = computed(() => readOnly.value || frozen.value || !draft.value);
+  const imageError = computed(() => admin.value && draft.value && !locked('imageGeneration') ? imageIssue(draft.value) : undefined);
   const baseMsg = computed(() => {
     if (config.loadError) return config.loadError;
     if (readOnly.value) return 'managed by your administrator';
@@ -67,7 +69,7 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
 
   async function save() {
     const d = draft.value;
-    if (!d || saving.value) return;
+    if (!d || saving.value || imageError.value) return;
     saving.value = true;
     try { await saveDraft(d); } finally { saving.value = false; }
   }
@@ -122,5 +124,5 @@ export const useSettingsDraft = defineStore('settingsDraft', () => {
   // A "saved" from before reads wrong once something is edited again.
   watch(dirty, (d) => { if (d) saveMsg.value = ''; });
 
-  return { draft, saveMsg, baseMsg, readOnly, admin, frozen, catalogLocked, saveDisabled, dirty, locked, why, reset, open, save, canClose };
+  return { draft, imageError, saveMsg, baseMsg, readOnly, admin, frozen, catalogLocked, saveDisabled, dirty, locked, why, reset, open, save, canClose };
 });

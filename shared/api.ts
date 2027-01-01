@@ -839,7 +839,7 @@ export interface ThemesReply {
 }
 export interface ModelChoice { id: string; name: string | null; thinking?: MeReply['thinking'] }
 export interface ModelsReply { models: ModelChoice[]; supported: boolean; catalog?: boolean; restricted?: boolean; error?: string }
-export interface ConnectorTestReply { ok: boolean; error?: string; status?: number; models?: number | null }
+export interface ConnectorTestReply { ok: boolean; error?: string; status?: number; models?: number | null; providerModels?: { id: string; name: string | null }[] }
 
 export interface ChatOutlineReply { questions: { seq: number; text: string | null }[] }
 export interface ChatArtifactsReply { images: ChatImage[]; outputs: OutputSummary[] }

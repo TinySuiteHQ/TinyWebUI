@@ -246,3 +246,23 @@ test('pinned providers, stale approval, bad dimensions and mixed sizing fail bef
   assert.equal(calls[0].body.aspect_ratio,'3:2');
   assert.equal(calls[0].body.resolution,'2K');
 });
+
+test('image setup distinguishes internal IDs, display names and provider IDs before save', async () => {
+  const { imageIssue, suggestedApi } = await import('../web/src/panels/settings/image_draft.ts');
+  const draft = fromConfig(cfg);
+  const model = draft.imageGeneration.models[0];
+  model.label = 'Studio pictures';
+  model.model = ' ';
+  assert.equal(imageIssue(draft).field, 'imModel0');
+  model.model = 'vendor/paint';
+  assert.equal(imageIssue(draft), undefined);
+  const saved = buildPatch(draft, { admin: true, lockedKeys: new Set() }).imageGeneration.models[0];
+  assert.deepEqual([saved.id, saved.label, saved.model], ['art', 'Studio pictures', 'vendor/paint']);
+  model.id = 'vendor/paint';
+  assert.equal(imageIssue(draft).field, 'imId0');
+  model.id = 'art';
+  model.sizes = ['wide'];
+  assert.equal(imageIssue(draft).field, 'sizes0');
+  assert.equal(suggestedApi('https://openrouter.ai/api/v1'), 'chat');
+  assert.equal(suggestedApi('https://example.org/v1'), 'images');
+});

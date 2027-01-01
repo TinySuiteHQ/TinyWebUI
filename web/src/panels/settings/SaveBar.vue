@@ -11,13 +11,14 @@ const store = useSettingsDraft();
 
 async function save(event: MouseEvent) {
   const panel = (event.currentTarget as HTMLElement).closest('.set-panel');
-  const invalid = panel?.querySelector<HTMLElement>('.settings-disclosure :invalid');
+  const issue = store.imageError;
+  const invalid = panel?.querySelector<HTMLElement>(issue ? '#' + issue.field : '.settings-disclosure :invalid, input[required]:invalid');
   if (invalid) {
     for (let section = invalid.closest('details'); section; section = section.parentElement?.closest('details') ?? null) {
       section.open = true;
     }
     invalid.focus();
-    if (invalid instanceof HTMLInputElement || invalid instanceof HTMLSelectElement || invalid instanceof HTMLTextAreaElement) {
+    if (!issue && (invalid instanceof HTMLInputElement || invalid instanceof HTMLSelectElement || invalid instanceof HTMLTextAreaElement)) {
       invalid.reportValidity();
     }
     return;
@@ -33,7 +34,8 @@ async function save(event: MouseEvent) {
 <template>
   <div v-if="store.dirty && !store.saveDisabled" class="save-bar">
     <span class="save-bar-text">Unsaved changes</span>
-    <span v-if="store.saveMsg" class="save-bar-err" role="alert">{{ store.saveMsg }}</span>
+    <span v-if="store.imageError" class="save-bar-err" role="alert">Models · Image model {{ store.imageError.index + 1 }} — {{ store.imageError.message }}</span>
+    <span v-else-if="store.saveMsg" class="save-bar-err" role="alert">{{ store.saveMsg }}</span>
     <button type="button" @click="store.reset()">Discard</button>
     <button type="button" class="primary" @click="save">Save changes</button>
   </div>

@@ -150,6 +150,10 @@ const text = (v: unknown) => (v == null ? '' : String(v));
 const num = (v: unknown) => (text(v).trim() === '' ? null : Number(v));
 
 function readConnector(c: ConnectorDraft) {
+  if (!c.id.trim()) throw new Error('Enter a connection ID in Models.');
+  try {
+    if (!/^https?:$/.test(new URL(c.baseUrl).protocol)) throw new Error();
+  } catch { throw new Error('Enter an API base URL starting with http:// or https:// for ' + c.id + '.'); }
   return {
     id: c.id.trim(),
     ...(c.label.trim() ? { label: c.label.trim() } : {}),
@@ -185,6 +189,7 @@ function readThinking(t: ModelDraft['thinking']) {
 
 function readModel(m: ModelDraft) {
   const name = m.id.trim();
+  if (!name) throw new Error('Enter an internal model ID in Models.');
   const out: ConfigPatch = {
     id: name,
     ...(m.label.trim() ? { label: m.label.trim() } : {}),
@@ -276,16 +281,6 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
   }
   for (const k of lockedKeys) delete patch[k];
   return patch;
-}
-
-/** What a model's connection select offers: the connectors, the default endpoint when it serves, and its own value. */
-export function connectorChoices(d: Draft, current: string): { value: string, label: string }[] {
-  const ids = d.connectors.map((c) => c.id.trim()).filter(Boolean);
-  const keepDefault = d.defaultEndpoint || (current === '' && !ids.length);
-  return [
-    ...(keepDefault ? [{ value: '', label: 'Default connection' }] : []),
-    ...[...new Set([...ids, ...(current && !ids.includes(current) ? [current] : [])])].map((id) => ({ value: id, label: id }))
-  ];
 }
 
 /**

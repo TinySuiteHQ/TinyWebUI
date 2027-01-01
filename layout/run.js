@@ -673,8 +673,23 @@ const STATES = [
       await openSettings(page, shape);
       await page.click('#toggle-models');
       await page.click('#addImageModel');
-      await page.fill('#imModel0', 'example-art');
-      await page.fill('#imRefs0', '3');
+      await page.locator('#models .save-bar .primary').click();
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'imModel0');
+      await page.fill('#imId0', 'studio');
+      await page.fill('#imLabel0', 'Studio pictures');
+      await page.click('#models .find-models');
+      const search = page.getByRole('searchbox', { name: 'Search provider models' });
+      await page.locator('.provider-option').first().waitFor();
+      assert.equal(await page.locator('.provider-option').count(), 1);
+      await search.fill('missing');
+      assert.equal(await page.locator('.provider-option').count(), 0);
+      await search.fill('CANvas art');
+      await search.press('Enter');
+      assert.equal(await page.inputValue('#imModel0'), 'example-art');
+      assert.equal(await page.inputValue('#imId0'), 'studio');
+      assert.equal(await page.inputValue('#imLabel0'), 'Studio pictures');
+      await page.selectOption('#imMode0', 'both');
+      await page.selectOption('#imRefs0', '3');
       await page.selectOption('#imApi0', 'references');
       await page.locator('.image-entry details summary').click();
       await page.fill('#sizes0', '1024x1024, 1536x1024');
@@ -689,7 +704,7 @@ const STATES = [
     run: async (page, shape) => {
       await openSettings(page, shape);
       await page.click('#toggle-models');
-      await page.locator('#settingsDialog').getByText('Layout model with a long name').first().click();
+      await page.locator('#settingsDialog').getByText('Layout model with a long name', { exact: false }).first().click();
       const servers = page.locator('section.set-group', { has: page.getByRole('heading', { name: 'MCP servers' }) });
       await servers.scrollIntoViewIfNeeded();
       assert.match(await servers.innerText(), /a-server-with-a-name/);

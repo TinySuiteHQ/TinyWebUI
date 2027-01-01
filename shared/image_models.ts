@@ -4,6 +4,12 @@ export const IMAGE_FORMATS = ['png', 'jpeg', 'webp'] as const;
 export const GENERATE_IMAGE = 'generate_image';
 export const EDIT_IMAGE = 'edit_image';
 export const isImageTool = (name: string) => name === GENERATE_IMAGE || name === EDIT_IMAGE;
+export const IMAGE_PATTERNS = {
+  size: '^\\d{2,5}x\\d{2,5}$',
+  quality: '^[a-zA-Z0-9._-]{1,64}$',
+  aspectRatio: '^[1-9][0-9]{0,3}:[1-9][0-9]{0,3}$',
+  id: '^(?!inherit$)[A-Za-z0-9_-]{1,64}$'
+};
 export const MAX_REFERENCES = 8;
 // Shared vocabulary for capability lists, defaults, tool arguments and controls.
 export const IMAGE_OPTIONS = [

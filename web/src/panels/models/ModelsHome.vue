@@ -45,8 +45,8 @@ const baseUrl = computed(() => (props.draft.form.baseUrl || '').trim());
 
     <section v-for="c in draft.connectors" :key="c.key" class="set-group ep-card">
       <div class="ep-head">
-        <div><h3>{{ c.label || c.id || 'New connection' }}</h3>
-          <p>{{ c.id ? `${c.id} · ` : '' }}{{ c.baseUrl ? host(c.baseUrl) : 'no URL set' }} · {{ c.apiKey || (c.hasApiKey && !c.clearKey) ? 'key set' : 'no key' }}</p></div>
+        <div><h3>{{ c.id || 'New connection' }}</h3>
+          <p>{{ c.label ? `${c.label} · ` : '' }}{{ c.baseUrl ? host(c.baseUrl) : 'no URL set' }} · {{ c.apiKey || (c.hasApiKey && !c.clearKey) ? 'key set' : 'no key' }}</p></div>
         <button type="button" @click="emit('connector', c)">Edit</button>
       </div>
       <div v-if="under(c.id.trim()).length" class="model-list">

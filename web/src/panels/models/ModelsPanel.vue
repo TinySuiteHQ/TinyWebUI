@@ -38,8 +38,8 @@ const content = ref<HTMLElement>();
 const title = computed(() => {
   const e = editing.value;
   if (view.value === 'endpoint') return 'Default connection';
-  if (view.value === 'connector' && e) return e.label || e.id || 'New connection';
-  if (view.value === 'model' && e) return e.label || e.id || 'New model';
+  if (view.value === 'connector' && e) return e.id || e.label || 'New connection';
+  if (view.value === 'model' && e) return e.id || e.label || 'New model';
   return 'Models';
 });
 

@@ -12,6 +12,24 @@ import type { ConfigReply, ToolBrief, ModelsReply, ConnectorTestReply } from '..
 interface ProviderModel { id: string; name: string | null }
 interface ModelList { supported: boolean; models: ProviderModel[]; error?: string }
 
+// For image requests, only advertise models that report image output. Providers without
+// this metadata still accept a manually entered ID.
+function providerModels(rows: unknown[], images: boolean): ProviderModel[] {
+  const models = new Map<string, ProviderModel>();
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const name = 'name' in row && typeof row.name === 'string' ? row.name.trim() : null;
+    const id = 'id' in row && typeof row.id === 'string' ? row.id.trim() : name;
+    if (!id) continue;
+    if (images) {
+      const info = 'architecture' in row && row.architecture && typeof row.architecture === 'object' ? row.architecture : row;
+      if (!('output_modalities' in info) || !Array.isArray(info.output_modalities) || !info.output_modalities.includes('image')) continue;
+    }
+    models.set(id, { id, name: name === id ? null : name });
+  }
+  return [...models.values()].sort((a,b) => a.id.localeCompare(b.id));
+}
+
 export const toolList = (hub: McpHub): ToolBrief[] => hub.tools.map((t) => ({
   name: t.function.name,
   description: t.function.description,
@@ -98,7 +116,7 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
       const text = (v: unknown) => (typeof v === 'string' ? v : '');
       const stored = text(body.id) && body.id !== 'default' ? findConnector(cfg, text(body.id)) : { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey };
       const baseUrl = String(text(body.baseUrl) || stored?.baseUrl || '').replace(/\/+$/, '');
-      const apiKey = text(body.apiKey) || stored?.apiKey || '';
+      const apiKey = text(body.apiKey) || (body.useStoredKey === false ? '' : stored?.apiKey || '');
       if (!/^https?:\/\//.test(baseUrl)) return json(res, 400, { error: 'baseUrl must be an http(s) URL' });
       try {
         const r = await fetch(`${baseUrl}/models`, {
@@ -109,7 +127,8 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
         // Not every OpenAI-compatible server lists models; reachable is the point.
         const list: any = r.ok ? await r.json().catch(() => null) : null;
         const rows = Array.isArray(list?.data) ? list.data : Array.isArray(list?.models) ? list.models : null;
-        return json(res, 200, { ok: r.status < 500, status: r.status, models: rows ? rows.length : null } satisfies ConnectorTestReply);
+        return json(res, 200, { ok: r.status < 500, status: r.status, models: rows ? rows.length : null,
+          ...((body.listModels === 'image' || body.listModels === 'chat') && rows && { providerModels: providerModels(rows, body.listModels === 'image') }) } satisfies ConnectorTestReply);
       } catch (err) {
         return json(res, 200, { ok: false, error: err.message } satisfies ConnectorTestReply);
       }
