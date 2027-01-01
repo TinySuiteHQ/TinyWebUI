@@ -13,7 +13,7 @@ import type { ToolArgs, ToolDef } from './types.ts';
 export function editImageToolDef(): ToolDef {
   return { type: 'function', function: {
     name: EDIT_IMAGE,
-    description: 'Edit or combine existing images. Describe what to preserve and change. Ask which image if ambiguous. Never substitute generation for an edit.',
+    description: 'Make a picture from existing ones: edit or combine them, or make a new one that should look like them ("like this", "in this style", "my dog as a cartoon"). The image model sees the pictures themselves. Describe what to preserve and change. Ask which image if ambiguous. Never substitute generation for this.',
     parameters: { type: 'object', properties: {
       prompt: { type: 'string' }, filename: { type: 'string' },
       reference_images: { type: 'array', items: { type: 'string' }, minItems: 1 }
@@ -82,7 +82,10 @@ export function imageRun(cfg: Config, m: ImageModel, store: Store, chat: string,
       if (values?.length) properties[k] = { type: 'string', enum: values };
     }
     if (m.transparency) properties.transparent = { type: 'boolean' };
-    const guidance = editing ? ' Use handles from the image edit context or tool results.' : ' Do not use for edits.';
+    const guidance = editing ? ' Use handles from the image edit context or tool results.'
+      : ' It cannot see any picture, attached or made earlier. ' + (canEdit
+        ? 'When the result should resemble one, even as a new picture ("like this"), use edit_image instead.'
+        : 'If the result should resemble one, say that it can only follow your description.');
     return { type: 'function', function: { ...tool.function,
       description: tool.function.description + guidance,
       parameters: { ...params, ...(editing && { required: ['prompt'] }), properties, additionalProperties: false }

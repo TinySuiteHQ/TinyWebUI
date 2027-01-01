@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { Store, toWire } from '../server/store/index.ts';
 import { generateImage, imageUsage } from '../server/files/image_generation.ts';
 import { imageRun, editImageToolDef } from '../server/tools/image_tool.ts';
+import { generateImageToolDef } from '../server/tools/output_tool.ts';
 import { configProblems, DEFAULTS } from '../server/config/config.ts';
 import { fromConfig, buildPatch } from '../web/src/panels/settings/draft.ts';
 import { checkDefinition, mergeDefinition } from '../server/assistant/definition.ts';
@@ -226,6 +227,17 @@ test('text-only chat can omit handles. Denied edits make no provider request', a
     const history = previous.messages.slice(0,-1);
     assert.equal(JSON.stringify(next.messages.slice(0,history.length)),JSON.stringify(history));
   }
+});
+
+test('the tools say which one sees a picture, and never point at editing where it is not offered', async t => {
+  const store = new Store(':memory:');
+  t.after(()=>store.close());
+  const chat = store.chats.create({title:'Bunny'}).id;
+  const words = canEdit => imageRun(cfg,entry,store,chat,null,canEdit,()=>true).describe(generateImageToolDef()).function.description;
+  assert.match(words(true),/cannot see any picture.*use edit_image/);
+  assert.match(words(false),/cannot see any picture/);
+  assert.doesNotMatch(words(false),/edit_image/);
+  assert.match(editImageToolDef().function.description,/like this/);
 });
 
 test('role grants separate making pictures from editing uploads and keep provider IDs private', async t => {

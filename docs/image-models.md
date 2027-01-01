@@ -7,7 +7,7 @@ The chat model can also delegate edits when it has no vision support.
 
 1. Open **Settings → Models → Image models**. Choose **Add image model**.
 2. Select an existing connection, give the entry a stable catalog ID and choose **Find image models**, or enter the model ID your provider expects. Use **Test connection** to check reachability without buying a generation. This does not verify the model or its editing capability.
-3. Choosing a listed model fills in the request format, image tools and **Maximum source images** where the provider states them. Check them, or set them yourself for a model ID you typed: choose the request format from the table below. Enable generation, editing or both. Set **Maximum source images** to zero for a generation-only model, or a supported number from one through eight for editing.
+3. Choosing a listed model fills in the request format, image tools and **Maximum source images** where the provider states them. Check them, or set them yourself for a model ID you typed: choose the request format from the table below. A new entry starts as **Generate and edit** with one source image. Choose **Generate only** if the model cannot edit, or raise **Maximum source images**, up to eight, if it takes more.
 4. Under **Output options**, list only values the endpoint accepts. Blank lists leave the decision to the provider. Choose a default image model and approval rule, then save.
 
 | Request format | Generation | Editing |

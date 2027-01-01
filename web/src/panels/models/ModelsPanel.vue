@@ -44,7 +44,7 @@ const title = computed(() => {
   if (view.value === 'connector' && e) return e.id || e.label || 'New connection';
   if (view.value === 'model' && e) return e.id || e.label || 'New chat model';
   if (view.value === 'image' && e) return e.id || e.label || 'New image model';
-  return 'Connections & models';
+  return 'Models';
 });
 
 function show(next: View, item: Entry | null = null) {
@@ -83,8 +83,10 @@ function addImage(connector: string) {
   const cat = imageCatalog(d.imageGeneration);
   let id = 'image';
   for (let n = 2; cat.models.some(m => m.id === id); n++) id = 'image-' + n;
+  // Both tools until the provider says otherwise (ModelSource). Nothing would show
+  // that editing was left off; where it is not supported, the first edit fails.
   const model: ImageModel = { id, model: '', connector, api: suggestedApi(imageEndpoint(d, connector)),
-    enabled: true, generate: true, maxReferences: 0 };
+    enabled: true, generate: true, maxReferences: 1 };
   d.imageGeneration = { ...cat, models: [...cat.models, model], defaultModel: cat.models.length ? cat.defaultModel : id };
   show('image', model);
 }

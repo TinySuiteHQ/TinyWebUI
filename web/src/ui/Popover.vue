@@ -73,16 +73,20 @@ function fit() {
   const up = below < want && (props.centred ? above > below + 64 : above > below);
   const side = up ? above : below;
   pop.style.transformOrigin = `${up ? 'bottom' : 'top'} ${props.side}`;
-  if (side >= Math.min(want, ROOMY)) {
+  // Scrolled with the menu open, the anchor can itself be past the edge the
+  // menu hangs from: then the menu is placed in the room, not on the anchor.
+  const reachable = up ? rect.top - gap <= box.bottom : rect.bottom + gap >= box.top;
+  if (reachable && side >= Math.min(want, ROOMY)) {
     pop.style.top = up ? 'auto' : 'calc(100% + var(--pop-gap, .5rem))';
     pop.style.bottom = up ? 'calc(100% + var(--pop-gap, .5rem))' : 'auto';
     pop.style.maxHeight = `${Math.max(64, Math.min(want, side))}px`;
   } else {
-    // Neither side has room (a short window): the menu may cover its anchor
+    // Neither side has room (a short window), or the anchor is out of view: the menu may cover its anchor
     // and use the whole height, as a native dropdown does, staying as near
     // the anchor as it fits. Confined to one side, it was a sliver.
     const height = Math.min(want, box.bottom - box.top - gap * 2);
-    const top = up ? Math.max(box.top + gap, rect.top - gap - height) : Math.min(rect.bottom + gap, box.bottom - gap - height);
+    const near = up ? rect.top - gap - height : rect.bottom + gap;
+    const top = Math.max(box.top + gap, Math.min(near, box.bottom - gap - height));
     pop.style.top = `${top - rect.top - anchor.clientTop}px`;
     pop.style.bottom = 'auto';
     pop.style.maxHeight = `${height}px`;

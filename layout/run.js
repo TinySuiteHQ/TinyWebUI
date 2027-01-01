@@ -448,13 +448,12 @@ const STATES = [
   },
   { name: 'last chat menu', run: async (page, shape) => {
     await lastChatMenu(page, shape);
-    const spare = await page.locator('.brand-home').evaluate((el) => {
-      const name = el.querySelector('.brand-name');
-      const text = document.createRange();
-      text.selectNodeContents(name);
-      return { after: el.getBoundingClientRect().right - text.getBoundingClientRect().right, cut: name.scrollWidth > name.clientWidth };
+    const brand = await page.locator('.brand').evaluate((row) => {
+      const [home, next] = [row.children[0], row.children[1]].map((el) => el.getBoundingClientRect());
+      const name = row.querySelector('.brand-name');
+      return { gap: next.left - home.right, cut: name.scrollWidth > name.clientWidth };
     });
-    assert.ok(spare.after <= 12 && !spare.cut, `the brand's hover should fit its name: ${JSON.stringify(spare)}`);
+    assert.ok(brand.gap <= 8 && !brand.cut, `the brand's hover should reach the search button: ${JSON.stringify(brand)}`);
     return true;
   } },
   { name: 'folder menu', run: async (page, shape) => { await folderMenu(page, shape); return true; } },
@@ -767,7 +766,7 @@ const STATES = [
       await page.click('#models .add-image-model');
       await page.fill('#imId1', 'studio');
       await page.fill('#imModel1', 'example-art');
-      await page.selectOption('#imMode1', 'both');
+      assert.deepEqual([await page.inputValue('#imMode1'), await page.inputValue('#imRefs1')], ['both', '1'], 'a new image model edits too');
       await page.click('#models .set-back');
       await page.locator('#models .model-link', { hasText: 'old-default' }).click();
       await page.getByRole('button', { name: 'Remove image model' }).click();

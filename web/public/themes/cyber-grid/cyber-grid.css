@@ -6,6 +6,7 @@
  */
 
 :root[data-theme="cyber-grid"] {
+  color-scheme: dark;
   --bg: #08090a;
   --panel: #101214;
   --line: #262b2e;

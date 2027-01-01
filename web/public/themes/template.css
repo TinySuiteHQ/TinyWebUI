@@ -12,6 +12,7 @@
 
 /* Light, and the base for dark. */
 :root[data-theme="custom"] {
+  color-scheme: light; /* what the browser draws itself: empty checkboxes, date pickers */
   --bg: #ffffff;      /* the page */
   --panel: #f7f7f8;   /* sidebar, cards, code blocks */
   --raise: #ffffff;   /* what sits above the page: the composer, dialogs */
@@ -24,6 +25,11 @@
   --tool: #0f6e66;    /* tool calls in the transcript */
   --err: #b3261e;     /* errors */
   --focus: #3b6fe0;   /* the keyboard focus ring */
+  --tiny: #8c94a3;    /* Tiny, the bunny */
+
+  /* The Usage charts' series, in order. */
+  --chart-1: #2a78d6; --chart-2: #eb6834; --chart-3: #1baf7a; --chart-4: #eda100;
+  --chart-5: #e87ba4; --chart-6: #008300; --chart-7: #6250d6; --chart-8: #e34948;
 
   /* Fonts. Only ones already on the viewer's computer: a theme can't load fonts. */
   --sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
@@ -42,6 +48,7 @@
    block for a theme that looks the same either way. */
 @media (prefers-color-scheme: dark) {
   :root[data-theme="custom"] {
+    color-scheme: dark;
     --bg: #161618;
     --panel: #1e1e21;
     --raise: #232327;
@@ -53,6 +60,8 @@
     --tool: #5fd4c4;
     --err: #f4a19a;
     --focus: #86a8ff;
+    --chart-1: #3987e5; --chart-2: #d95926; --chart-3: #199e70; --chart-4: #c98500;
+    --chart-5: #d55181; --chart-6: #008300; --chart-7: #9085e9; --chart-8: #e66767;
   }
 }
 
