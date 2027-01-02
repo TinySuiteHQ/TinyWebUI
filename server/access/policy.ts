@@ -4,6 +4,7 @@ import { ROLE_MODEL_SETTINGS, ROLE_SETTINGS, TOOL_APPROVALS, type RoleModelSetti
 import type { UserRole, UserStatus } from '../store/users.ts';
 import { hasAccounts } from '../../shared/settings.ts';
 import { oidcProblems } from './oidc_config.ts';
+import { setupCodeProblem } from './setup_code.ts';
 import { normalizeEmail, validEmail } from './email.ts';
 
 /**
@@ -303,6 +304,8 @@ export function validateConfig(cfg: Record<string, any>, { env = process.env } =
   errors.push(...oidcProblems(cfg, (name) => isRole(cfg as PolicyConfig, name)));
   if (mode === 'single') errors.push("legacy authMode 'single' is no longer supported; choose multiuser for accounts or explicitly choose local without login");
   if (mode === 'local' && cfg.authPassword) errors.push("authMode 'local' cannot use authPassword; remove it only if you want access without login");
+  const setupCode = mode === 'multiuser' ? setupCodeProblem() : null;
+  if (setupCode) errors.push(setupCode);
   if (env.TINYWEBUI_PASSWORD) errors.push('TINYWEBUI_PASSWORD no longer selects password login; unset it and use multiuser setup');
 
   if (typeof cfg.assistantCheckIn === 'string' && cfg.assistantCheckIn !== '' && !CHECK_IN_TIME.test(cfg.assistantCheckIn)) {

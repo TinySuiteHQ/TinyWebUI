@@ -1,4 +1,4 @@
-import { ensureSetupCode, matchesSetupCode, removeSetupCode } from '../access/setup_code.ts';
+import { ensureSetupCode, matchesSetupCode, removeSetupCode, setupCodeFrom } from '../access/setup_code.ts';
 import { json, readJson, type Body } from '../http.ts';
 import { isClosed, enabledEntries, findEntry, labelFor, thinkingView, takesImages, usesTools } from '../config/models.ts';
 import type { ServerResponse } from 'node:http';
@@ -95,6 +95,8 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       const chatId = url.searchParams.get('chat');
       const chat = signedIn && chatId && auth.userId !== undefined ? store.chats.get(chatId, auth.userId) : null;
       const model = signedIn ? modelFor(auth.user?.id, auth.role, chat) : null;
+      const needsSetup = cfg.authMode === 'multiuser' && store.users.localCount() === 0;
+      const needsCode = needsSetup && setupCodeRequired();
       const allowed = signedIn ? modelsFor(cfg, auth.role) : [];
       // What the model picker would offer, counted the way /api/models lists it.
       const modelChoices = !signedIn ? 0
@@ -102,8 +104,9 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
           : allowed === '*' ? null : allowed.length;
       return json(res, 200, {
         authMode: cfg.authMode,
-        needsSetup: cfg.authMode === 'multiuser' && store.users.localCount() === 0,
-        setupCodeRequired: cfg.authMode === 'multiuser' && store.users.localCount() === 0 && setupCodeRequired(),
+        needsSetup,
+        setupCodeRequired: needsCode,
+        setupCodeFrom: needsCode ? setupCodeFrom() : null,
         // The sign-in page offers "Request access".
         canRequest: !auth.user && requestsOpen(cfg),
         logoutUrl: cfg.logoutUrl || '',
@@ -190,10 +193,9 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
       if (store.users.byEmail(account.email)) return json(res, 409, { error: 'that email address is already in use' });
       const user = store.users.createFirstLocal({ ...account, passwordHash });
       if (!user) return json(res, 409, { error: 'this installation already has an administrator' });
-      if (setupCodeRequired()) {
-        try { removeSetupCode(dbPath); }
-        catch { log.warn('The administrator was created, but the used setup code file could not be removed.'); }
-      }
+      // Whether or not it was asked for: an earlier start may have left one.
+      try { removeSetupCode(dbPath); }
+      catch { log.warn('The administrator was created, but the setup code file could not be removed.'); }
       store.claimUnowned(user.id, { removeUserId: OWNER_ID });
       const token = createSession(store, user.id, cfg.sessionTtlDays);
       audit('user.provisioned', { userId: user.id, role: 'admin', status: 'approved', source: 'first-account' });

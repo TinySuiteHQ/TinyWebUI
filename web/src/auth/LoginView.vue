@@ -4,9 +4,10 @@
  * invite, or ask for an account. A request makes a pending account; signing
  * in to it lands in the waiting room, which opens the app once approved.
  */
-import { computed, nextTick, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../core/api.ts';
 import { useSession } from '../stores/session.ts';
+import { SETUP_PARAM } from '../../../shared/signin.ts';
 
 type Mode = 'setup' | 'join' | 'signin' | 'request';
 const TEXT: Record<Mode, { title: string, help: string, submit: string }> = {
@@ -21,6 +22,16 @@ const invite = new URLSearchParams(location.search).get('invite');
 if (invite) history.replaceState(null, '', location.pathname);
 
 const setupCode = ref('');
+const fromLink = ref(false);
+/** The setup link in the server's log carries the code; it is taken out of the address once read. */
+function readSetupLink() {
+  const code = new URLSearchParams(location.hash.slice(1)).get(SETUP_PARAM);
+  if (!code) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  setupCode.value = code;
+  fromLink.value = true;
+}
+readSetupLink();
 const mode = ref<Mode>(me.needsSetup && !invite ? 'setup' : invite ? 'join' : 'signin');
 const email = ref('');
 const password = ref('');
@@ -82,7 +93,12 @@ async function submit() {
   }
 }
 
-onMounted(() => emailEl.value?.focus());
+onMounted(() => {
+  emailEl.value?.focus();
+  // Pasting the link over this page's own address changes only the hash, without a reload.
+  window.addEventListener('hashchange', readSetupLink);
+});
+onBeforeUnmount(() => window.removeEventListener('hashchange', readSetupLink));
 </script>
 
 <template>
@@ -94,7 +110,13 @@ onMounted(() => emailEl.value?.focus());
       <template v-if="mode === 'setup' && me.setupCodeRequired">
         <label for="loginSetupCode">Setup code</label>
         <input id="loginSetupCode" v-model="setupCode" type="password" autocomplete="off" required>
-        <small class="login-rule">Get the code from the server with <code>tinywebui users setup-code</code>.</small>
+        <small v-if="fromLink" class="login-rule">Filled in from the setup link.</small>
+        <small v-else-if="me.setupCodeFrom === 'env'" class="login-rule">The code set in <code>TINYWEBUI_SETUP_CODE</code>.</small>
+        <small v-else-if="me.setupCodeFrom === 'container'" class="login-rule">
+          Open the setup link in <code>docker logs tinywebui</code>, or get the code with
+          <code>docker exec tinywebui node bin/tinywebui.ts users setup-code</code>. Use your container's name if it is different.
+        </small>
+        <small v-else class="login-rule">Open the setup link in the server's log, or get the code with <code>tinywebui users setup-code</code>.</small>
       </template>
       <label for="loginEmail">Email</label>
       <input id="loginEmail" ref="emailEl" v-model="email" type="email" autocomplete="email" required>

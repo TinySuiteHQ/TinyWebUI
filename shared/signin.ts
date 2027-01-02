@@ -13,6 +13,12 @@ export const OIDC_CALLBACK_PATH = '/api/auth/oidc/callback';
 export const SIGNIN_PARAM = 'signin';
 
 /**
+ * The setup link the server logs for a new installation, `/#setup=<code>`.
+ * After the # because a browser never sends that part to a server.
+ */
+export const SETUP_PARAM = 'setup';
+
+/**
  *  expired   the sign-in took too long, or began in another browser
  *  failed    the provider's answer did not check out (the server log says why)
  *  denied    the provider, or oidcAllowedGroups, turned the person away

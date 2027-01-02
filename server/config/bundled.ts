@@ -13,13 +13,14 @@ import type { McpServerSpec } from './config.ts';
 // The version floors are the first releases with everything TinyWebUI uses:
 // the proxy token (and, for TinyContext, own views open without the
 // operator's management token, which TinyWebUI sends on its server-wide
-// connection only); for TinySearch 0.7.5, the page screenshots an
+// connection only), and the read-only marks on their lookups, which the
+// default approval rule goes by; for TinySearch, the page screenshots an
 // assistant's chat shows while it browses, the site icons beside the links
 // to the pages a reply used, and the browser's scroll, hover, back and
 // forward, which an assistant's browse preset runs unasked. Raise them when either ships a
 // security fix or a feature TinyWebUI comes to rely on: withCurrentFloor
 // carries a raised floor to installs whose mcp.json is older.
-export const TINYSEARCH = 'tinysuite-search[server]>=0.7.5';
+export const TINYSEARCH = 'tinysuite-search[server]>=0.7.7';
 
 /**
  * What a bundled TinySearch sends for the page, never the model: a picture
@@ -32,7 +33,7 @@ export const SHOWN: Readonly<Record<string, string>> = Object.freeze({
   TINYSEARCH_BROWSER_SCREENSHOTS: 'on',
   TINYSEARCH_SITE_ICONS: 'on'
 });
-export const TINYCONTEXT = 'tinysuite-context[server]>=0.5.4';
+export const TINYCONTEXT = 'tinysuite-context[server]>=0.5.6';
 
 // A requirement's bare package name: "tinysuite-search[server]>=0.6.8" -> "tinysuite-search".
 const packageName = (req: string) => req.split(/[[<>=~!;\s]/)[0].toLowerCase();
@@ -52,11 +53,10 @@ export function isBundled(spec: McpServerSpec): boolean {
 
 /**
  * The bundled servers' stateless read tools, which may run alongside each
- * other. The current TinySuite packages do not advertise MCP's hints on
- * these, so a batch containing one would run one call at a time. This says
- * only that they may overlap, never that they are read-only: that hint also
- * lets a call skip approval, and a page fetch can carry what the model read
- * out in its URL. Nor idempotent: results can change between calls.
+ * other. Without this a batch containing one would run one call at a time,
+ * since the packages do not mark them idempotent: results can change between
+ * calls. It says only that they may overlap. Whether one asks first is
+ * separate, and comes from the read-only mark the server itself gives it.
  */
 const BUNDLED_PARALLEL_TOOLS = new Map<string, ReadonlySet<string>>([
   [packageName(TINYSEARCH), new Set(['search', 'scrape_urls', 'get_current_datetime'])],

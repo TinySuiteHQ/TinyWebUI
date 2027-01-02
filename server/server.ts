@@ -12,7 +12,7 @@ import { serversIdentityProblems, claimValue, LOCAL_PRINCIPAL } from './access/m
 import { isClosed, findEntry, effectiveConfig } from './config/models.ts';
 import { Store, SCHEMA_VERSION } from './store/index.ts';
 import { fingerprint, featuresFor, modelsFor, customizeFor, roleSettingsFor, SECRET_KEYS } from './access/policy.ts';
-import { ensureSetupCode } from './access/setup_code.ts';
+import { ensureSetupCode, setupCodeOff, setupNotice } from './access/setup_code.ts';
 import { applyAccessPolicy } from './access/auth.ts';
 import { audit } from './audit.ts';
 import { logger } from './log.ts';
@@ -470,11 +470,10 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
   log.info(`policy: ${fingerprint(app.cfg, source.loadMcpServers())} (fingerprint)`);
   if (!pageBuilt()) log.warn('page:   not built, the API alone is up: run `npm run build:web` (or `npm run dev:web` for development)');
 
-  const setupCodeRequired = () => !LOOPBACK_BINDS.includes(host) || app.cfg.trustedProxyCidrs.length > 0;
-  if (app.cfg.authMode === 'multiuser' && setupCodeRequired() && !store.users.localCount()) {
-    ensureSetupCode(source.dbPath(initial));
-    log.info('Administrator setup requires a code. Read it with tinywebui users setup-code.');
-  }
+  const othersMayReach = () => !LOOPBACK_BINDS.includes(host) || app.cfg.trustedProxyCidrs.length > 0;
+  const setupCodeRequired = () => othersMayReach() && !setupCodeOff();
+  const unclaimed = app.cfg.authMode === 'multiuser' && othersMayReach() && !store.users.localCount();
+  if (unclaimed && setupCodeRequired()) ensureSetupCode(source.dbPath(initial));
   const routes = routeTable(app, setupCodeRequired);
 
   const server = createServer(async (req, res) => {
@@ -533,8 +532,14 @@ export async function start({ port = 7777, host = '127.0.0.1', ...sourceOpts }: 
 
   await new Promise<void>((resolve) => server.listen(port, host, resolve));
   scheduler.arm();
-  const origin = `http://${host.includes(':') ? `[${host}]` : host}:${(server.address() as AddressInfo).port}`;
-  log.info(origin);
+  const originOf = (name: string) => `http://${name.includes(':') ? `[${name}]` : name}:${(server.address() as AddressInfo).port}`;
+  log.info(originOf(host));
+  if (unclaimed) {
+    // "Every address" is not one a browser can open; this machine's own is.
+    const local = originOf(['0.0.0.0', '::'].includes(host) ? '127.0.0.1' : host);
+    if (setupCodeRequired()) log.info(setupNotice(local, source.dbPath(initial)));
+    else log.warn(`No administrator yet, and TINYWEBUI_SETUP_CODE is off: the first person to open ${local} becomes the administrator.`);
+  }
   // Anything stored before dense retrieval was on (or under another model)
   // is embedded in the background; document queries fill in on demand too.
   retrieval.backfill((msg) => log.info(`retrieval: ${msg}`))

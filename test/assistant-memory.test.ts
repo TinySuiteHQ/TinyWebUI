@@ -14,6 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { McpHub, personaPrincipal } from '../server/mcp.ts';
 import { forgetOwnMemory, ownMemory } from '../server/assistant/memory.ts';
 import { callManageAssistant, changesAccess } from '../server/assistant/assistant_tool.ts';
+import { approvalPolicy } from '../server/assistant/assistant.ts';
+import { mandatoryApproval } from '../server/config/approval.ts';
 import { isMemoryServer, TINYCONTEXT, TINYSEARCH } from '../server/config/bundled.ts';
 import { Store } from '../server/store/index.ts';
 import { startMcpHttpServer } from './mcp-http-fixture.js';
@@ -88,6 +90,23 @@ test('a server that cannot keep an assistant apart is never asked in its name', 
   await assert.rejects(hub.callToolAs('mem', 'delete_memory', { memory_id: 'm1' }, { userId: null, persona: 'chef' }), /does not keep an assistant's memory apart/);
   await forgetOwnMemory(hub, null, 'chef');
   assert.equal(stores.get('shared')!.length, 1);
+});
+
+test('saving a memory does not ask; changing one does, unless it is the assistant\'s own and kept apart', async (t) => {
+  const { spec } = await boundMemory(t);
+  // The same server three ways: people kept apart, everyone in one store, and not marked as memory.
+  const hub = await new McpHub({ apart: spec, one: { url: spec.url, memory: true }, other: { ...spec, memory: false } }, { principal: () => 'local' }).connect();
+  t.after(() => hub.close());
+  const rule = (preset: 'workspace' | 'ask-writes' | 'ask-all', memory: 'own' | 'shared') => (name: string) => approvalPolicy(preset, hub, memory)(name, {});
+  const names = ['apart__save_memory', 'apart__delete_memory', 'one__save_memory', 'one__delete_memory', 'other__save_memory', 'other__delete_memory'];
+  assert.deepEqual(names.map(rule('workspace', 'shared')), ['auto', null, 'auto', null, null, null]);
+  assert.deepEqual(names.map(rule('workspace', 'own')), ['auto', 'auto', 'auto', null, null, null], 'where it cannot be kept apart, it uses the shared memory');
+  for (const preset of ['ask-writes', 'ask-all'] as const) assert.ok(names.map(rule(preset, 'own')).every((r) => r === 'ask'), preset);
+  // What an admin asks for comes first (tool_executor.ts).
+  const must = (cfg: object, all: boolean, role?: string) => mandatoryApproval(cfg, hub, 'apart__save_memory', {}, all, role);
+  assert.deepEqual([must({}, false), must({ confirmTools: ['apart__save_memory'] }, false), must({}, true), must({}, false, 'writes')], [false, true, true, true]);
+  await hub.detach('apart');
+  assert.equal(hub.savesMemory('apart__save_memory'), false);
 });
 
 test('the model must say what happens to an assistant\'s memories, and deleting them asks every time', async (t) => {

@@ -28,6 +28,10 @@ export interface ToolFacts {
   /** A built-in's call that asks every time: "always allow" does not cover it. */
   alwaysAsks?(name: string, args: unknown): boolean;
   isReadOnly?(name: string, args: unknown): boolean;
+  /** A memory server's tool that only adds, and so leaves every memory there as it was. */
+  savesMemory?(name: string): boolean;
+  /** A memory server's tool, where an assistant with memory of its own is kept apart. */
+  keepsMemoryApart?(name: string): boolean;
 }
 
 /** 'ask' or 'auto' for one concrete call. */

@@ -403,7 +403,7 @@ export function createRuns(app: RunsApp) {
           contextWindow, cfg, entryId: entry?.id ?? null, chatId: chat.id, store, tools: offered, mcpServers, hub: app.hub, emit, signal: run.ac.signal, historyFromSeq, unattended, approve, takeInput, askUser,
           workspaceAll: app.cfg.toolApproval === 'all', roleApproval, searchAs,
           assistant: assistant && {
-            policy: approvalPolicy(assistant.approval, app.hub), screenshots: assistant.screenshots, plain: assistant.plain,
+            policy: approvalPolicy(assistant.approval, app.hub, assistant.memory), screenshots: assistant.screenshots, plain: assistant.plain,
             replyPass: assistant.replyPass, persona: assistant.memory === 'own' ? assistant.id : null
           }
         });

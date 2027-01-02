@@ -8,7 +8,7 @@ export const REPLIES = [
   { key: 'screenshots', workspace: 'assistantScreenshots', label: 'Page screenshots', on: 'Show while browsing', off: 'Don’t show', hint: 'Show live browser previews when available.' }
 ] as const;
 export const APPROVAL_WORDS: Record<ApprovalPreset, [string, string]> = {
-  workspace: ['MCP rules', 'Follow the workspace rules for connected tools.'],
+  workspace: ['MCP rules', 'Follow the workspace rules for connected tools. Saving a memory does not ask, and neither does changing or deleting one in its own memory.'],
   'ask-writes': ['Ask before changes', 'Allow read-only tools. Ask before other calls, including ones with unknown effects.'],
   'ask-all': ['Ask every time', 'Ask before each call to a connected server.'],
   never: ['Allow automatically', 'Let connected tools run without asking whenever workspace rules permit.']

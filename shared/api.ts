@@ -15,6 +15,9 @@ import type { AuthMode, CacheMode, CacheTtl, ReasoningReplay, RoleModelSettingKe
 
 /* ---------- who is asking: GET /api/auth/me ---------- */
 
+/** Where the setup code is found: $TINYWEBUI_SETUP_CODE, a container's log, or the server's own. */
+export type SetupCodeFrom = 'env' | 'container' | 'server';
+
 /**
  * Who is asking and what the page may offer them. Someone waiting or turned
  * away gets who they are and nothing about the app. With `?chat=`, the model
@@ -25,6 +28,8 @@ export interface MeReply {
   /** A fresh multiuser installation: the sign-in page creates the administrator. */
   needsSetup: boolean;
   setupCodeRequired: boolean;
+  /** Null unless a code is required. */
+  setupCodeFrom: SetupCodeFrom | null;
   /** The sign-in page offers "Request access". */
   canRequest: boolean;
   logoutUrl: string;
