@@ -6,7 +6,7 @@
  * those. Laid out as a settings page, one setting per row. The admin role
  * always has everything, so only its settings are shown.
  */
-import { useConfirmation } from '../../stores/confirmation.ts';
+import ConfirmButton from '../../ui/ConfirmButton.vue';
 import { computed, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
 import { FEATURE } from '../../../../shared/features.ts';
@@ -137,9 +137,8 @@ async function save() {
   } catch (err) { msg.value = err.message; } finally { saving.value = false; }
 }
 
+const moving = computed(() => (props.role.users ? `${plural(props.role.users, 'person', 'people')} with it will move to User.` : undefined));
 async function remove() {
-  const moving = props.role.users ? ` ${plural(props.role.users, 'person', 'people')} with it will move to User.` : '';
-  if (!await useConfirmation().ask({ title: 'Delete the ' + roleLabel(props.role.name) + ' role?', detail: moving.trim(), label: 'Delete role' })) return;
   try {
     const out = await api.del<{ roles: RoleView[], moved: number }>(`/api/admin/roles/${enc(props.role.name)}`);
     emit('deleted', out.roles);
@@ -271,7 +270,7 @@ async function remove() {
     <div class="adm-role-bar">
       <button type="submit" class="primary" :disabled="locked || saving">Save changes</button>
       <button type="button" @click="emit('cancel')">Cancel</button>
-      <button v-if="!role.builtin" type="button" class="adm-quiet adm-delete" :disabled="locked" @click="remove">Delete role</button>
+      <ConfirmButton v-if="!role.builtin" class="adm-quiet adm-delete" label="Delete role" :hint="moving" :disabled="locked" @confirm="remove" />
     </div>
     <div v-if="msg" class="usage adm-err" role="alert">{{ msg }}</div>
   </form>

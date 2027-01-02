@@ -7,11 +7,13 @@
  * the message.
  */
 import { FEATURE } from '../../../../shared/features.ts';
+import { useChatTools } from '../../stores/tools.ts';
 import { useSession } from '../../stores/session.ts';
 import Icon from '../../ui/Icon.vue';
 
 const emit = defineEmits<{ pickDocs: [], pickImages: [], takePhoto: [], library: [] }>();
 const session = useSession();
+const imageTools = useChatTools();
 </script>
 
 <template>
@@ -19,13 +21,13 @@ const session = useSession();
     <Icon name="paperclip" /><span>Attach file</span>
   </button>
   <template v-if="session.can(FEATURE.IMAGES)">
-    <button id="attachImage" type="button" class="pop-item" role="menuitem" :disabled="!session.modelAcceptsImages" @click="emit('pickImages')">
+    <button id="attachImage" type="button" class="pop-item" role="menuitem" :disabled="!(session.modelAcceptsImages || imageTools.imageEditor)" @click="emit('pickImages')">
       <Icon name="image" /><span>Attach image</span>
     </button>
-    <button id="takePhoto" type="button" class="pop-item" role="menuitem" :disabled="!session.modelAcceptsImages" @click="emit('takePhoto')">
+    <button id="takePhoto" type="button" class="pop-item" role="menuitem" :disabled="!(session.modelAcceptsImages || imageTools.imageEditor)" @click="emit('takePhoto')">
       <Icon name="camera" /><span>Take photo</span>
     </button>
-    <div v-if="!session.modelAcceptsImages" class="pop-note">The current model does not take images.</div>
+    <div v-if="!(session.modelAcceptsImages || imageTools.imageEditor)" class="pop-note">The current model does not take images.</div>
   </template>
   <!-- Documents and images both: an image is fetched and attached again, as Files does. -->
   <button type="button" class="pop-item" role="menuitem" @click="emit('library')">

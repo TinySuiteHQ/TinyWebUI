@@ -66,3 +66,19 @@ export function tally(raws: RawUsage[]): UsageTally {
   }
   return t;
 }
+
+/** Image token details are a subset of the input and output totals. */
+export const imageInput = (u: RawUsage | null | undefined) => num(
+  u?.prompt_tokens_details?.image_tokens ?? u?.input_tokens_details?.image_tokens ?? u?.image_input_tokens);
+export const imageOutput = (u: RawUsage | null | undefined) => num(
+  u?.completion_tokens_details?.image_tokens ?? u?.output_tokens_details?.image_tokens ?? u?.image_output_tokens);
+
+/** Some image endpoints return a total without a split. Never guess its direction. */
+export function unsplitTokens(u: RawUsage | null | undefined): number {
+  if (!u?.imageRequest || (inputTokens(u) != null && outputTokens(u) != null)) return 0;
+  return Math.max(0, (num(u.total_tokens) ?? 0) - (inputTokens(u) ?? 0) - (outputTokens(u) ?? 0));
+}
+
+export function hasImageUsage(u: RawUsage | null | undefined): boolean {
+  return inputTokens(u) != null || outputTokens(u) != null || num(u?.total_tokens) != null;
+}

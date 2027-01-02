@@ -71,6 +71,12 @@ async function seed(dbPath) {
     for (let n = 1; n <= 6; n++) {
       store.messages.add(CHAT_ID, { role: 'user', content: `Question ${n}: what changed in part ${n}, and how does it compare with the earlier parts?` });
       if (n === 6) {
+        const usage = { imageRequest: 'generate_image', input_tokens: 200, output_tokens: 900, image_output_tokens: 875, cost: 0.02 };
+        store.messages.add(CHAT_ID, { role: 'assistant', content: '', tool_calls: [
+          { id: 'art', type: 'function', function: { name: 'generate_image', arguments: '{}' } }
+        ] });
+        store.messages.add(CHAT_ID, { role: 'tool', tool_call_id: 'art', content: 'Created a picture.', usage });
+        store.usage.addAuxiliary(CHAT_ID, { kind: 'generate_image', model: 'studio', usage });
         // The last reply searched and read first, so it has sources to list (TurnCitations).
         const c = (id, name, args) => ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });
         store.messages.add(CHAT_ID, { role: 'assistant', content: '', tool_calls: [c('w1', 'tinysearch__search', { items: [{ query: 'part six' }] }), c('w2', 'tinysearch__scrape_urls', { items: [{ url: 'https://example.com/a' }] })] });
@@ -79,7 +85,7 @@ async function seed(dbPath) {
         store.messages.add(CHAT_ID, { role: 'tool', tool_call_id: 'w2', content: '<url_grounded_answers>\n<pages>\n<page index="1" status="ok">\n<question>\nq\n</question>\n<title>\nExample page\n</title>\n<url>\nhttps://www.example.com/a\n</url>\n</page>\n</pages>\n</url_grounded_answers>' });
       }
       store.messages.add(CHAT_ID, { role: 'assistant', content: ANSWER(n),
-        usage: { prompt_tokens: 296175, completion_tokens: 3126, cached_tokens: 237568, provider: 'Test provider' } });
+        usage: { prompt_tokens: 296175, completion_tokens: 3126, cached_tokens: 237568, completion_tokens_details: { image_tokens: 0 }, provider: 'Test provider' } });
     }
     // One site with an icon, the others without: both looks are drawn.
     store.siteIcons.put({ 'example.com': { mime: 'image/png', data: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAMUlEQVR4nGNgoDaQy7vzHx+mSDNeQ4jVjNUQUjVjGDJqwLAwgOKERJWkTKwheDWTAwB/FJ1ECpWE3gAAAABJRU5ErkJggg==', 'base64') } });
@@ -111,7 +117,7 @@ async function seed(dbPath) {
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's1', content: '<results>...</results>' });
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's2', content: '<url_grounded_answers>...</url_grounded_answers>' });
     store.messages.add(thread.id, { role: 'tool', tool_call_id: 's3', content: '- Page URL: https://cooking.example.org/\n- Page Title: Cooking with what you have, a title long enough to be cut' });
-    store.messages.add(thread.id, { role: 'assistant', content: ANSWER(1), model: 'layout-model', usage: { prompt_tokens: 120, completion_tokens: 35, cost: 0.02, provider: 'Test provider' } });
+    store.messages.add(thread.id, { role: 'assistant', content: ANSWER(1), model: 'layout-model', usage: { prompt_tokens: 120, completion_tokens: 35, completion_tokens_details: { image_tokens: 0 }, cost: 0.02, provider: 'Test provider' } });
     const scout = store.chats.threadFor('tiny', 'Tiny', null).chat;
     for (let i = 0; i < 101; i++) {
       store.chats.deliver(scout.id, store.messages.add(scout.id, { role: 'assistant', content: 'An unread check-in' }));
@@ -440,7 +446,16 @@ const STATES = [
       return true;
     }
   },
-  { name: 'last chat menu', run: async (page, shape) => { await lastChatMenu(page, shape); return true; } },
+  { name: 'last chat menu', run: async (page, shape) => {
+    await lastChatMenu(page, shape);
+    const brand = await page.locator('.brand').evaluate((row) => {
+      const [home, next] = [row.children[0], row.children[1]].map((el) => el.getBoundingClientRect());
+      const name = row.querySelector('.brand-name');
+      return { gap: next.left - home.right, cut: name.scrollWidth > name.clientWidth };
+    });
+    assert.ok(brand.gap <= 8 && !brand.cut, `the brand's hover should reach the search button: ${JSON.stringify(brand)}`);
+    return true;
+  } },
   { name: 'folder menu', run: async (page, shape) => { await folderMenu(page, shape); return true; } },
   {
     name: 'folder dialog',
@@ -453,7 +468,10 @@ const STATES = [
   },
   // The sidebar dragged as narrow as it goes.
   { name: 'narrow sidebar', narrowSide: true, run: async (page, shape) => !shape.narrow && !shape.collapsed },
-  { name: 'narrow sidebar, last chat menu', narrowSide: true, run: async (page, shape) => { if (shape.narrow || shape.collapsed) return false; await lastChatMenu(page, shape); return true; } },
+  { name: 'narrow sidebar, last chat menu', narrowSide: true, run: async (page, shape) => { if (shape.narrow || shape.collapsed) return false;
+    const home = await page.locator('.brand-home').boundingBox();
+    assert.ok(home.width <= home.height + 1, `the logo's hover is ${home.width}px wide`);
+    await lastChatMenu(page, shape); return true; } },
   { name: 'files', run: async (page, shape) => { await openSidebarItem(page, shape, '#toggle-files'); return true; } },
   {
     name: 'file viewer',
@@ -469,6 +487,13 @@ const STATES = [
     await openSidebarItem(page, shape, '#toggle-mcp');
     await page.locator('.server-menu button').last().click();
     await page.waitForSelector('.server-menu-pop');
+    return true;
+  } },
+  { name: 'mcp, server menu, remove asked', run: async (page, shape) => {
+    await openSidebarItem(page, shape, '#toggle-mcp');
+    await page.locator('.server-menu button').last().click();
+    await page.locator('.server-menu-pop').getByRole('menuitem', { name: 'Remove server' }).click();
+    await page.waitForSelector('.server-menu-pop .confirm-hint');
     return true;
   } },
   { name: 'mcp, add server dialog', run: async (page, shape) => {
@@ -510,13 +535,26 @@ const STATES = [
     }
   },
   {
+    name: 'text-only token usage', path: `/?chat=${CHAT_ID}`,
+    run: async (page) => {
+      await page.locator('.turn:not(:has(.turn-citations)) .usage-summary').first().click();
+      const details = page.locator('.usage-details');
+      assert.match(await details.innerText(), /299,301/);
+      assert.doesNotMatch(await details.innerText(), /Images/);
+      return true;
+    }
+  },
+  {
     name: 'token usage', path: `/?chat=${CHAT_ID}`,
     run: async (page) => {
       const button = page.locator('.turn:has(.turn-citations) .usage-summary').first();
       await button.click();
-      assert.match(await button.innerText(), /296K in · 3\.13K out · 80% cached/);
+      assert.match(await button.innerText(), /296K in · 4\.03K out · 80% cached/);
       const details = page.locator('.usage-details');
       assert.match(await details.innerText(), /237,568 \(80%\)/);
+      assert.match(await details.innerText(), /300,401/);
+      assert.match(await details.innerText(), /Image request tokens\s+1,100/);
+      assert.match(await details.innerText(), /Image output tokens\s+875/);
       await page.keyboard.press('Escape');
       await details.waitFor({ state: 'hidden' });
       await button.press('Enter');
@@ -582,7 +620,9 @@ const STATES = [
   { name: 'assistant delete, with memories', run: (page, shape) => chefMemories(page, shape, async () => {
     await page.click('dialog[open] .dialog-actions .danger');
     await page.locator('dialog[open] input[value=keep]').check();
-    await page.locator('dialog[open] input[value=keep]').scrollIntoViewIfNeeded();
+    const thread = page.locator('dialog[open] label.choice', { hasText: 'Delete the conversation too' });
+    await thread.locator('input').check();
+    await thread.scrollIntoViewIfNeeded();
   }) },
   {
     name: 'assistant memory and privacy',
@@ -651,6 +691,20 @@ const STATES = [
     }
   },
   {
+    name: 'usage by conversation',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-statistics');
+      await page.locator('#statistics .assistant-tag').first().waitFor();
+      const ordinary = page.locator('#statistics .usage-title', { hasText: 'A long chat' });
+      assert.equal(await ordinary.evaluate(el => getComputedStyle(el).textAlign), 'left');
+      assert.equal(await ordinary.locator('..').locator('.assistant-tag').count(), 0);
+      assert.match(await page.locator('#statistics .image-usage').innerText(), /Image request tokens\s+1,100/);
+      await ordinary.scrollIntoViewIfNeeded();
+      return true;
+    }
+  },
+  {
     name: 'usage filtered to assistants',
     run: async (page, shape) => {
       await openSettings(page, shape);
@@ -662,17 +716,94 @@ const STATES = [
       ]);
       assert.equal(response.status(), 200, await response.text());
       await page.locator('#statistics .kpis').waitFor();
+      await page.locator('#statistics .image-usage').waitFor({ state: 'hidden' });
       assert.match(await page.locator('#statistics .data-table').first().innerText(), /Chef Luigi/);
       return true;
     }
   },
   { name: 'drawer', run: async (page, { narrow }) => { if (!narrow) return false; await page.click('#menu'); return true; } },
   {
+    name: 'image models',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-models');
+      await page.click('#models .add-image-model');
+      await page.click('#models .set-back');
+      await page.locator('#models .save-bar .primary').click();
+      await page.locator('#imModel0:focus').waitFor();
+      await page.fill('#imId0', 'studio');
+      await page.fill('#imLabel0', 'Studio pictures');
+      await page.click('#models .find-models');
+      const search = page.getByRole('searchbox', { name: 'Search provider models' });
+      await page.locator('.provider-option').first().waitFor();
+      assert.equal(await page.locator('.provider-option').count(), 1);
+      await search.fill('missing');
+      assert.equal(await page.locator('.provider-option').count(), 0);
+      await search.fill('CANvas art');
+      await search.press('Enter');
+      assert.equal(await page.inputValue('#imModel0'), 'example-art');
+      assert.equal(await page.inputValue('#imId0'), 'studio');
+      assert.equal(await page.inputValue('#imLabel0'), 'Studio pictures');
+      assert.deepEqual([await page.inputValue('#imApi0'), await page.inputValue('#imMode0'), await page.inputValue('#imRefs0')], ['chat', 'both', '3']);
+      await page.selectOption('#imApi0', 'references');
+      await page.locator('.image-output summary').click();
+      await page.fill('#sizes0', '1024x1024, 1536x1024');
+      await page.locator('#sizes0').blur();
+      await page.selectOption('#size0', '1024x1024');
+      await settle(page);
+      return true;
+    }
+  },
+  {
+    name: 'image models by connection',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-models');
+      await page.click('#models .add-image-model');
+      await page.fill('#imId0', 'old-default');
+      await page.fill('#imModel0', 'old-art');
+      await page.click('#models .set-back');
+      await page.click('#models .add-image-model');
+      await page.fill('#imId1', 'studio');
+      await page.fill('#imModel1', 'example-art');
+      assert.deepEqual([await page.inputValue('#imMode1'), await page.inputValue('#imRefs1')], ['both', '1'], 'a new image model edits too');
+      await page.click('#models .set-back');
+      await page.locator('#models .model-link', { hasText: 'old-default' }).click();
+      await page.getByRole('button', { name: 'Remove image model' }).click();
+      await page.waitForTimeout(350); // a double-click is not a second decision
+      await page.getByRole('button', { name: 'Click again to remove' }).click();
+      await page.locator('#models .model-link', { hasText: 'studio' }).locator('.chip-default').waitFor();
+      const connection = page.locator('#models .ep-card').filter({ hasText: 'Default connection' });
+      await connection.getByText('Chat models', { exact: true }).waitFor();
+      await connection.getByText('Image models', { exact: true }).waitFor();
+      await connection.getByText('studio', { exact: true }).scrollIntoViewIfNeeded();
+      return true;
+    }
+  },
+  {
+    name: 'image model behaviour',
+    run: async (page, shape) => {
+      await openSettings(page, shape);
+      await page.click('#toggle-models');
+      await page.click('#models .add-image-model');
+      await page.fill('#imId0', 'studio');
+      await page.fill('#imModel0', 'example-art');
+      const back = page.locator('#settingsDialog .settings-back');
+      if (await back.isVisible()) await back.click();
+      await page.click('#toggle-chat-behaviour');
+      assert.equal(await page.inputValue('#imageShowResults'), 'false', 'results stay hidden until asked for');
+      await page.selectOption('#imageShowResults', 'true');
+      await page.locator('#imageShowResults').scrollIntoViewIfNeeded();
+      await page.locator('#chat-behaviour .save-bar .primary').waitFor();
+      return true;
+    }
+  },
+  {
     name: 'model editor',
     run: async (page, shape) => {
       await openSettings(page, shape);
       await page.click('#toggle-models');
-      await page.locator('#settingsDialog').getByText('Layout model with a long name').first().click();
+      await page.locator('#settingsDialog').getByText('Layout model with a long name', { exact: false }).first().click();
       const servers = page.locator('section.set-group', { has: page.getByRole('heading', { name: 'MCP servers' }) });
       await servers.scrollIntoViewIfNeeded();
       assert.match(await servers.innerText(), /a-server-with-a-name/);

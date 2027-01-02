@@ -3,6 +3,7 @@ import type { Automation, AutomationPatch } from '../store/automations.ts';
 import type { Scope } from '../store/scope.ts';
 import type { ToolArgs, ToolContext, ToolDef } from '../tools/types.ts';
 import { AUTOMATION_SOURCE } from '../store/automations.ts';
+import { resolveRef, shortRef } from '../tools/references.ts';
 import { mayRead } from '../assistant/chat_access.ts';
 
 /** Starts a run now, or queues it behind the chat's current one (scheduler.trigger). */
@@ -28,25 +29,33 @@ function cleanFields(input: ToolArgs, { requireAll = false } = {}) {
   const fields: AutomationPatch & { name?: string; prompt?: string } = {};
   for (const key of ['name', 'prompt'] as const) {
     if (input[key] === undefined && !requireAll) continue;
-    const val = String(input[key] ?? '').trim();
+    const val = typeof input[key] === 'string' ? input[key].trim() : '';
     if (!val) throw new Error(`${key} is required`);
     if (val.length > (key === 'prompt' ? 12000 : 120)) throw new Error(`${key} is too long`);
     fields[key] = val;
   }
-  if (requireAll || (input.cron !== undefined && input.timezone !== undefined)) {
+  for (const key of ['cron', 'timezone'] as const) {
+    if (input[key] !== undefined && typeof input[key] !== 'string') throw new Error(key + ' must be text');
+  }
+  if (requireAll) {
     const cron = input.cron ?? '';
     const timezone = input.timezone ?? '';
     Object.assign(fields, validateSchedule(cron, timezone));
   }
-  if (input.enabled !== undefined) fields.enabled = Boolean(input.enabled);
+  if (input.enabled !== undefined) {
+    if (typeof input.enabled !== 'boolean') throw new Error('enabled must be a boolean');
+    fields.enabled = input.enabled;
+  }
   return fields;
 }
+
+export const MANAGE_AUTOMATION = 'manage_automation';
 
 export function automationToolDef(): ToolDef {
   return {
     type: 'function',
     function: {
-      name: 'manage_automation',
+      name: MANAGE_AUTOMATION,
       description: [
         'Manage scheduled automations: a prompt that runs on its own, on a cron schedule, in this chat.',
         'Use it when the user wants something done repeatedly or later without them ("every morning',
@@ -60,7 +69,7 @@ export function automationToolDef(): ToolDef {
         '- list: nothing. Returns every automation with its id, schedule and last result.',
         '- create: name, prompt, cron, timezone. Starts running on schedule immediately.',
         '- update: id, plus only the fields to change. cron and timezone are checked together.',
-        '- delete: id. Permanent.',
+        '- delete: id. Permanent and requires approval.',
         '- trigger: id. Runs it once now; queued if the chat is busy.',
         '',
         'An automation keeps running until someone stops it, so before create or delete, make sure',
@@ -71,12 +80,12 @@ export function automationToolDef(): ToolDef {
         type: 'object',
         properties: {
           action: { type: 'string', enum: ['list', 'create', 'update', 'delete', 'trigger'] },
-          id: { type: 'string', description: 'The automation\'s id, from list or create. For update, delete and trigger.' },
+          id: { type: 'string', description: 'Use the ref or full id from list or create. For update, delete and trigger.' },
           name: { type: 'string', description: 'Short label shown to the user, e.g. "Morning inbox summary". Up to 120 characters.' },
           prompt: { type: 'string', description: 'The instruction each run carries out, written to stand alone (see above). Up to 12000 characters.' },
           cron: { type: 'string', description: 'Five fields: minute hour day-of-month month day-of-week. "0 9 * * 1-5" is 09:00 on weekdays; "*/30 * * * *" is every 30 minutes.' },
-          timezone: { type: 'string', description: 'IANA timezone the cron is read in, e.g. "Europe/Vienna". Required with cron; use the user\'s timezone, and ask if you do not know it.' },
-          enabled: { type: 'boolean', description: 'false pauses the automation without deleting it; true resumes it. New automations are enabled.' }
+          timezone: { type: 'string', description: 'IANA timezone, e.g. "Europe/Vienna". Required on create. Omit on update to keep the current timezone.' },
+          enabled: { type: 'boolean', description: 'false pauses the automation, true resumes it. New automations default to enabled.' }
         },
         required: ['action']
       }
@@ -86,56 +95,57 @@ export function automationToolDef(): ToolDef {
 
 export async function manageAutomation(args: ToolArgs, { store, chatId, searchAs, triggerAutomation, unattended = false }:
   Pick<ToolContext, 'store' | 'chatId' | 'searchAs'> & { triggerAutomation?: TriggerAutomation; unattended?: boolean }): Promise<string> {
-  const action = String(args?.action || '');
+  const action = args?.action;
+  if (unattended && action === 'delete') return 'Error: deleting an automation requires approval. Pause it instead.';
   // A scheduled run has nobody watching it. Letting it start more runs is how
   // one trigger becomes an endless self-requeueing loop, and how text injected
-  // through a tool result turns into a standing schedule. Adjusting or removing
+  // through a tool result turns into a standing schedule. Adjusting
   // an existing automation stays allowed -- "stop once X is done" is legitimate.
   if (unattended && (action === 'create' || action === 'trigger')) {
     return `Error: "${action}" is not available inside a scheduled run. Tell the user in your result if a new automation or run is needed.`;
   }
   const chat = chatId ? store.chats.byId(chatId) : null;
-  const userId = chat?.user_id ?? null;
+  if (!chat) throw new Error('automation management requires a current chat');
+  const userId = chat.user_id;
   // What an automation is told and what it last wrote are content of the chat it
   // posts into. In a conversation this turn may not read (chat_access.ts), only
   // its name and schedule show, and it cannot be told or made to do something.
   const readable = (a: Automation) => mayRead(searchAs, store.chats.byId(a.chatId), chatId);
   const view = (a: Automation) => {
-    if (readable(a)) return a;
+    const ref = shortRef('automation', a.id);
+    if (readable(a)) return { ref, ...a };
     const { prompt: _prompt, lastResult: _result, ...rest } = a;
-    return { ...rest, private: 'In a conversation this one may not read: its prompt and result are left out.' };
+    return { ref, ...rest, private: 'In a conversation this one may not read: its prompt and result are left out.' };
   };
   const PRIVATE = 'Error: this automation belongs to a conversation this one may not read, so it can only be paused, rescheduled, renamed or deleted from here.';
   if (action === 'list') return JSON.stringify(store.automations.list(userId).map(view));
   if (action === 'create') {
-    if (!chat) throw new Error('automation creation requires a current chat');
     const fields = cleanFields(args, { requireAll: true });
     // requireAll: cleanFields has filled every field create needs, or thrown.
     const row = store.automations.create({ ...fields as Required<Pick<typeof fields, 'name' | 'prompt' | 'cron' | 'timezone' | 'nextRunAt'>>, chatId, source: AUTOMATION_SOURCE.MODEL }, userId);
-    return JSON.stringify(row);
+    return row ? JSON.stringify(view(row)) : 'Error: automation could not be created.';
   }
-  if (!args?.id) throw new Error('id is required');
-  if ((action === 'delete' || action === 'update') && store.automations.get(args.id, userId)?.fromConfig) {
+  if (typeof args.id !== 'string' || !args.id) throw new Error('id is required');
+  const current = resolveRef('automation', store.automations.list(userId), args.id);
+  if (!current) return 'Error: no such automation or ambiguous reference. List automations and use the full ID.';
+  if ((action === 'delete' || action === 'update') && current.fromConfig) {
     return 'Error: this automation is set in the config file, so it can only be changed there. Tell the user.';
   }
-  if (action === 'delete') return store.automations.delete(args.id, userId)
-    ? `Deleted automation ${args.id}.` : 'Error: no such automation';
+  if (action === 'delete') return store.automations.delete(current.id, userId)
+    ? `Deleted automation ${current.id}.` : 'Error: no such automation';
   if (action === 'trigger') {
-    const automation = store.automations.get(args.id, userId);
-    if (!automation) throw new Error('no such automation');
-    if (!readable(automation)) return PRIVATE;
+    if (!readable(current)) return PRIVATE;
     if (!triggerAutomation) throw new Error('manual triggering is unavailable');
-    return JSON.stringify(await triggerAutomation(automation, userId));
+    return JSON.stringify(await triggerAutomation(current, userId));
   }
   if (action === 'update') {
-    const current = store.automations.get(args.id, userId);
-    if (!current) throw new Error('no such automation');
     if (args.prompt !== undefined && !readable(current)) return PRIVATE;
     const fields = cleanFields(args);
-    if (args.cron !== undefined || args.timezone !== undefined) {
-      Object.assign(fields, validateSchedule(fields.cron ?? current.cron, fields.timezone ?? current.timezone));
+    if (args.cron !== undefined || args.timezone !== undefined || (fields.enabled && !current.enabled)) {
+      Object.assign(fields, validateSchedule(args.cron ?? current.cron, args.timezone ?? current.timezone));
     }
-    const row = store.automations.update(args.id, fields, userId);
+    if (!Object.keys(fields).length) return 'Error: update needs at least one field to change.';
+    const row = store.automations.update(current.id, fields, userId);
     return row ? JSON.stringify(view(row)) : 'Error: no such automation';
   }
   throw new Error('action must be list, create, update, delete, or trigger');

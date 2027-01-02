@@ -13,6 +13,12 @@ import SaveBar from './SaveBar.vue';
 const store = useSettingsDraft();
 const draft = computed(() => store.draft);
 const { locked, why } = store;
+const chatModels = computed(() => draft.value?.models.filter(m => m.enabled && m.id.trim()) ?? []);
+const defaultChat = computed(() => {
+  const id = draft.value?.form.model;
+  const models = chatModels.value;
+  return (models.find(m => m.id === id) ?? models.find(m => m.model && m.model === id) ?? models[0])?.id;
+});
 // Roles exist only with accounts; there, a role may set its own of these.
 const session = useSession();
 
@@ -27,8 +33,31 @@ const { isOpen } = usePanel(PANEL.MODEL_DEFAULTS, {
   <section :id="PANEL.MODEL_DEFAULTS" class="set-panel" :class="{ open: isOpen }" aria-label="Model defaults">
     <SettingsHead title="Model defaults" />
     <div v-if="draft" class="settings-content">
+      <section v-if="store.admin && (chatModels.length || draft.imageGeneration.models?.length)" class="set-group">
+        <header><h3>Workspace defaults</h3></header>
+        <div class="set-grid">
+          <div v-if="chatModels.length">
+            <label for="defaultChatModel">Default chat model</label>
+            <select id="defaultChatModel" :value="defaultChat" :disabled="locked('model')" @change="draft.form.model = ($event.target as HTMLSelectElement).value">
+              <option v-for="m in chatModels" :key="m.key" :value="m.id">{{ m.id }}{{ m.label ? ' · ' + m.label : '' }}</option>
+            </select>
+            <small>New chats start with this model unless a role or person chooses another.</small>
+          </div>
+          <div v-if="draft.imageGeneration.models?.length">
+            <label for="defaultPicture">Default image model</label>
+            <select id="defaultPicture" :value="draft.imageGeneration.defaultModel ?? ''" :disabled="locked('imageGeneration')"
+                    @change="draft.imageGeneration.defaultModel = ($event.target as HTMLSelectElement).value">
+              <option value="">Off</option>
+              <option v-for="(m,i) in draft.imageGeneration.models" :key="i" :value="m.id" :disabled="m.enabled === false">
+                {{ m.id }}{{ m.label ? ' · ' + m.label : '' }}{{ m.enabled === false ? ' (disabled)' : '' }}
+              </option>
+            </select>
+            <small>Chats use this model for pictures. Assistants inherit it unless they have their own setting. Set output options in Connections &amp; models.</small>
+          </div>
+        </div>
+      </section>
       <section class="set-group">
-        <header><h3>Generation</h3></header>
+        <header><h3>Chat responses</h3><p>These settings apply to chat models unless a model overrides them.</p></header>
         <div class="set-grid">
           <div><label for="temperature">Temperature</label><input id="temperature" v-model="draft.form.temperature" type="number" step="0.1" min="0" max="2" placeholder="Provider default" :disabled="locked('temperature')"><small>0 to 2. Blank leaves it to the provider.</small></div>
           <div><label for="maxTokens">Max output tokens</label><input id="maxTokens" v-model="draft.form.maxTokens" type="number" min="1" placeholder="No limit" :disabled="locked('maxTokens')"><small>Per model request. Blank: no limit.</small></div>

@@ -5,6 +5,7 @@
  * /api/config, turned back into a config patch on save. Keys are write-only:
  * a blank key field means "keep it".
  */
+import type { ImageModel } from '../../../../shared/image_models.ts';
 import type { AssistantWorkspaceDefaults } from '../../../../shared/assistant.ts';
 import { newId } from '../../core/id.ts';
 import * as SETTING from '../../../../shared/settings.ts';
@@ -60,6 +61,7 @@ export type Form = Record<string, string>;
 
 export type Draft = {
   form: Form,
+  imageGeneration: import('../../../../shared/image_models.ts').ImageGenerationConfig,
   assistantDefaults: AssistantWorkspaceDefaults,
   connectors: ConnectorDraft[],
   models: ModelDraft[],
@@ -67,6 +69,25 @@ export type Draft = {
   defaultEndpoint: boolean,
   defaultKey: { set: boolean, hint: string }
 };
+
+// Resolve the old default before removing it. A provider ID may be shared
+// by entries on different connections, and an internal ID takes precedence.
+export function removeModel(d: Draft, entry: ModelDraft | ImageModel) {
+  if ('overrides' in entry) {
+    const id = d.form.model.trim();
+    const enabled = d.models.filter(m => m.enabled && m.id.trim());
+    const current = enabled.find(m => m.id.trim() === id)
+      ?? enabled.find(m => m.model && m.model.trim() === id) ?? enabled[0];
+    d.models = d.models.filter(m => m !== entry);
+    if (current === entry) d.form.model = enabled.find(m => m !== entry)?.id.trim() ?? '';
+  } else {
+    const g = d.imageGeneration;
+    g.models = g.models?.filter(m => m !== entry);
+    if (g.defaultModel && g.defaultModel === entry.id) {
+      g.defaultModel = g.models?.find(m => m.enabled !== false && m.id.trim())?.id ?? '';
+    }
+  }
+}
 
 const str = (v: unknown, fallback = '') => (v == null ? fallback : String(v));
 
@@ -135,6 +156,7 @@ export function fromConfig(cfg: ConfigReply): Draft {
   };
   return {
     form,
+    imageGeneration: JSON.parse(JSON.stringify(cfg.imageGeneration ?? {})),
     assistantDefaults: { ...cfg.assistantDefaults },
     connectors: (cfg.connectors || []).map(connectorDraft),
     models: (cfg.models || []).map(modelDraft),
@@ -148,6 +170,10 @@ const text = (v: unknown) => (v == null ? '' : String(v));
 const num = (v: unknown) => (text(v).trim() === '' ? null : Number(v));
 
 function readConnector(c: ConnectorDraft) {
+  if (!c.id.trim()) throw new Error('Enter a connection ID in Models.');
+  try {
+    if (!/^https?:$/.test(new URL(c.baseUrl).protocol)) throw new Error();
+  } catch { throw new Error('Enter an API base URL starting with http:// or https:// for ' + c.id + '.'); }
   return {
     id: c.id.trim(),
     ...(c.label.trim() ? { label: c.label.trim() } : {}),
@@ -183,6 +209,7 @@ function readThinking(t: ModelDraft['thinking']) {
 
 function readModel(m: ModelDraft) {
   const name = m.id.trim();
+  if (!name) throw new Error('Enter an internal model ID in Models.');
   const out: ConfigPatch = {
     id: name,
     ...(m.label.trim() ? { label: m.label.trim() } : {}),
@@ -258,6 +285,7 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
       reasoningReplay: f.reasoningReplay,
       extraBody: (f.extraBody || '').trim() ? JSON.parse(f.extraBody || "{}") : {},
       // Tiny assistant (panels/tiny): the workspace's, so an admin's like the catalog.
+      imageGeneration: d.imageGeneration,
       assistantDefaults: d.assistantDefaults,
       assistantEnabled: f.assistantEnabled === 'true',
       assistantModel: (f.assistantModel || '').trim(),
@@ -273,16 +301,6 @@ export function buildPatch(d: Draft, { admin, lockedKeys }: { admin: boolean, lo
   }
   for (const k of lockedKeys) delete patch[k];
   return patch;
-}
-
-/** What a model's connection select offers: the connectors, the default endpoint when it serves, and its own value. */
-export function connectorChoices(d: Draft, current: string): { value: string, label: string }[] {
-  const ids = d.connectors.map((c) => c.id.trim()).filter(Boolean);
-  const keepDefault = d.defaultEndpoint || (current === '' && !ids.length);
-  return [
-    ...(keepDefault ? [{ value: '', label: 'Default connection' }] : []),
-    ...[...new Set([...ids, ...(current && !ids.includes(current) ? [current] : [])])].map((id) => ({ value: id, label: id }))
-  ];
 }
 
 /**

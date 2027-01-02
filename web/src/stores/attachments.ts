@@ -13,6 +13,7 @@ import { newId } from '../core/id.ts';
 import { blobToBase64, prepareImage, type PreparedImage } from '../core/image_prep.ts';
 import { FEATURE } from '../../../shared/features.ts';
 import { MAX_IMAGE_BYTES, megabytes } from '../../../shared/images.ts';
+import { useChatTools } from './tools.ts';
 import { useSession } from './session.ts';
 import type { Doc, Img } from '../model/turn_model.ts';
 
@@ -25,6 +26,7 @@ export type Staged = {
   /** A document uploaded in an earlier chat, copied into this one on send. */
   existing?: Doc,
   isImage?: boolean,
+  referenceOnly?: boolean,
   normalized?: { mime: string, data: string } | null,
   error?: string | null,
   ready?: Promise<void>
@@ -127,18 +129,19 @@ export const useAttachments = defineStore('attachments', () => {
    * bytes that will be sent, never a HEIC/AVIF the browser cannot render.
    * Returns an error to show, if the file cannot go.
    */
-  function stage(file: File, l: Lane = 'compose'): string | null {
+  function stage(file: File, l: Lane = 'compose', referenceOnly = false): string | null {
     const session = useSession();
     const image = isImageFile(file);
     // Dropped and pasted files arrive here too, not only through the + menu.
     if (!session.can(image ? FEATURE.IMAGES : FEATURE.ATTACHMENTS)) {
       return `attach "${file.name}": ${image ? 'images are' : 'attachments are'} turned off for your account`;
     }
-    if (image && !session.modelAcceptsImages) return `attach "${file.name}": the current model does not take images`;
+    if (image && !session.modelAcceptsImages && !useChatTools().imageEditor) return `attach "${file.name}": the current model does not take images`;
     const entry = reactive<Staged>({ key: newId(), file });
     let problem: string | null = null;
     if (image) {
       entry.isImage = true;
+      entry.referenceOnly = referenceOnly || !session.modelAcceptsImages;
       entry.ready = (async () => {
         try { entry.normalized = await readyImage(file); } catch (err) { entry.error = err.message; }
       })();
@@ -202,7 +205,7 @@ export const useAttachments = defineStore('attachments', () => {
         if (entry.isImage) {
           await entry.ready;
           if (!entry.normalized) throw new Error(entry.error || 'could not process that image');
-          images.push({ filename: file.name, mime: entry.normalized.mime, dataBase64: entry.normalized.data });
+          images.push({ ...(entry.referenceOnly && { referenceOnly: true }), filename: file.name, mime: entry.normalized.mime, dataBase64: entry.normalized.data });
           continue;
         }
         const dataBase64 = await blobToBase64(file);
@@ -225,7 +228,7 @@ export const useAttachments = defineStore('attachments', () => {
     // A file the chat already had comes back as its existing document.
     if (active.value === state) {
       chatDocuments.value.push(...docs.filter((d) => !chatDocuments.value.some((x) => x.id === d.id)));
-      chatImages.value.push(...images.map((i) => ({ filename: i.filename, mime: i.mime, data: i.dataBase64 })));
+      chatImages.value.push(...images.map((i) => ({ filename: i.filename, referenceOnly: i.referenceOnly, mime: i.mime, data: i.dataBase64 })));
     }
     return { docs, images, failed };
   }

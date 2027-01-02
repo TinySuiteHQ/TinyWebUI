@@ -4,6 +4,7 @@
  * whether it reports progress as it works, and how long chats are trimmed. Ordered by how often each is changed: the
  * history limits first, the per-result character limits after.
  */
+import { IMAGE_APPROVALS } from '../../../../shared/image_models.ts';
 import { computed } from 'vue';
 import { useChat } from '../../stores/chat.ts';
 import { useSession } from '../../stores/session.ts';
@@ -13,6 +14,9 @@ import { useSettingsDraft } from './draft_store.ts';
 import SettingsHead from './SettingsHead.vue';
 import SaveBar from './SaveBar.vue';
 
+const approvals: Record<typeof IMAGE_APPROVALS[number], string> = {
+  all: 'Every request', edits: 'Edits only', auto: 'Allow automatically'
+};
 const store = useSettingsDraft();
 const draft = computed(() => store.draft);
 const { locked } = store;
@@ -49,6 +53,22 @@ const { isOpen } = usePanel(PANEL.CHAT, {
           <div><label for="progressUpdates">Progress updates</label>
             <select id="progressUpdates" v-model="draft.form.progressUpdates" :disabled="locked('progressUpdates')"><option value="false">In the activity details</option><option value="true">In the conversation</option></select>
 </div>
+          <div v-if="store.admin && draft.imageGeneration.models?.length">
+            <label for="imageApproval">Image tool approval</label>
+            <select id="imageApproval" :value="draft.imageGeneration.approval ?? 'edits'" :disabled="locked('imageGeneration')"
+                    @change="draft.imageGeneration.approval = IMAGE_APPROVALS.find(v => v === ($event.target as HTMLSelectElement).value)">
+              <option v-for="v in IMAGE_APPROVALS" :key="v" :value="v">{{ approvals[v] }}</option>
+            </select>
+            <small>Ask before using image models across the workspace. Edits send source images to the provider. Requests may cost money.</small>
+          </div>
+          <div v-if="store.admin && draft.imageGeneration.models?.length">
+            <label for="imageShowResults">Show results to the chat model</label>
+            <select id="imageShowResults" :value="String(draft.imageGeneration.showResults === true)" :disabled="locked('imageGeneration')"
+                    @change="draft.imageGeneration.showResults = ($event.target as HTMLSelectElement).value === 'true'">
+              <option value="false">No</option><option value="true">Yes, if it takes images</option>
+            </select>
+            <small>Lets it check each picture it makes. Adds image tokens and sends the picture to the chat model's provider. Edits of Editing only images stay hidden.</small>
+          </div>
           <div v-if="store.admin"><label for="autoTitle">New chat titles</label>
             <select id="autoTitle" v-model="draft.form.autoTitle" :disabled="locked('autoTitle')"><option value="true">Written by the chat's model</option><option value="false">The first message</option></select>
             <small>A model-written title costs one short extra request per new chat.</small></div>

@@ -3,7 +3,7 @@
  * Create or edit an automation, inline: a name, where results go, a schedule
  * (a preset, with raw cron as the escape hatch) and the instructions.
  */
-import { useConfirmation } from '../../stores/confirmation.ts';
+import ConfirmButton from '../../ui/ConfirmButton.vue';
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api } from '../../core/api.ts';
 import { useChats } from '../../stores/chats.ts';
@@ -84,7 +84,7 @@ async function submit() {
 }
 
 async function remove() {
-  if (!props.existing || !await useConfirmation().ask({ title: 'Delete ' + props.existing.name + '?', detail: "This can't be undone.", label: 'Delete automation' })) return;
+  if (!props.existing) return;
   try { await api.del<void>(`/api/automations/${encodeURIComponent(props.existing.id)}`); } catch (err) { error.value = err.message; return; }
   emit('done');
 }
@@ -132,7 +132,7 @@ onMounted(() => { nextTick(autosize); if (!props.existing) nameEl.value?.focus()
       <textarea ref="promptEl" v-model="prompt" required maxlength="12000" placeholder="What should the assistant do each time this runs?" /></label>
     <div v-if="error" class="automation-error" role="alert">{{ error }}</div>
     <div class="automation-actions">
-      <button v-if="existing" type="button" class="danger" @click="remove">Delete</button>
+      <ConfirmButton v-if="existing" class="danger" label="Delete" @confirm="remove" />
       <label class="automation-enabled-row"><input v-model="enabled" type="checkbox"> Enabled</label>
       <span class="grow" />
       <button type="button" @click="emit('cancel')">Cancel</button>

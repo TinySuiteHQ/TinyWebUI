@@ -10,6 +10,7 @@ import { buildPatch, fromConfig } from '../web/src/panels/settings/draft.ts';
 import { trustedServer } from './trusted-helpers.js';
 
 const defaults = {
+  imageModel: null,
   modelSettings: { temperature: 0.3, maxTokens: 512, thinking: 'high' },
   tools: ['create_file'], approval: 'ask-all', memory: 'none',
   checkIn: { time: '14:20', prompt: 'Review drafts' }

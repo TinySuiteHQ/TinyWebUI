@@ -6,9 +6,11 @@
  */
 import { computed, ref, useId } from 'vue';
 import { useConfig } from '../../stores/config.ts';
+import ModelSource from './ModelSource.vue';
+import ConfirmButton from '../../ui/ConfirmButton.vue';
 import MultiPick from '../../ui/MultiPick.vue';
 import { serverOption } from '../../chat/server_option.ts';
-import { LEVELS, OVERRIDES, SECTIONS, SENDS, connectorChoices, ownWord, pickedLevels, sendsWords, type Draft, type ModelDraft, type OverrideSpec } from '../settings/draft.ts';
+import { LEVELS, OVERRIDES, SECTIONS, SENDS, ownWord, pickedLevels, sendsWords, type Draft, type ModelDraft, type OverrideSpec } from '../settings/draft.ts';
 
 const props = defineProps<{ draft: Draft, model: ModelDraft, locked: boolean }>();
 const emit = defineEmits<{ remove: [] }>();
@@ -25,8 +27,6 @@ function renamed() {
   lastId = next;
 }
 const isDefault = computed(() => Boolean(props.model.id.trim()) && props.draft.form.model?.trim() === props.model.id.trim());
-const choices = computed(() => connectorChoices(props.draft, props.model.connector));
-
 /** What a blank override falls back to, read off the global value as it stands in the draft. */
 function inherit(spec: OverrideSpec) {
   const v = (props.draft.form[spec.key] || '').trim();
@@ -82,43 +82,34 @@ function togglePick(v: string, on: boolean) {
 <template>
   <div>
     <section class="set-group">
-      <header><h3>Model</h3><p>Who people see and where it is served from.</p></header>
+      <header><h3>Chat model</h3><p>Give this model an ID in TinyWebUI, then choose where to send requests.</p></header>
       <div class="set-grid">
         <div>
-          <label :for="fid('id')">Id</label>
-          <input :id="fid('id')" v-model="model.id" placeholder="fast" spellcheck="false" :disabled="locked" @input="renamed">
-          <small>Stable handle: roles and preferences name this.</small>
+          <label :for="fid('id')">Model ID</label>
+          <input :id="fid('id')" v-model.trim="model.id" required placeholder="fast" spellcheck="false" :disabled="locked" @input="renamed">
+          <small>Required. Roles and saved preferences refer to this ID. Keep it stable.</small>
         </div>
         <div>
-          <label :for="fid('label')">Label</label>
-          <input :id="fid('label')" v-model="model.label" placeholder="Quick" spellcheck="false" :disabled="locked">
-          <small>What people see in the model menu.</small>
+          <label :for="fid('label')">Display name</label>
+          <input :id="fid('label')" v-model="model.label" :placeholder="model.id || 'Optional'" :disabled="locked">
+          <small>Optional. Show this name instead of the model ID in the menu.</small>
         </div>
         <div>
-          <label :for="fid('desc')">Description</label>
-          <input :id="fid('desc')" v-model="model.description" placeholder="Everyday questions" spellcheck="false" :disabled="locked">
-          <small>A line under its name in the model menu.</small>
+          <label :for="fid('desc')">Menu description</label>
+          <input :id="fid('desc')" v-model="model.description" placeholder="Everyday questions" :disabled="locked">
+          <small>Optional. A short note under the name to help people choose.</small>
         </div>
-        <div>
-          <label :for="fid('provider')">Provider model id</label>
-          <input :id="fid('provider')" v-model="model.model" placeholder="vendor/model-id" spellcheck="false" :disabled="locked">
-          <small>What the API calls it. Blank: the id above.</small>
-        </div>
-        <div>
-          <label :for="fid('conn')">Connection</label>
-          <select :id="fid('conn')" v-model="model.connector" :disabled="locked"><option v-for="c in choices" :key="c.value" :value="c.value">{{ c.label }}</option></select>
-          <small>Where its requests go.</small>
-        </div>
+        <ModelSource :model="model" :draft="draft" :index="uid" :locked="locked" @select="model.model = $event" />
         <div>
           <label :for="fid('window')">Context window (tokens)</label>
           <input :id="fid('window')" v-model="model.contextWindow" inputmode="numeric" placeholder="From the endpoint" spellcheck="false" :disabled="locked">
-          <small>How much one request may hold, for the composer's context meter. Blank: what the endpoint reports, where it does.</small>
+          <small>Leave blank to use the limit reported by the provider.</small>
         </div>
       </div>
     </section>
 
     <section class="set-group">
-      <header><h3>Availability</h3><p>Whether people can pick it, and what it is sent.</p></header>
+      <header><h3>Availability</h3><p>Control whether this model appears in chats and what it can use.</p></header>
       <div class="set-grid">
         <div>
           <label :for="fid('enabled')">Enabled</label>
@@ -129,18 +120,18 @@ function togglePick(v: string, on: boolean) {
           <small>People can pick it from the model menu.</small>
         </div>
         <div>
-          <label :for="isDefault ? undefined : fid('default')">Default model</label>
+          <label :for="isDefault ? undefined : fid('default')">Default chat model</label>
           <span v-if="isDefault" class="chip chip-default set-chip">The default</span>
           <button v-else :id="fid('default')" type="button" class="set-inline-btn" :disabled="locked" @click="draft.form.model = model.id.trim()">Make default</button>
           <small>What a new chat starts with, unless a role or the person picks another.</small>
         </div>
         <div>
-          <label :for="fid('images')">Images</label>
+          <label :for="fid('images')">Image input</label>
           <span class="set-switch">
             <input :id="fid('images')" v-model="model.images" type="checkbox" role="switch" :disabled="locked">
             <span class="switch-track" />
           </span>
-          <small>People can send it pictures. Off only for models that cannot see.</small>
+          <small>Let people send pictures to this chat model. Image creation uses a separate image model.</small>
         </div>
         <div>
           <label :for="fid('tools')">Tools</label>
@@ -148,7 +139,7 @@ function togglePick(v: string, on: boolean) {
             <input :id="fid('tools')" v-model="model.tools" type="checkbox" role="switch" :disabled="locked">
             <span class="switch-track" />
           </span>
-          <small>It can call built-in tools and MCP servers. Off only for models that break on tool calls.</small>
+          <small>Allow the model to call built-in tools and MCP servers.</small>
         </div>
       </div>
     </section>
@@ -243,6 +234,6 @@ function togglePick(v: string, on: boolean) {
         </div>
       </section>
     </template>
-    <div class="set-foot"><button type="button" class="danger" :disabled="locked" @click="emit('remove')">Remove model</button></div>
+    <div class="set-foot"><ConfirmButton class="danger" label="Remove model" verb="remove" :disabled="locked" @confirm="emit('remove')" /></div>
   </div>
 </template>

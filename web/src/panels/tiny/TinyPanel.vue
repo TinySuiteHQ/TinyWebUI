@@ -13,6 +13,8 @@ import { computed, ref, watch } from 'vue';
 import type { AssistantModelView, AssistantToolsReply } from '../../../../shared/api.ts';
 import { COMMON_MODEL_KEYS, THINKING_CHOICES } from '../../../../shared/settings.ts';
 import { pickedLevels } from '../settings/draft.ts';
+import { imageCatalog, imageChoices } from '../../../../shared/image_models.ts';
+import ImageModelChoice from '../../chat/assistant/ImageModelChoice.vue';
 import AssistantModel from '../../chat/assistant/AssistantModel.vue';
 import AssistantTools from '../../chat/assistant/AssistantTools.vue';
 import { APPROVAL_WORDS, MEMORY_WORDS, REPLIES } from '../../chat/assistant/assistant_options.ts';
@@ -138,7 +140,7 @@ const { isOpen } = usePanel(PANEL.TINY, {
         <section class="set-group">
           <header><h3>Assistant defaults</h3><p>Each assistant can override these settings. Role and model restrictions still apply.</p></header>
           <div class="set-grid">
-            <div><label for="defaultAssistantModel">Default model</label>
+            <div><label for="defaultAssistantModel">Default chat model</label>
               <select id="defaultAssistantModel" v-model="draft.form.assistantModel" :disabled="locked('assistantModel')">
                 <option value="">The person's own pick</option>
                 <option v-for="m in models" :key="m.id" :value="m.id">{{ m.label }}</option>
@@ -146,6 +148,8 @@ const { isOpen } = usePanel(PANEL.TINY, {
               <small>Used when the assistant has no model of its own.</small></div>
           </div>
           <fieldset class="assistant-defaults" :disabled="locked('assistantDefaults')">
+            <div class="set-grid"><ImageModelChoice workspace id="assistantDefaultImage" v-model="defaults.imageModel"
+              :choices="imageChoices(draft.imageGeneration)" :inherited="imageCatalog(draft.imageGeneration).defaultModel" /></div>
             <AssistantModel v-model:model="draft.form.assistantModel" v-model:settings="settings" :catalog="catalog" workspace />
             <AssistantTools v-model:all="allTools" v-model:picked="picked" :tools="tools ?? { servers: [], builtins: [] }" :loaded="!!tools" workspace />
             <details class="assistant-section">

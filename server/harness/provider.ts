@@ -271,7 +271,7 @@ const OPTIONAL = [
 ];
 
 /** What the picture tail says it is. A constant, like every byte the model is sent twice. */
-export const PICTURE_TAIL_TEXT = 'The page as it looks now, from the last tool call. Not a message from the user.';
+export const PICTURE_TAIL_TEXT = 'What the last tool calls showed: a page as it looks now, or a picture just made. Not a message from the user.';
 
 /**
  * The newest pictures tools made this run, as one message after all the rest,
@@ -296,9 +296,11 @@ function pictureTail(cfg: ProviderConfig, pictures: RequestPlan['pictures'], dis
 }
 
 /** Builds one request body, leaving out whatever this endpoint has refused. */
-export function buildBody(cfg: ProviderConfig, { turn, tools, lastCall, epochIndex, chatId, relax, pictures }: RequestPlan,
+export function buildBody(cfg: ProviderConfig, { turn, tools, lastCall, epochIndex, chatId, relax, pictures, sourceNote }: RequestPlan,
   disabled: Set<string>): RequestBody {
   const messages = buildMessages(disabled.has('cache') ? { ...cfg, cache: false } : cfg, turn, epochIndex);
+  // Changing edit sources belong after the cache breakpoints, like tool pictures.
+  if (sourceNote && !lastCall) messages.push({ role: 'user', content: sourceNote });
   const tail = pictureTail(cfg, pictures, disabled);
   if (tail) messages.push(tail);
   const body: RequestBody = {

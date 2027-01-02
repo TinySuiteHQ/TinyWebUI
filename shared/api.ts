@@ -266,6 +266,7 @@ export interface ConnectorView {
 
 /** One assistant as the sidebar lists it, with this person's thread's state. */
 export interface AssistantListing {
+  imageModel?: string | null;
   id: string;
   name: string;
   description?: string;
@@ -312,6 +313,8 @@ export interface AssistantModelView extends ModelChoice {
   toolApproval?: ToolApproval;
 }
 export interface AssistantDefaultsReply {
+  imageModels: import('./image_models.ts').ImageChoice[];
+  defaultImageModel?: string;
   catalog: AssistantModelView[];
   inherited: AssistantModelView | null;
   defaults: AssistantWorkspaceDefaults;
@@ -369,6 +372,7 @@ export interface ConfigReply {
   progressUpdates?: boolean;
   assistantEnabled?: boolean;
   assistantDefaults?: AssistantWorkspaceDefaults;
+  imageGeneration?: import('./image_models.ts').ImageGenerationConfig;
   assistantModel?: string;
   assistantPrompt?: string;
   assistantReplyPass?: boolean;
@@ -672,8 +676,11 @@ export interface UsageStatistics {
 export const USAGE_GROUPS = ['conversation', 'assistant', 'activity', 'model', 'provider', 'request', 'date'] as const;
 export type UsageGroup = (typeof USAGE_GROUPS)[number];
 export type UsageActivity = 'chat' | 'assistant';
-export type UsageRequest = 'reply' | 'title' | 'checkpoint';
+export type UsageRequest = 'reply' | 'title' | 'checkpoint' | 'generate_image' | 'edit_image';
 export interface UsageAmount {
+  unsplit?: number;
+  imageInput?: number;
+  imageOutput?: number;
   requests: number;
   priced: number;
   input: number;
@@ -681,10 +688,11 @@ export interface UsageAmount {
   cached: number;
   cost: number | null;
 }
-export interface UsageBreakdown extends UsageAmount { key: string; label: string }
+export interface UsageBreakdown extends UsageAmount { key: string; label: string; activity?: UsageActivity }
 export interface UsageReport {
   total: UsageAmount;
   background: UsageAmount;
+  images?: UsageAmount & { failed: number; canceled: number; reported: number; hasInput: boolean; hasOutput: boolean };
   timeline: UsageBreakdown[];
   breakdown: UsageBreakdown[];
   breakdownCount: number;
@@ -763,7 +771,7 @@ export interface ImportReply {
 }
 
 export interface ChatDocument { id: string; filename: string; char_len: number }
-export interface ChatImage { filename?: string; mime: string; data?: string; dataBase64?: string; messageId?: number; index?: number }
+export interface ChatImage { referenceOnly?: boolean; filename?: string; mime: string; data?: string; dataBase64?: string; messageId?: number; index?: number }
 export interface ChatQueueItem { id: string; kind: string; content: string }
 export interface ChatTask { id?: string; title: string; status: string }
 export interface ChatOrigin { type: string; name?: string; trigger?: string; cron?: string; timezone?: string; prompt?: string }
@@ -784,6 +792,7 @@ export interface StoredChatMessage {
 export interface ChatHistoryPage { start: number; end: number; hasEarlier: boolean; hasLater: boolean }
 /** GET /api/chat/tools (a new chat) and GET, PATCH /api/chats/:id/tools: what it could use, and what it leaves out. */
 export interface ChatToolsReply {
+  imageEditor?: { label: string; maxReferences: number };
   builtins: { name: string; description: string }[];
   /** Only the servers its model, the person's role and its assistant allow. */
   servers: { name: string; connected: boolean; tools: { name: string; description: string }[] }[];
@@ -833,7 +842,13 @@ export interface ThemesReply {
 }
 export interface ModelChoice { id: string; name: string | null; thinking?: MeReply['thinking'] }
 export interface ModelsReply { models: ModelChoice[]; supported: boolean; catalog?: boolean; restricted?: boolean; error?: string }
-export interface ConnectorTestReply { ok: boolean; error?: string; status?: number; models?: number | null }
+/** A model as its provider lists it; `image` holds only the settings the provider states. */
+export interface ProviderModel {
+  id: string;
+  name: string | null;
+  image?: Partial<Pick<import('./image_models.ts').ImageModel, 'api' | 'generate' | 'maxReferences'>>;
+}
+export interface ConnectorTestReply { ok: boolean; error?: string; status?: number; models?: number | null; providerModels?: ProviderModel[] }
 
 export interface ChatOutlineReply { questions: { seq: number; text: string | null }[] }
 export interface ChatArtifactsReply { images: ChatImage[]; outputs: OutputSummary[] }

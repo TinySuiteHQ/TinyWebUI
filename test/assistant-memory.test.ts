@@ -175,4 +175,15 @@ test('on the server: none is offered no memory tools; its own is viewed, changed
   stores.set(personaPrincipal(who, keeper), [['k1', 'kept']]);
   assert.equal((await ann('DELETE', `/api/assistants/${keeper}`)).status, 200);
   assert.equal(stores.get(personaPrincipal(who, keeper))!.length, 1);
+
+  // ?thread=delete takes the caller's own conversation with it, never another person's.
+  const team = (await ann('POST', '/api/assistants', { def: { name: 'Team' }, shared: true })).data.id as string;
+  const threadOf = async (who: typeof ann) => (await who('POST', `/api/assistants/${team}/thread`, {})).data.chatId as string;
+  const [anns, bobs] = [await threadOf(ann), await threadOf(bob)];
+  assert.equal((await bob('DELETE', `/api/assistants/${team}?thread=delete`)).status, 403);
+  assert.equal((await bob('GET', `/api/chats/${bobs}`)).status, 200, 'refused, so nothing went');
+  assert.equal((await ann('DELETE', `/api/assistants/${team}?thread=delete`)).status, 200);
+  assert.equal((await ann('GET', `/api/chats/${anns}`)).status, 404);
+  const left = await bob('GET', `/api/chats/${bobs}`);
+  assert.deepEqual([left.status, left.data.kind ?? null], [200, null], 'his is an ordinary chat');
 });

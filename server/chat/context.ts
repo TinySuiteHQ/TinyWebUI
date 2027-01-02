@@ -45,8 +45,8 @@ export function contextParts(buckets: Bucket[], scale = 1): ContextPart[] {
  * the model's prompt, the person's instructions and an assistant's tools all
  * count. A chat not started yet (null) is its system prompt and tools alone.
  */
-export function previewContext({ cfg, chatId, store, tools, mcpServers = null, hub, entryId }:
-  { cfg: Config; chatId: string | null; store: Store; tools: ToolDef[]; mcpServers?: string[] | null; hub: McpHub | null; entryId: string | null }) {
+export function previewContext({ cfg, chatId, store, tools, sourceNote, mcpServers = null, hub, entryId }:
+  { cfg: Config; chatId: string | null; store: Store; tools: ToolDef[]; sourceNote?: string; mcpServers?: string[] | null; hub: McpHub | null; entryId: string | null }) {
   const chat = chatId ? store.chats.byId(chatId) : null;
   // As runChat reads it for an ordinary turn: a checkpoint written under an
   // automation's boundary summarises what this chat's turns do not see.
@@ -55,7 +55,7 @@ export function previewContext({ cfg, chatId, store, tools, mcpServers = null, h
   const rows = chat ? loadWindow(store, chat.id, chat.window_seq, Boolean(summary)) : [];
   const scale = calibration(rows, cfg.model, entryId);
   const { input, overhead, reply } = measureContext({
-    cfg, tools, mcpServers, hub, summary, rows, boundary: chat?.boundary_seq ?? -1, scale: scale ?? 1, chatId: chatId ?? undefined
+    cfg, tools, sourceNote, mcpServers, hub, summary, rows, boundary: chat?.boundary_seq ?? -1, scale: scale ?? 1, chatId: chatId ?? undefined
   });
   return { parts: contextParts(input.buckets, scale ?? 1), calibrated: scale != null, overhead, reply,
     estimated: Math.ceil(input.estimatedTotal * (scale ?? 1)) };

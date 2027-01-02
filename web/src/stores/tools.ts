@@ -8,6 +8,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref, watch } from 'vue';
 import { api } from '../core/api.ts';
+import { EDIT_IMAGE } from '../../../shared/image_models.ts';
 import { FEATURE } from '../../../shared/features.ts';
 import { hasToolPrefs, leavesOut, noToolPrefs, type ToolPrefs } from '../../../shared/tool_prefs.ts';
 import { useConfig } from './config.ts';
@@ -18,6 +19,8 @@ const SAVE_LIMIT_MS = 10_000;
 
 export const useChatTools = defineStore('chatTools', () => {
   const report = ref<ChatToolsReply | null>(null);
+  const editing = ref<ChatToolsReply['imageEditor']>();
+  const imageEditor = computed(() => isToolOn(EDIT_IMAGE) ? (report.value?.imageEditor ?? editing.value) : undefined);
   const prefs = ref<ToolPrefs>(noToolPrefs());
   const loadError = ref('');
   const saveError = ref('');
@@ -43,9 +46,14 @@ export const useChatTools = defineStore('chatTools', () => {
   const why = (err: Error) => (err.name === 'TimeoutError' ? 'the server did not answer' : err.message);
 
   async function load() {
-    if (!allowed()) return;
+    if (!allowed() && !useSession().can(FEATURE.IMAGE_EDIT)) return;
     const n = ++asked, before = landed, id = chatId, local = unsent;
     try {
+      if (!allowed()) {
+        const response = await api.get<Pick<ChatToolsReply,'imageEditor'>>('/api/chat/image-editor' + (id && !local ? '?id=' + encodeURIComponent(id) : ''),limit());
+        if (n === asked) editing.value = response.imageEditor;
+        return;
+      }
       const out = await api.get<ChatToolsReply>(id && !local ? path(id) : '/api/chat/tools', limit());
       if (n !== asked) return;
       report.value = out;
@@ -66,6 +74,7 @@ export const useChatTools = defineStore('chatTools', () => {
     chatId = id;
     unsent = !id;
     report.value = null;
+    editing.value = undefined;
     loadError.value = saveError.value = '';
     const waiting = id ? unsaved.get(id) : undefined;
     prefs.value = waiting ?? noToolPrefs();
@@ -143,10 +152,10 @@ export const useChatTools = defineStore('chatTools', () => {
   const changed = computed(() => hasToolPrefs(prefs.value));
 
   function init() {
-    if (!allowed()) return;
+    if (!allowed() && !useSession().can(FEATURE.IMAGE_EDIT)) return;
     // The model decides what is available, and so does whoever runs the servers.
     watch([() => useSession().me.model, () => useConfig().tools], () => { void load(); });
   }
 
-  return { report, prefs, error, applied, on, total, changed, isServerOn, isToolOn, countOn, setServer, setTool, reset, open, load, forSend, sent, init };
+  return { imageEditor, report, prefs, error, applied, on, total, changed, isServerOn, isToolOn, countOn, setServer, setTool, reset, open, load, forSend, sent, init };
 });

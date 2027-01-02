@@ -49,6 +49,8 @@ function drawn(m: Model) {
 
 const usage = { prompt_tokens: 10, completion_tokens: 5 };
 
+const imageReceipt = { imageRequest: 'generate_image', input_tokens: 40, output_tokens: 900 };
+
 const CASES: { name: string, events: StreamEvent[], messages: StoredMessage[] }[] = [
   {
     name: 'a plain answer',
@@ -150,6 +152,23 @@ const CASES: { name: string, events: StreamEvent[], messages: StoredMessage[] }[
       { role: 'tool', tool_call_id: 'c1', content: 'r' },
       { role: 'user', content: 'also this', seq: 4 },
       { role: 'assistant', content: 'Both.' }
+    ]
+  },
+  {
+    name: 'image usage survives replay without changing the model reply',
+    events: [
+      { type: EVENT.USER, content: 'draw', seq: 1 },
+      { type: EVENT.TOOL_CALL, id: 'draw', name: 'generate_image', args: {} },
+      { type: EVENT.USAGE, usage },
+      { type: EVENT.TOOL_RESULT, id: 'draw', result: 'ok' },
+      { type: EVENT.USAGE, usage: imageReceipt },
+      { type: EVENT.TEXT, delta: 'Done' }, { type: EVENT.USAGE, usage }
+    ],
+    messages: [
+      { role: 'user', content: 'draw', seq: 1 },
+      { role: 'assistant', content: '', tool_calls: [{ id: 'draw', function: { name: 'generate_image', arguments: '{}' } }], usage },
+      { role: 'tool', tool_call_id: 'draw', content: 'ok', usage: imageReceipt },
+      { role: 'assistant', content: 'Done', usage }
     ]
   }
 ];

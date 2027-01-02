@@ -19,6 +19,7 @@ import PersonRow from './PersonRow.vue';
 import RoleEditor from './RoleEditor.vue';
 import IntegrationView from '../../chat/IntegrationView.vue';
 import Markdown from '../../chat/Markdown.vue';
+import ConfirmButton from '../../ui/ConfirmButton.vue';
 import Icon from '../../ui/Icon.vue';
 
 import type {
@@ -359,7 +360,7 @@ onBeforeUnmount(stopPoll);
               <div v-if="invites.length" class="adm-sub">Open invitations</div>
               <div v-for="inv in invites" :key="inv.id" class="adm-invite-item">
                 <div class="adm-who"><strong>{{ inv.email || 'Anyone with the link' }}</strong><span class="adm-meta">expires {{ when(inv.expiresAt) }}</span></div>
-                <button type="button" class="adm-small" @click="revoke(inv.id)">Revoke</button>
+                <ConfirmButton class="adm-small" label="Revoke" verb="revoke" @confirm="revoke(inv.id)" />
               </div>
             </div>
           </form>

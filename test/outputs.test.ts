@@ -52,6 +52,7 @@ test('create_file refuses what it cannot make', () => {
   const { store, chatId } = chatStore();
   assert.match(callCreateFile({ filename: 'deck.pptx', content: 'x' }, { store, chatId }), /^Error: "\.pptx" files are not supported/);
   assert.match(callCreateFile({ filename: '.md', content: 'x' }, { store, chatId }), /^Error: filename is required/);
+  assert.match(callCreateFile({ filename: ['a.md'], content: 'x' }, { store, chatId }), /^Error: filename is required/);
   assert.match(callCreateFile({ filename: 'a.md' }, { store, chatId }), /^Error: content is required/);
   assert.match(callCreateFile({ filename: 'a.txt', content: 'x'.repeat(MAX_FILE_CHARS + 1) }, { store, chatId }), /^Error: content is longer/);
   assert.equal(store.outputs.library(null).length, 0);
@@ -227,7 +228,7 @@ test('imageGeneration is validated', () => {
   const base = { ...DEFAULTS, connectors: [{ id: 'img', baseUrl: 'http://x' }] };
   const problems = (g: unknown) => configProblems({ ...base, imageGeneration: g }).filter((m) => m.includes('imageGeneration'));
   assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, model: 'm', connector: 'img' }), []);
-  assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, api: 'magic' }), ['imageGeneration.api must be one of images, chat']);
+  assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, api: 'magic' }), ['imageGeneration.api must be one of images, chat, references']);
   assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, connector: 'nope' }), ['imageGeneration.connector "nope" is not one of the connectors']);
   assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, size: 'big' }), ['imageGeneration.size must look like 1024x1024']);
   assert.deepEqual(problems({ ...DEFAULTS.imageGeneration, colour: 'red' }), ['unknown setting "imageGeneration.colour"']);

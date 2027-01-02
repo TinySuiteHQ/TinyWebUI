@@ -11,6 +11,8 @@ import { computed, ref, watch } from 'vue';
 import { api } from '../core/api.ts';
 import type { AssistantsReply, AssistantListing, AssistantDetailReply, AssistantMemoryReply, AssistantToolsReply } from '../../../shared/api.ts';
 import { ASSISTANT_NAME, type AssistantDef } from '../../../shared/assistant.ts';
+import { useChatTools } from './tools.ts';
+import { useSession } from './session.ts';
 import { useChat } from './chat.ts';
 
 const tz = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -93,12 +95,18 @@ export const useAssistant = defineStore('assistant', () => {
   async function update(id: string, patch: Record<string, unknown>): Promise<AssistantDetailReply> {
     const saved = await api.patch<AssistantDetailReply>(`/api/assistants/${encodeURIComponent(id)}`, { def: patch, timezone: tz() });
     put(saved);
+    if (chat.assistantId === id) { void useChatTools().load(); void useSession().loadAccess(); }
     return saved;
   }
 
-  /** Its thread stays, as an ordinary chat: the chat list picks it up. `memories` deletes what it remembered on its own too. */
-  async function remove(id: string, { memories = false } = {}) {
-    await api.del<void>(`/api/assistants/${encodeURIComponent(id)}${memories ? '?memories=delete' : ''}`);
+  /**
+   * Its thread stays, as an ordinary chat: the chat list picks it up. `thread` deletes the person's own
+   * thread instead, and `memories` what it remembered on its own.
+   */
+  async function remove(id: string, { memories = false, thread = false } = {}) {
+    const query = new URLSearchParams({ ...(memories ? { memories: 'delete' } : {}), ...(thread ? { thread: 'delete' } : {}) }).toString();
+    await api.del<void>(`/api/assistants/${encodeURIComponent(id)}${query ? `?${query}` : ''}`);
+    if (thread && chat.messenger && chat.assistantId === id) chat.newChat();
     list.value = list.value.filter((a) => a.id !== id);
   }
 

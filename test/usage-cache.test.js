@@ -171,3 +171,39 @@ test('folder membership changes reject a stale snapshot that hides an old chat',
     assert.equal(store.chats.get('chat-0', null).folder, 'Research');
   } finally { store.close(); }
 });
+
+test('conversation labels distinguish assistants even when a chat has the same title', t => {
+  const store = new Store(':memory:');
+  t.after(() => store.close());
+  const chat = store.chats.create({ title: 'Tiny' });
+  const thread = store.chats.threadFor('tiny','Tiny',null).chat;
+  for (const { id } of [chat, thread]) store.usage.addAuxiliary(id, {kind:'generate_image',model:'art',
+    usage: {imageRequest:'generate_image',total_tokens:120}});
+  const report = store.usage.report(ALL_USERS, {});
+  assert.equal(report.breakdown.find(r => r.key === chat.id).activity, 'chat');
+  assert.equal(report.breakdown.find(r => r.key === thread.id).activity, 'assistant');
+  assert.equal(report.images.unsplit,240);
+  assert.equal(report.images.reported,2);
+  assert.equal(report.images.input,0);
+  assert.equal(report.images.output,0);
+});
+
+test('image usage counts once per answer without adding chat rounds', t => {
+  const store = new Store(':memory:');
+  t.after(() => store.close());
+  const { id } = store.chats.create({ title: 'Draw' });
+  const usage = { imageRequest: 'edit_image', input_tokens: 30, output_tokens: 80, cost: 0.2 };
+  store.messages.add(id, { role: 'user', content: 'Edit this' });
+  store.messages.add(id, { role: 'assistant', content: '', tool_calls: [{ id: 'a', function: { name: 'edit_image', arguments: '{}' } }],
+    usage: { prompt_tokens: 100, completion_tokens: 10, cost: 0.1 } });
+  store.messages.add(id, { role: 'tool', tool_call_id: 'a', content: 'Edited', usage });
+  store.usage.addAuxiliary(id, { kind: 'edit_image', model: 'art', usage });
+  store.messages.add(id, { role: 'assistant', content: 'Done', usage: { prompt_tokens: 10, completion_tokens: 3, cost: 0.1 } });
+  const stats = store.usage.statistics(ALL_USERS, { report: true });
+  assert.equal(stats.averageAnswerTokens, 233);
+  assert.equal(stats.averageAnswerCost, 0.4);
+  assert.equal(stats.rounds, 2);
+  const { total } = store.usage.report(ALL_USERS, {});
+  assert.equal(total.requests, 3);
+  assert.equal(total.input + total.output, 233);
+});

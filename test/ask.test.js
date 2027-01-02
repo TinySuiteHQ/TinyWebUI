@@ -229,6 +229,7 @@ test('a question still pending at startup is expired, not restored', () => {
 test('the tool validates its arguments and falls back with no one to ask', async () => {
   assert.match(await callAskUser({}, {}), /^Error: "question" is required/);
   assert.match(await callAskUser({ question: 'q', choices: 'a' }, {}), /^Error: "choices"/);
+  assert.match(await callAskUser({ question: 'q', allow_free_text: 'false' }, {}), /^Error: "allow_free_text"/);
   const out = JSON.parse(await callAskUser({ question: 'q' }, { unattended: true }));
   assert.deepEqual([out.answered, out.reason], [false, 'unattended']);
   let asked;

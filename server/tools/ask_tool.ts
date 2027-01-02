@@ -67,8 +67,8 @@ export function askResult(outcome: AskOutcome): string {
   return JSON.stringify({
     answered: false,
     reason: outcome.reason,
-    message: `${message} Continue the task using your own reasonable assumptions, and state any`
-      + ' important assumptions in your final answer when they materially affect the result.'
+    message: `${message} Continue using reasonable assumptions for optional preferences.`
+      + ' If a required fact or target is missing, leave the dependent action undone and explain what is missing.'
   });
 }
 
@@ -88,6 +88,8 @@ export async function callAskUser(args: ToolArgs, ctx: Pick<ToolContext, 'unatte
   if (choices.length > MAX_CHOICES) return `Error: at most ${MAX_CHOICES} choices.`;
   if (choices.some((c) => c.length > MAX_CHOICE)) return `Error: each choice must be under ${MAX_CHOICE} characters.`;
   // Nothing to pick and nothing to type would be a question nobody can answer.
+  if (args.allow_free_text !== undefined && typeof args.allow_free_text !== 'boolean')
+    return 'Error: "allow_free_text" must be a boolean.';
   const allowFreeText = args.allow_free_text !== false || choices.length === 0;
 
   if (ctx.unattended || !ctx.askUser) return askResult({ answered: false, reason: 'unattended' });

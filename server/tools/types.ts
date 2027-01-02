@@ -21,6 +21,8 @@ export type AskOutcome =
 
 /** What every call is handed beside its arguments (toolCtx in chat/tool_executor.js). */
 export interface ToolContext {
+  imageRun?: import('./image_tool.ts').ImageRun;
+  signal?: AbortSignal;
   store: Store;
   chatId: string;
   /** Characters one result may return. */

@@ -5,7 +5,8 @@ export async function layoutProvider() {
   const server = createServer(async (req, res) => {
     if (req.method !== 'POST') {
       res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ data: [{ id: 'layout-model', context_window: 128000 }] }));
+      res.end(JSON.stringify({ data: [{ id: 'layout-model', context_window: 128000 }, { id: 'example-art', name: 'Canvas studio', endpoints: ['/v1/chat/completions'],
+        architecture: { input_modalities: ['text', 'image'], output_modalities: ['image'] }, supported_parameters: { input_references: { min: 0, max: 3 } } }] }));
       return;
     }
     let body = '';

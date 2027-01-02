@@ -19,7 +19,7 @@ test('the assistant file, config and management tool cover the same definition f
   // A new field needs a real non-default example so silently dropping it fails here.
   const def = {
     name: 'Editor', description: 'Short edits', avatar: { kind: 'emoji', emoji: '📝' },
-    prompt: 'Edit for clarity.', model: 'writer',
+    prompt: 'Edit for clarity.', model: 'writer', imageModel: 'studio',
     modelSettings: { temperature: 0, maxTokens: 512, maxToolRounds: 2, thinking: 'low', cacheMode: 'explicit', cacheTtl: '1h', reasoningReplay: 'omit' },
     tools: ['create_file'], approval: 'ask-all', memory: 'none',
     chatSearch: { chats: false, assistants: true }, searchable: true,

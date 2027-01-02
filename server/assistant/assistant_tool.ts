@@ -11,9 +11,12 @@ import { ASSISTANT_MODEL_SCHEMA } from '../../shared/settings.ts';
 import { checkDefinition, accessProblems } from './definition.ts';
 import { updateAssistant, type AssistantDefaults } from './assistant.ts';
 import type { Store } from '../store/index.ts';
-import type { PolicyConfig } from '../access/policy.ts';
+import { FEATURE } from '../../shared/features.ts';
+import { imageChoices, type ImageGenerationConfig } from '../../shared/image_models.ts';
+import { resolveRef, shortRef } from '../tools/references.ts';
+import { featuresFor, modelsFor, type PolicyConfig } from '../access/policy.ts';
 import type { UserRole } from '../store/users.ts';
-import type { findEntry } from '../config/models.ts';
+import { enabledEntries, type findEntry } from '../config/models.ts';
 import type { ToolArgs, ToolContext, ToolDef } from '../tools/types.ts';
 
 export const MANAGE_ASSISTANT = 'manage_assistant';
@@ -24,7 +27,7 @@ export const MANAGE_ASSISTANT = 'manage_assistant';
  * and the memory server are among them). It asks every time, narrowing or not,
  * so no assistant widens its own access on an old "always allow".
  */
-const ACCESS_FIELDS = ['memory', 'chatSearch', 'searchable', 'tools'] as const;
+const ACCESS_FIELDS = ['imageModel', 'memory', 'chatSearch', 'searchable', 'tools'] as const;
 export function changesAccess(args: ToolArgs): boolean {
   const def = args?.definition;
   // Deleting memories cannot be undone, so that asks every time too.
@@ -41,18 +44,18 @@ export function assistantToolDef(): ToolDef {
       description: [
         'List, create, update or delete the user\'s own assistants: personas they talk to in a messenger thread of their own,',
         'each with its own prompt, tools, approval rule, memory and avatar. Use it when the user asks for a new assistant or',
-        'to change one. Everything but list waits for the user to approve it. Shared assistants (and the built-in Tiny) can',
+        'to change one. List first for permitted chat and image model IDs and assistant refs. Everything but list waits for the user to approve it. Shared assistants (and the built-in Tiny) can',
         'only be listed here. Leave out what the user did not ask for: it then follows the workspace\'s defaults.'
       ].join(' '),
       parameters: {
         type: 'object',
         properties: {
           action: { type: 'string', enum: ['list', 'create', 'update', 'delete'] },
-          id: { type: 'string', description: 'update, delete: the assistant\'s id, from list.' },
+          id: { type: 'string', description: 'update, delete: the ref or full id from list.' },
           memories: { type: 'string', enum: ['keep', 'delete'], description: 'delete: what happens to what it remembered on its own. Ask the user which.' },
           definition: {
             type: 'object',
-            description: 'create: the whole assistant (name required); update: only the fields to change (null resets a field except tools and checkIn, which use "inherit").',
+            description: 'create: the whole assistant (name required); update: only the fields to change (null resets a field except imageModel, tools and checkIn, which use "inherit").',
             properties: {
               name: { type: 'string', description: 'Up to 40 characters.' },
               description: { type: 'string', description: 'One line shown under its name.' },
@@ -66,6 +69,7 @@ export function assistantToolDef(): ToolDef {
                 }
               },
               model: { type: ['string', 'null'], description: 'A permitted catalog id, or null to inherit.' },
+              imageModel: { type: ['string','null'], description: 'Image catalog ID, null to disable, or "inherit" on update.' },
               modelSettings: { ...ASSISTANT_MODEL_SCHEMA, type: ['object', 'null'], description: 'Replaces the model overrides as a group. Keep unchanged values from list. Null resets all.' },
               tools: {
                 anyOf: [{ type: ['array', 'null'], items: { type: 'string' } }, { const: 'inherit' }],
@@ -102,7 +106,7 @@ export function assistantToolDef(): ToolDef {
 
 export interface AssistantToolDeps {
   store: Store;
-  cfg: () => PolicyConfig & Parameters<typeof findEntry>[0] & AssistantDefaults;
+  cfg: () => PolicyConfig & Parameters<typeof findEntry>[0] & AssistantDefaults & { imageGeneration?: ImageGenerationConfig };
   roleOf: (userId: string | null) => UserRole | null;
   /** Whether a reply is being written in a chat: an assistant is not deleted under one. */
   isRunning: (chatId: string) => boolean;
@@ -119,35 +123,52 @@ const searches = (def: AssistantDef) => {
   const s = { ...DEFAULT_CHAT_SEARCH, ...def.chatSearch };
   return [s.chats && 'ordinary chats', s.assistants && 'other assistants'].filter(Boolean).join(' and ') || 'nothing';
 };
-const line = (a: { id: string; shared: boolean; builtin: string | null; def: AssistantDef }, defaults: AssistantDefaults['assistantDefaults']) =>
+function choices(cfg: ReturnType<AssistantToolDeps['cfg']>, role: UserRole | null) {
+  const features = featuresFor(cfg, role);
+  const allowed = modelsFor(cfg, role);
+  const models = features.has(FEATURE.MODEL_PICKER) ? enabledEntries(cfg)
+    .filter(m => allowed === '*' || allowed.includes(m.id))
+    .map(m => ({ id: m.id, label: m.label || m.id })) : [];
+  const images = features.has(FEATURE.IMAGE_CREATE) || features.has(FEATURE.IMAGE_EDIT)
+    ? imageChoices(cfg.imageGeneration ?? {}) : [];
+  return { models, images };
+}
+
+const line = (a: { id: string; shared: boolean; builtin: string | null; def: AssistantDef }, defaults: AssistantDefaults['assistantDefaults'], catalog: ReturnType<typeof choices>) =>
   `- ${a.def.name} (id ${a.id}${a.builtin === CONFIG_OWNED ? ', set in the config file' : a.builtin ? ', built in' : a.shared ? ', shared' : ', yours'})${a.def.description ? `: ${a.def.description}` : ''}`
-  + (a.def.model ? `; model: ${a.def.model}` : '')
+  + (catalog.models.some(m => m.id === a.def.model) ? `; model: ${a.def.model}` : '')
+  + (a.def.imageModel === null || catalog.images.some(m => m.id === a.def.imageModel) ? ' image model: ' + (a.def.imageModel ?? 'off') : '')
   + (a.def.modelSettings ? `; modelSettings: ${JSON.stringify(a.def.modelSettings)}` : '')
   + `; tools: ${((a.def.tools === undefined ? defaults?.tools : a.def.tools)?.join(', ') ?? 'all') || 'basics only'}; memory: ${a.def.memory ?? defaults?.memory ?? 'shared'}`
-  + `; searches: ${searches(a.def)}; searchable by others: ${a.def.searchable ? 'yes' : 'no'}`;
+  + `; ref: ${shortRef('assistant', a.id)}; searches: ${searches(a.def)}; searchable by others: ${a.def.searchable ? 'yes' : 'no'}`;
 
 export async function callManageAssistant(args: ToolArgs, { store, cfg, roleOf, isRunning, ownMemory, forgetMemory, automations, rearm, userId = null }: AssistantToolDeps & Pick<ToolContext, 'userId'>): Promise<string> {
   const owner = userId ?? null;
-  const action = String(args?.action ?? '');
+  const action = args?.action;
+  const config = cfg();
+  const role = roleOf(owner);
+  const catalog = choices(config, role);
   if (action === 'list') {
     const all = store.assistants.visible(owner);
-    const defaults = cfg().assistantDefaults;
-    return all.length ? all.map(a => line(a, defaults)).join('\n') : 'No assistants yet.';
+    const rows = all.map(a => line(a, config.assistantDefaults, catalog));
+    return ['Permitted models (use id): ' + JSON.stringify(catalog), ...rows].join('\n');
   }
   const check = (raw: unknown, partial: boolean) => {
     const { def, problems } = checkDefinition(raw, { partial });
-    problems.push(...accessProblems(def, { cfg: cfg(), role: roleOf(owner), canShare: false, shared: false }));
+    if (def.model && !catalog.models.some(m => m.id === def.model)) problems.push('Use a permitted model ID from list.');
+    if (def.imageModel && !catalog.images.some(m => m.id === def.imageModel)) problems.push('Use a permitted imageModel ID from list.');
+    problems.push(...accessProblems(def, { cfg: config, role, canShare: false, shared: false }));
     return { def, problems };
   };
   if (action === 'create') {
     const { def, problems } = check(args?.definition, false);
     if (problems.length) return `Error: ${problems.join('; ')}`;
     const made = store.assistants.create(def as AssistantDef, { shared: false }, owner);
-    return `Created ${made.def.name} (id ${made.id}). It is in the user's Assistants list, ready to talk to.`;
+    return `Created ${made.def.name} (id ${made.id}). Ref ${shortRef('assistant', made.id)}. It is in the user's Assistants list, ready to talk to.`;
   }
   if (action !== 'update' && action !== 'delete') return 'Error: action must be list, create, update or delete.';
-  const id = String(args?.id ?? '');
-  const found = store.assistants.get(id, owner);
+  const id = args?.id;
+  const found = resolveRef('assistant', store.assistants.visible(owner), id);
   if (!found) return `Error: no assistant with id "${id}"; list them first.`;
   if (found.builtin === CONFIG_OWNED) return `Error: ${found.def.name} is set in the config file, so it can only be changed there.`;
   if (found.shared || found.builtin) return `Error: ${found.def.name} is shared with the workspace; only its page in the app can change it.`;

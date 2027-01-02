@@ -1,4 +1,5 @@
-import { textMap, EXPAND_CONTEXT } from '../tools/context_tool.ts';
+import { artifactHint } from '../../shared/artifact_note.ts';
+import { textMap } from '../tools/context_tool.ts';
 import { parseColumn, type Store } from '../store/index.ts';
 import type { ChatRow } from '../store/chats.ts';
 import type { MessageRow } from '../store/messages.ts';
@@ -102,7 +103,7 @@ export function digest(artifact: { id: string; tool_name?: string | null; conten
     text.slice(0, head),
     `\n… ${elided.toLocaleString('en-US')} chars elided …\n`,
     text.slice(len - tail),
-    `[Full output retained. Read it with ${EXPAND_CONTEXT}("${id}", grep=... or offset/limit).]`
+    artifactHint(id)
   ].join('\n');
 }
 

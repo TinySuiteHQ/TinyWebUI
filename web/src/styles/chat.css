@@ -179,7 +179,9 @@ button.quiet:hover { color: var(--fg); background: var(--accent-soft); border-co
 .turn-meta .usage-summary:is(:hover, :focus-visible) { color: var(--fg); background: var(--panel); }
 dialog.usage-dialog[open] { display: flex; flex-direction: column; max-height: calc(100dvh - 2rem); }
 .usage-details { padding-bottom: 1.25rem; overflow: auto; overflow-wrap: anywhere; }
-.usage-details .kv { grid-template-columns: 1fr minmax(0, 1.5fr); max-width: none; }
+.usage-details .kv { grid-template-columns: 1fr minmax(0, 1fr); column-gap: .5rem; max-width: none; }
+.usage-details h3 { margin: .25rem 0 0; font-size: var(--fs-ui); }
+.usage-details .page-note { margin: 0; }
 .usage-details summary { cursor: pointer; color: var(--muted); font-size: var(--fs-small); }
 .usage-details pre { white-space: pre-wrap; font-size: var(--fs-meta); }
 @media (hover: none) { .turn-meta { opacity: 1; } }
@@ -755,3 +757,10 @@ button.live-shot:active:not(:disabled) { transform: none; }
 @container (max-width: 480px) {
   #tiny .assistant-model .field { grid-template-columns: minmax(0, 1fr); }
 }
+
+.picture-actions { max-width: 100%; display: flex; flex-direction: column; align-items: start; gap: .25rem; }
+.edit-picture { font-size: var(--fs-small); white-space: nowrap; }
+.image-choice { display: grid; padding-right: .875rem; gap: .25rem; }
+.editing-note { flex-basis: 100%; color: var(--muted); overflow-wrap: anywhere; }
+.image-approval { overflow-wrap: anywhere; }
+.image-approval p { white-space: pre-wrap; max-height: 12rem; overflow: auto; }

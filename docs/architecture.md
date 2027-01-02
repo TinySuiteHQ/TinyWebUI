@@ -139,7 +139,8 @@ A definition from outside (the page, a file, the CLI, the model) is checked
 field by field in `assistant/definition.ts` before it is stored, and an unknown
 field is named rather than dropped. An assistant shared with everyone takes
 permission to change the workspace; deleting one keeps its threads as
-ordinary chats, as private as they were.
+ordinary chats, as private as they were, unless the person deleting it also
+deletes their own conversation with it.
 
 ### Assistant defaults
 
@@ -168,7 +169,7 @@ personal preference saved in the browser.
 
 On an assistant, `tools: null` allows all permitted tools, `tools: []` keeps
 only the basics and `checkIn: null` disables check-ins. To restore inheritance
-in an assistant PATCH, send `"inherit"` for tools or checkIn and `null` for
+in an assistant PATCH, send `"inherit"` for tools, imageModel or checkIn and `null` for
 other optional settings. In JSON files, omit the field.
 
 ### Model settings for one assistant
@@ -255,9 +256,38 @@ memory or tools, asks every time, even under "always allow".
 This is not isolation. What a model already copied into an answer, or saved to
 shared memory, stays readable there after search access is taken away.
 
+### Tool references
+
+`read_document` can omit the ID for a single document attached to the current
+message. Multiple attachments require an explicit ID. Compacted results carry
+a short reference for `expand_context` and the full ID for disambiguation.
+Forks and imports update both to point at the new chat's copy.
+
+Tasks, assistants and automations accept either a returned `ref` or the full
+ID in the `id` field. References stay stable when lists reorder and resolve
+only within the chat or account. A task batch updates all requested items
+together. Deleting an automation requires approval each time. Unattended
+runs can pause an automation instead.
+
+### Image generation and editing
+
+The [image model settings](image-models.md) describe the formats and limits.
+`shared/image_models.ts` defines the catalog and its option lists. The admin
+editor, schema, assistant settings and per-turn tool definitions use those
+same fields. `turnSetup` resolves the image model independently from the
+conversation model. It builds a short list of eligible sources for this
+turn. Uploaded images marked for editing only never enter the chat model's
+multimodal content. Their handles are scoped to this conversation.
+
+`server/tools/image_tool.ts` binds approval to the operation, source order,
+options and destination. The executor checks access before dispatch. The
+adapter in `server/files/image_generation.ts` gets the selected bytes and
+returns a raster. It never needs the transcript. Generated images are normal
+outputs and billed operations use auxiliary usage rows.
+
 ### What the model makes
 
-`create_file` and `generate_image` store a file in the chat (`outputs`) and
+`create_file`, `generate_image` and `edit_image` store a file in the chat (`outputs`) and
 answer with a note naming it. The model reads the note as the result of its
 call; the page finds the same note and draws a card under the answer. Nothing
 the model wrote runs on the app's origin: a page it wrote is shown as its
@@ -284,6 +314,10 @@ moved on is not paid for again. The tool's text gets one fixed line,
 whose entry takes no images is never sent a picture. One that refuses them
 anyway has them dropped for the rest of the run, like a knob the provider
 refuses, and the turn goes on from the text.
+
+A picture the image model made takes the same way to the chat model, when
+`imageGeneration.showResults` is on. One made from an **Editing only** upload
+never does, since the person kept that photo from the chat model.
 
 ### Images people attach
 

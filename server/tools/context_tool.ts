@@ -16,7 +16,8 @@
 import type { ArtifactRow } from '../store/messages.ts';
 import type { ToolArgs, ToolContext, ToolDef } from './types.ts';
 
-export const EXPAND_CONTEXT = 'expand_context';
+import { EXPAND_CONTEXT } from '../../shared/artifact_note.ts';
+export { EXPAND_CONTEXT };
 
 /**
  * Where the substantial prose actually sits.
@@ -74,7 +75,7 @@ export function expandToolDef(): ToolDef {
         properties: {
           artifact_id: {
             type: 'string',
-            description: 'The id shown in the compacted marker, e.g. "a1b2c3d4".'
+            description: 'Use the short reference in the expansion hint or the full ID in the compacted marker.'
           },
           grep: {
             type: 'string',
@@ -170,13 +171,13 @@ function windowView(text: string, offset: number, limit: number, budget: number,
 
 /** Runs one expansion. Returns a string, like every other tool result. */
 export function callExpand(args: ToolArgs, { store, chatId, budget = 8000 }: Pick<ToolContext, 'store' | 'chatId'> & { budget?: number }): string {
-  const id = String(args?.artifact_id || '').trim();
+  const id = typeof args?.artifact_id === 'string' ? args.artifact_id.trim() : '';
   if (!id) return 'Error: artifact_id is required.';
 
   // Scoped to the conversation that produced it at the query level: artifact ids
   // are short, and one chat must not be able to read another's tool output by guessing.
-  const artifact = store.messages.getArtifact(id, chatId);
-  if (!artifact) return `Error: no artifact "${id}". Ids appear in the "[compacted: artifact <id> ...]" marker.`;
+  const artifact = store.messages.resolveArtifact(id, chatId);
+  if (!artifact) return `Error: no artifact "${id}". Use the full ID in the "[compacted: artifact <id> ...]" marker.`;
 
   if (args.grep) {
     const ctx = Number.isInteger(args.context_lines) ? Math.max(0, Math.min(args.context_lines, 20)) : 2;

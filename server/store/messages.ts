@@ -1,3 +1,4 @@
+import { rebindArtifact } from '../../shared/artifact_note.ts';
 import { randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { ChatMessage, Role } from '../harness/types.ts';
@@ -217,7 +218,7 @@ export class MessageStore {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
     `).run(
       chatId, row.seq, row.role, content, row.tool_call_id, row.tool_calls_json,
-      row.reasoning, row.reasoning_details_json, artifactId, stubText,
+      row.reasoning, row.reasoning_details_json, artifactId, rebindArtifact(stubText, artifactId),
       row.model, row.created_at, images, row.origin_json, row.entry_id
     );
   }
@@ -232,7 +233,7 @@ export class MessageStore {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
     `).run(
       chatId, m.seq, m.role, m.content, m.toolCallId, m.toolCallsJson,
-      m.reasoning, m.reasoningDetailsJson, artifactId, m.stubText, m.usageJson,
+      m.reasoning, m.reasoningDetailsJson, artifactId, rebindArtifact(m.stubText, artifactId), m.usageJson,
       m.model, m.createdAt, m.originJson, m.entryId ?? null, m.reactionsJson ?? null
     );
   }
@@ -309,6 +310,12 @@ export class MessageStore {
     return said ? { role: said.role, content: said.content, at: said.created_at } : null;
   }
 
+  latestUserContent(chatId: string): string | null {
+    const row = this.db.prepare("SELECT content, origin_json FROM messages WHERE chat_id = ? AND role = 'user' ORDER BY seq DESC LIMIT 1")
+      .get(chatId) as { content: string | null; origin_json: string | null } | undefined;
+    return row && row.origin_json === null ? row.content : null;
+  }
+
   /** The newest message the person typed (not an automation's), or null. */
   latestUserSeq(chatId: string): number | null {
     const row = this.db.prepare("SELECT seq FROM messages WHERE chat_id = ? AND role = 'user' AND origin_json IS NULL ORDER BY seq DESC LIMIT 1")
@@ -338,6 +345,32 @@ export class MessageStore {
   /** Takes a message's images off the wire at an epoch; the transcript keeps them. */
   dropImages(messageId: number): void {
     this.db.prepare('UPDATE messages SET images_dropped = 1 WHERE id = ?').run(messageId);
+  }
+
+  /** Just metadata for a tool offer. Avoid walking years of image bytes on every turn. */
+  imageSources(userId: Scope, chatId: string, limit: number) {
+    const s = scope(userId,'c.user_id');
+    return this.db.prepare(`
+      WITH recent AS (
+        SELECT m.id, m.seq, m.images_json FROM messages m JOIN chats c ON c.id=m.chat_id
+        WHERE m.chat_id=? AND m.role='user' AND m.images_json IS NOT NULL AND ${s.sql}
+        ORDER BY m.seq DESC LIMIT ?
+      )
+      SELECT m.id AS messageId, m.seq, j.key AS idx, json_extract(j.value,'$.filename') AS filename,
+        json_extract(j.value,'$.referenceOnly') AS selected
+      FROM recent m, json_each(CASE WHEN json_valid(m.images_json) THEN m.images_json END) j
+      ORDER BY m.seq DESC,j.key LIMIT ?
+    `).all(chatId,...s.params,limit,limit) as unknown as { messageId:number; seq:number; idx:number; filename:string|null; selected:number|null }[];
+  }
+
+  /** Whether any upload in the chat was kept from the chat model (Editing only). */
+  hasEditingOnly(userId: Scope, chatId: string): boolean {
+    const s = scope(userId, 'c.user_id');
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM messages m JOIN chats c ON c.id = m.chat_id,
+        json_each(CASE WHEN json_valid(m.images_json) THEN m.images_json END) j
+      WHERE m.chat_id = ? AND m.role = 'user' AND json_extract(j.value, '$.referenceOnly') = 1 AND ${s.sql} LIMIT 1
+    `).get(chatId, ...s.params));
   }
 
   /**
@@ -409,6 +442,13 @@ export class MessageStore {
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `).run(id, chatId, toolName, JSON.stringify(args ?? {}), content, content.length, Date.now());
     return id;
+  }
+
+  resolveArtifact(ref: string, chatId: string): ArtifactRow | null {
+    if (!/^[a-f0-9]{10}$/.test(ref)) return this.getArtifact(ref, chatId);
+    const matches = this.db.prepare('SELECT id FROM artifacts WHERE chat_id = ? AND id GLOB ? LIMIT 2')
+      .all(chatId, ref + '*');
+    return matches.length === 1 ? this.getArtifact(String(matches[0]!.id), chatId) : null;
   }
 
   getArtifact(id: string, chatId: string): ArtifactRow | null {

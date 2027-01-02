@@ -219,7 +219,7 @@ for themes:
 
 - the palette and scale variables in `web/src/styles/base.css` (`--bg`,
   `--panel`, `--line`, `--fg`, `--muted`, `--faint`, `--accent`, `--tool`,
-  `--err`, `--raise`, `--mono`, `--sans`, the `--r-*` radii and `--fs-*` sizes)
+  `--err`, `--raise`, `--focus`, `--accent-soft`, `--tiny`, `--chart-1..8`, `--mono`, `--sans`, the `--r-*` radii and `--fs-*` sizes)
 - `<html data-theme>`, `data-busy` and `data-empty`
 - the ids `#side`, `#log`, `#wrap`, `#input`, `#send`, `#status`
 - in the transcript: `.msg.user .body` (a question), `.turn` (an answer turn),

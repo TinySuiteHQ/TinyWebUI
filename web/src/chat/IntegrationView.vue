@@ -9,6 +9,7 @@
  * or script, only values, so a hostile one can at worst show odd text.
  */
 import { useConfirmation } from '../stores/confirmation.ts';
+import ConfirmButton from '../ui/ConfirmButton.vue';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import Icon from '../ui/Icon.vue';
 import { api } from '../core/api.ts';
@@ -96,8 +97,9 @@ function startAction(action: ViewAction, row: ViewRow | null) {
 
 async function run(action: ViewAction, row: ViewRow | null, input: string | null) {
   // The server refuses a destructive action without this; the page's part is
-  // making sure a person actually said yes.
-  if (action.destructive && !await useConfirmation().ask({
+  // making sure a person actually said yes: its button asks for a second click,
+  // and one that takes some text first is asked about here, once it is written.
+  if (action.destructive && action.input && !await useConfirmation().ask({
     title: action.label + '?', detail: action.confirm || "This can't be undone.", label: action.label
   })) return;
   busyAction.value = action.id;
@@ -148,8 +150,11 @@ watch(() => props.base, () => { for (const k of Object.keys(query)) delete query
             </template>
           </dl>
           <div class="int-actions">
-            <button v-for="a in rowActions()" :key="a.id" type="button" :class="{ danger: a.destructive }" :disabled="busyAction === a.id"
-                    @click="startAction(a, detail.row)">{{ a.label }}</button>
+            <template v-for="a in rowActions()" :key="a.id">
+              <ConfirmButton v-if="a.destructive && !a.input" class="danger" :label="a.label" verb="confirm" :hint="a.confirm || undefined"
+                             :disabled="busyAction === a.id" @confirm="startAction(a, detail.row)" />
+              <button v-else type="button" :class="{ danger: a.destructive }" :disabled="busyAction === a.id" @click="startAction(a, detail.row)">{{ a.label }}</button>
+            </template>
           </div>
           <p v-if="actionError" class="int-error">{{ actionError.message }}</p>
           <form v-if="editing" class="int-edit" @submit.prevent="run(editing.action, editing.row, editing.value)">
@@ -177,8 +182,11 @@ watch(() => props.base, () => { for (const k of Object.keys(query)) delete query
           <input v-else :id="`int-${param.name}`" type="search" :maxlength="param.maxLength" :value="query[param.name] || ''"
                  @input="setParam(param.name, ($event.target as HTMLInputElement).value, true)">
         </div>
-        <button v-for="a in viewActions()" :key="a.id" type="button" :class="{ danger: a.destructive }" :disabled="busyAction === a.id"
-                @click="startAction(a, null)">{{ a.label }}</button>
+        <template v-for="a in viewActions()" :key="a.id">
+          <ConfirmButton v-if="a.destructive && !a.input" class="danger" :label="a.label" verb="confirm" :hint="a.confirm || undefined"
+                         :disabled="busyAction === a.id" @confirm="startAction(a, null)" />
+          <button v-else type="button" :class="{ danger: a.destructive }" :disabled="busyAction === a.id" @click="startAction(a, null)">{{ a.label }}</button>
+        </template>
       </div>
       <p v-if="actionError && !detail" class="int-error">{{ actionError.message }}</p>
       <form v-if="editing && !editing.row" class="int-edit" @submit.prevent="run(editing.action, null, editing.value)">

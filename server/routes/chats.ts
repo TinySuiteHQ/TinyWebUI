@@ -1,3 +1,4 @@
+import { EDIT_IMAGE } from '../../shared/image_models.ts';
 import { isWireMime } from '../files/images.ts';
 import { json, readJson, oneOf, TURN_LIMIT } from '../http.ts';
 import { SEARCH_AS, replyNote, quoteOf, splitReplyNote } from '../../shared/assistant.ts';
@@ -57,7 +58,19 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
   const choice = (auth: SignedIn, chat: ChatRow | null, prefs?: ToolPrefs): ChatToolsReply =>
     runs.toolChoice({ chat, tools: toolsFor(auth.features), model: modelFor(auth.user?.id, auth.role, chat), role: auth.role, prefs });
 
+  const vision = (chat: ChatRow | null, model: string) =>
+    takesImages(findEntry(config(), (chat && runs.assistantOf(chat.id)?.model) || model));
+  const editor = (auth: SignedIn, chat: ChatRow | null, prefs?: ToolPrefs) => {
+    const info = choice(auth,chat,prefs);
+    return info.prefs.disabledTools.includes(EDIT_IMAGE) ? undefined : info.imageEditor;
+  };
   return [
+    { method: 'GET', path: /^\/api\/chat\/image-editor$/, feature: F, handle: ({ res, auth, url }) => {
+      const id = url.searchParams.get('id');
+      const chat = id ? store.chats.get(id,auth.userId) : null;
+      if (id && !chat) return noChat(res);
+      return json(res,200,{ imageEditor: editor(auth,chat) } satisfies Pick<ChatToolsReply,'imageEditor'>);
+    } },
     // The tools a chat uses, and which of them it leaves out. This is one
     // conversation's own choice: it narrows what the role, the model and the
     // assistant allow, and changes nothing for any other chat or person.
@@ -216,7 +229,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         return { ...view, images: view.images.flatMap((image, index) => {
           if (!image || typeof image.mime !== 'string') return [];
           const { mime, filename } = image;
-          return [{ mime, ...(typeof filename === 'string' ? { filename } : {}), messageId: row.id, index }];
+          return [{ mime, ...(image.referenceOnly === true && { referenceOnly: true }), ...(typeof filename === 'string' ? { filename } : {}), messageId: row.id, index }];
         }) };
       });
       return json(res, 200, {
@@ -323,7 +336,17 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         return image?.data ? [image] : [];
       }) : [];
       const model = modelFor(auth.user?.id, auth.role, found);
-      if (kept.length && !takesImages(findEntry(config(), model))) return json(res, 400, { error: NO_IMAGES });
+      if (kept.length > MAX_IMAGES) return json(res,400,{ error: 'Too many images' });
+      if (kept.some(i => i.referenceOnly !== true) && !vision(found,model)) return json(res,400,{ error: NO_IMAGES });
+      const selected = kept.filter(i => i.referenceOnly === true).length;
+      if (selected && selected > (editor(auth,found)?.maxReferences ?? 0)) return json(res,400,{ error: 'Image editing is unavailable or too many sources were selected' });
+      for (const [i,img] of kept.entries()) {
+        const normalized = await normalizeUpload(img.mime,img.data);
+        if (normalized.error !== undefined) return json(res,400,{ error: normalized.error });
+        kept[i] = { mime: normalized.mime, data: normalized.data, ...(img.referenceOnly === true && { referenceOnly: true }),
+          ...(typeof img.filename === 'string' && { filename: img.filename.slice(0,200) }) };
+      }
+      if (runs.isRunning(id) || store.messages.list(id,questionSeq,questionSeq+1)[0]?.id !== target.id) return json(res,409,{ error: 'Conversation changed' });
       store.chats.truncateFrom(id, Number(seq));
       // A document is chat-scoped, not part of the message row that just got
       // truncated, so dropping one during edit takes an explicit delete --
@@ -437,7 +460,15 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
       const model = modelFor(auth.user?.id, auth.role, owned);
       if (!hasEndpoint(config(), model)) return json(res, 400, { error: 'No model is connected yet: an admin adds a connector and its models in Settings.' });
       if (!message) return json(res, 400, { error: 'message is required' });
-      if (Array.isArray(images) && images.length && !takesImages(findEntry(config(), model))) return json(res, 400, { error: NO_IMAGES });
+      if (Array.isArray(images) && images.length) {
+        if (images.length > MAX_IMAGES) return json(res,400,{ error: 'Too many images' });
+        if (images.some(i => i?.referenceOnly !== true) && !vision(owned,model)) return json(res,400,{ error: NO_IMAGES });
+        const selected = images.filter(i => i?.referenceOnly === true);
+        if (selected.length) {
+          const info = editor(auth,owned,owned ? undefined : readToolPrefs(body.tools) ?? undefined);
+          if (!info || selected.length > info.maxReferences) return json(res,400,{ error: info ? 'Too many editing sources' : 'Image editing is unavailable' });
+        }
+      }
 
       // Images ride directly on the message as OpenAI multimodal content
       // parts -- unlike a document there is no text to extract, so the bytes
@@ -451,7 +482,7 @@ export function chatRoutes({ config, instructionsFor, modelFor, retrieval, runs,
         const filename = typeof img?.filename === 'string' && img.filename ? img.filename.slice(0, 200) : null;
         const normalized = await normalizeUpload(img?.mime, img?.dataBase64);
         if (normalized.error !== undefined) return json(res, 400, { error: `${filename ?? 'an image'} ${normalized.error}` });
-        imgs.push({ mime: normalized.mime, data: normalized.data, ...(filename ? { filename } : {}) });
+        imgs.push({ ...(img?.referenceOnly === true && { referenceOnly: true }), mime: normalized.mime, data: normalized.data, ...(filename ? { filename } : {}) });
       }
 
       // Someone else's id is "no such chat", never a primary-key clash.

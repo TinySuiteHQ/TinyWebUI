@@ -42,7 +42,7 @@ It comes pre-loaded with two TinySuite MCP servers, so a new install can already
 
 - **Durable conversations.** Edit, retry, rewind, fork, full-text search, and folders with instructions of their own (a chat in a folder also searches only that folder's chats). Each chat keeps its own model. A running turn belongs to the server, so you can reload and come back to it.
 - **Assistants.** Personas you talk to in a messenger thread each, with their own prompt, tools, approval rule and memory. Tiny is built in, browses the web for you, and checks in once a day only when it has something worth saying. Make your own on the page, from a file, or by asking.
-- **Files and images from the model.** It writes reports, tables, pages and code as files you open and download, and generates images when an image model is configured. A reply that used web pages lists them with their sites' icons.
+- **Files and images from the model.** It writes reports, tables, pages and code as files you open and download, and [generates and edits pictures](docs/image-models.md) when an image model is configured. A reply that used web pages lists them with their sites' icons.
 - **Steer a turn while it runs.** Press Enter to reach the model at the next safe point, or Alt+Enter to hold a follow-up.
 - **MCP over stdio, Streamable HTTP or SSE.** Calls that can change something wait for your approval.
 - **Lookups run together.** Searches, page reads and memory lookups the model asks for at once run side by side instead of one after another, after any approval they need. Writes and browser tools stay one at a time.

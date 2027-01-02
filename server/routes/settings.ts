@@ -7,9 +7,9 @@ import { actor } from '../access/auth_gate.ts';
 import { FEATURE } from '../../shared/features.ts';
 import type { Route, RouteDeps } from './types.ts';
 import type { McpHub } from '../mcp.ts';
-import type { ConfigReply, ToolBrief, ModelsReply, ConnectorTestReply } from '../../shared/api.ts';
+import type { ConfigReply, ToolBrief, ModelsReply, ProviderModel, ConnectorTestReply } from '../../shared/api.ts';
+import { providerModels } from '../config/provider_models.ts';
 
-interface ProviderModel { id: string; name: string | null }
 interface ModelList { supported: boolean; models: ProviderModel[]; error?: string }
 
 export const toolList = (hub: McpHub): ToolBrief[] => hub.tools.map((t) => ({
@@ -59,7 +59,7 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
       const patch = await readJson(req);
       // Credentials and routing: the sole user or an admin, not any role that
       // was merely granted the settings feature.
-      const secret = Object.keys(patch).filter((k) => SECRET_PATCH_KEYS.has(k) || ['toolApproval', 'confirmTools', 'autoApproveTools', 'assistantDefaults'].includes(k));
+      const secret = Object.keys(patch).filter((k) => SECRET_PATCH_KEYS.has(k) || ['toolApproval', 'confirmTools', 'autoApproveTools', 'assistantDefaults', 'imageGeneration'].includes(k));
       if (secret.length && !auth.isAdmin) return json(res, 403, { error: `only an admin can change: ${secret.join(', ')}` });
       saveConfig(patch, actor(auth));
       audit('admin.config_changed', { by: auth.userId ?? null });
@@ -98,18 +98,24 @@ export function settingsRoutes({ config, configFor, hub, saveConfig, toolsView }
       const text = (v: unknown) => (typeof v === 'string' ? v : '');
       const stored = text(body.id) && body.id !== 'default' ? findConnector(cfg, text(body.id)) : { baseUrl: cfg.baseUrl, apiKey: cfg.apiKey };
       const baseUrl = String(text(body.baseUrl) || stored?.baseUrl || '').replace(/\/+$/, '');
-      const apiKey = text(body.apiKey) || stored?.apiKey || '';
+      const apiKey = text(body.apiKey) || (body.useStoredKey === false ? '' : stored?.apiKey || '');
       if (!/^https?:\/\//.test(baseUrl)) return json(res, 400, { error: 'baseUrl must be an http(s) URL' });
       try {
-        const r = await fetch(`${baseUrl}/models`, {
-          headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {},
-          signal: AbortSignal.timeout(8000)
-        });
+        const routerImages = body.listModels === 'image' && new URL(baseUrl).hostname === 'openrouter.ai';
+        const options: RequestInit = { headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {}, signal: AbortSignal.timeout(8000) };
+        // OpenRouter omits image-only models from its default list. Its separate
+        // image catalog adds reference limits but omits some chat models.
+        const [r, details]: [Response, any] = await Promise.all([
+          fetch(baseUrl + (routerImages ? '/models?output_modalities=image' : '/models'), options),
+          routerImages ? fetch(baseUrl + '/images/models', options).then(res => res.ok ? res.json() : null).catch(() => null) : null
+        ]);
         if (r.status === 401 || r.status === 403) return json(res, 200, { ok: false, error: `${r.status}: the endpoint rejected the key` } satisfies ConnectorTestReply);
         // Not every OpenAI-compatible server lists models; reachable is the point.
         const list: any = r.ok ? await r.json().catch(() => null) : null;
         const rows = Array.isArray(list?.data) ? list.data : Array.isArray(list?.models) ? list.models : null;
-        return json(res, 200, { ok: r.status < 500, status: r.status, models: rows ? rows.length : null } satisfies ConnectorTestReply);
+        const limits = !routerImages ? undefined : Array.isArray(details?.data) ? details.data : [];
+        return json(res, 200, { ok: r.status < 500, status: r.status, models: rows ? rows.length : null,
+          ...((body.listModels === 'image' || body.listModels === 'chat') && rows && { providerModels: providerModels(rows, body.listModels === 'image', limits) }) } satisfies ConnectorTestReply);
       } catch (err) {
         return json(res, 200, { ok: false, error: err.message } satisfies ConnectorTestReply);
       }

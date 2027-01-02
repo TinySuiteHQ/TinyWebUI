@@ -32,7 +32,13 @@ const short = (name: string) => name.replace(/^[^_]+__/, '');
       <span class="prompt-kicker">Needs your approval</span>
       <span class="prompt-title"><code>{{ short(pending.name) }}</code> wants to run</span>
     </div>
-    <details v-if="step" class="prompt-args">
+    <div v-if="pending.image" class="image-approval">
+      <strong>{{ pending.image.model }} · {{ pending.image.host }}</strong>
+      <div class="msg-images"><img v-for="(url,i) in pending.image.sources" :key="i" :src="url" :alt="'Source ' + (i+1)" class="msg-image-thumb"></div>
+      <p>{{ pending.image.prompt }}</p>
+      <small>{{ Object.entries(pending.image.options).filter(([,v]) => v).map(([k,v]) => v === true ? k : v).join(' · ') }} This request may incur a charge.</small>
+    </div>
+    <details v-else-if="step" class="prompt-args">
       <summary>{{ step.arg || 'arguments' }}</summary>
       <pre>{{ step.args }}</pre>
     </details>

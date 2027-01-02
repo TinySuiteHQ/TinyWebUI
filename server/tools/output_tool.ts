@@ -1,4 +1,5 @@
 import { extname } from 'node:path';
+import { GENERATE_IMAGE } from '../../shared/image_models.ts';
 import { outputNote } from '../../shared/output_note.ts';
 import { generateImage, type GeneratedImage } from '../files/image_generation.ts';
 import type { Store } from '../store/index.ts';
@@ -12,7 +13,7 @@ import type { ToolArgs, ToolContext, ToolDef } from './types.ts';
  */
 
 export const CREATE_FILE = 'create_file';
-export const GENERATE_IMAGE = 'generate_image';
+export { GENERATE_IMAGE };
 
 /** What the model may write, by extension: text formats only, nothing that needs a library to make. */
 const FILE_TYPES: Record<string, string> = {
@@ -68,7 +69,7 @@ export function createFileToolDef(): ToolDef {
 }
 
 export function callCreateFile(args: ToolArgs, { store, chatId }: Pick<ToolContext, 'chatId'> & { store: Store }): string {
-  const filename = cleanName(args?.filename);
+  const filename = typeof args?.filename === 'string' ? cleanName(args.filename) : '';
   const ext = extname(filename).toLowerCase();
   // extname('.md') is '': a bare extension is a hidden file's name, not a name with a type.
   if (!filename || !ext) return 'Error: filename is required, with an extension, e.g. "notes.md".';

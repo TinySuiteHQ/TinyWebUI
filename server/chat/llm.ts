@@ -1,3 +1,4 @@
+import { logger } from '../log.ts';
 import { createHash } from 'node:crypto';
 import { attributeRequest, completeAttribution, markFinal, type InputEstimate, type SystemPart } from '../harness/attribution.ts';
 import { toWire, parseColumn, AUX_KIND, ALL_USERS, type Store } from '../store/index.ts';
@@ -22,6 +23,8 @@ import { EVENT, type RetryInfo } from '../../shared/events.ts';
 import {
   digest, planEpoch, applyEpoch, planWindow, windowRows, estimateTokens, estimateToolTokens, calibration, fitToWindow, remainingContext
 } from './compact.ts';
+
+const log = logger('chat');
 
 /**
  * How much of the next prompt is conversation history -- the only part
@@ -74,10 +77,10 @@ export const withSystemParts = <C extends Config>(cfg: C, parts: SystemPart[]): 
  * the boundary moves only at an epoch, a cold request anyway, so dropping it
  * never costs cache.
  */
-export function wireHistory(rows: MessageRow[], boundarySeq: number): { working: ChatMessage[]; epochIndex: number } {
+export function wireHistory(rows: MessageRow[], boundarySeq: number, vision = true): { working: ChatMessage[]; epochIndex: number } {
   const seqOf = new Map<ChatMessage, number>();
   const working = repairToolHistory(rows.map((r) => {
-    const w = toWire(r);
+    const w = toWire(!vision && r.images_json ? { ...r, images_dropped: 1 } : r);
     if (boundarySeq >= 0 && r.seq < boundarySeq) { delete w.reasoning_details; delete w.reasoning; }
     seqOf.set(w, r.seq);
     return w;
@@ -92,7 +95,7 @@ export interface AssistantMessage extends ChatMessage { content: string | null; 
 type SavedRound = { assistant: AssistantMessage; seq: number; hasReply: boolean };
 
 function historyTokens(rows: MessageRow[], cfg: Config, tools: ToolDef[]) {
-  const last = rows.findLastIndex((r) => r.usage_json);
+  const last = rows.findLastIndex((r) => r.role === 'assistant' && r.usage_json);
   const reported = last >= 0 ? Number(parseColumn(rows[last]!.usage_json, 'object')?.prompt_tokens) || 0 : 0;
   // Providers disagree about reporting usage and some report none at all, so
   // fall back to a size estimate rather than never compacting.
@@ -159,7 +162,7 @@ export async function runChat({
   // A thread with an assistant (assistant/assistant.ts): its own approval
   // rule and memory identity, and a last request that turns the work into a
   // short message. null for an ordinary chat.
-  assistant = null, workspaceAll, roleApproval,
+  assistant = null, workspaceAll, roleApproval, images,
   // Which of the person's other conversations its tools may read (assistant/chat_access.ts).
   searchAs = [],
   // How many tokens a request to this model may hold, when known (its setting
@@ -170,6 +173,7 @@ export async function runChat({
   historyFromSeq?: number | null; unattended?: boolean; approve?: Approve | null; hooks?: Hooks;
   takeInput?: (() => string[] | Promise<string[]>) | null; askUser?: ((request: AskRequest) => Promise<AskOutcome>) | null;
   workspaceAll?: boolean; roleApproval?: string; searchAs?: readonly SearchAs[];
+  images?: import('../tools/image_tool.ts').ImageRun;
   assistant?: AssistantRun | null; contextWindow?: number | null;
 }): Promise<string | null> {
   const maxRounds = roundsOf(cfg);
@@ -210,7 +214,7 @@ export async function runChat({
   // counted in the provider's tokens through this chat's own scale.
   const scale = contextWindow ? calibration(rows, cfg.model, entryId ?? null) ?? 1 : 1;
   const assess = (candidate: MessageRow[], summary: string | null) =>
-    measureContext({ cfg, tools, mcpServers, hub, summary, rows: candidate, boundary: store.chats.byId(chatId)!.boundary_seq, scale, chatId });
+    measureContext({ cfg, tools, sourceNote: images?.sourceNote, mcpServers, hub, summary, rows: candidate, boundary: store.chats.byId(chatId)!.boundary_seq, scale, chatId });
   const assessment = assess(rows, checkpoint()?.summary ?? null);
   const limits = fitToWindow(
     { threshold: cfg.compactThreshold || 0, maxHistory: cfg.maxHistoryTokens || 0, maxTokens: assessment.reply },
@@ -230,12 +234,6 @@ export async function runChat({
     const done = plan && applyEpoch(store, chat, plan, { minSaved: cfg.compactMinSaved || 0 });
     if (done) {
       rows = load();
-      // Not in an assistant's thread (nor the window's notice below): it reads
-      // as messages from a person, and housekeeping is not one of them.
-      if (!assistant) emit({
-        type: EVENT.NOTICE,
-        text: `Context compacted (epoch ${done.epoch}): ${done.saved.toLocaleString('en-US')} chars of earlier tool output and images moved out of the window. Use expand_context to read any of it.`
-      });
       emit({ type: EVENT.COMPACTED, epoch: done.epoch, boundarySeq: done.boundarySeq, saved: done.saved });
     }
   }
@@ -249,7 +247,6 @@ export async function runChat({
     maxTokens: maxHistory, targetTokens: Math.floor(maxHistory / 2), keepTurns, toWire
   });
   if (cut != null) {
-    const before = rows.length;
     const retained = loadWindow(store, chatId, cut, false, scopeStart ?? 0);
     const bare = assess(retained, null);
     checkCapacity(bare.body, bare.input.estimatedTotal);
@@ -268,10 +265,9 @@ export async function runChat({
       ? { window_seq: cut, checkpoint_json: JSON.stringify({ summary, throughSeq: cut - 1, scopeStart, model: cfg.model }) }
       : { window_seq: cut, checkpoint_json: null });
     rows = candidate;
-    if (!assistant) emit({
+    if (!assistant && !summary) emit({
       type: EVENT.NOTICE,
-      text: `Context window full: the ${before - rows.length} oldest messages are no longer sent to the model (they stay in the transcript)`
-        + (summary ? ' and are summarised for it instead.' : '.')
+      text: 'Some earlier messages no longer fit in the model’s context. You can still read them here.'
     });
   }
 
@@ -285,13 +281,13 @@ export async function runChat({
   const systemParts = systemPartsFor({ cfg, tools, mcpServers, hub, summary: checkpoint()?.summary ?? null });
   cfg = withSystemParts(cfg, systemParts);
 
-  const { working, epochIndex } = wireHistory(rows, store.chats.byId(chatId)!.boundary_seq);
+  const { working, epochIndex } = wireHistory(rows, store.chats.byId(chatId)!.boundary_seq, cfg.images);
 
   // Whose turn this is, for MCP servers that keep data per user. Read from
   // the chat record, so it is the owner the route already authorised and not
   // anything the caller, the browser or the model could name.
   const userId = store.chats.get(chatId, ALL_USERS)?.user_id ?? null;
-  const tools_ = toolExecutor({ cfg, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, workspaceAll, roleApproval, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, searchAs, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
+  const tools_ = toolExecutor({ cfg, images, chatId, userId, store, hub, offered: tools.map((t) => t.function.name), policy: assistant?.policy ?? null, workspaceAll, roleApproval, screenshots: assistant ? assistant.screenshots : true, persona: assistant?.persona ?? null, searchAs, emit, unattended, approve, askUser, footer: (round) => budgetFooter(round, maxRounds) + openTasksNote(store.chats.listTasks(chatId)), hooks, signal });
   const saved: SavedRound[] = [];
   const remember = (round: SavedRound) => { saved.push(round); };
   const appended = await runAgentLoop<AssistantMessage, NewMessage>({
@@ -301,7 +297,7 @@ export async function runChat({
     runtime: {
       onEvent: emit,
       streamTurn: ({ messages, lastCall, pictures }) => streamTurn({
-        cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, plain: Boolean(assistant?.plain),
+        cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, sourceNote: images?.sourceNote, stubSwap, plain: Boolean(assistant?.plain),
         attributionContext: { systemParts, owner }, checkCapacity,
         onSaved: remember
       }),
@@ -333,7 +329,8 @@ export async function runChat({
   const draft = saved.at(-1);
   if (assistant?.replyPass && draft && !draft.assistant.tool_calls?.length && !signal?.aborted
       && needsReply(String(draft.assistant.content ?? ''), saved.some((x) => x.assistant.tool_calls?.length))) {
-    const replyRequest = [...repairToolHistory(load().map((r) => toWire(r))), { role: 'user' as const, content: replyInstruction(cfg.progressUpdates === true) }];
+    // Reloading stored rows here would substitute next turn’s stubs for full tool results.
+    const replyRequest: ChatMessage[] = [...working, { role: 'user', content: replyInstruction(cfg.progressUpdates === true) }];
     let announced = false;
     const reply = await streamTurn({
       cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages: replyRequest, lastCall: true, stubSwap, plain: assistant.plain,
@@ -409,14 +406,14 @@ function outputLimit(body: RequestBody): number | null {
   return limits.length ? Math.max(...limits) : null;
 }
 
-export function measureContext({ cfg, tools, mcpServers = null, hub, summary, rows, boundary, scale, chatId }: {
+export function measureContext({ cfg, tools, sourceNote, mcpServers = null, hub, summary, rows, boundary, scale, chatId }: {
   cfg: Config; tools: ToolDef[]; mcpServers?: string[] | null; hub: McpHub | null; summary: string | null; rows: MessageRow[];
-  boundary: number; scale: number; chatId?: string;
+  boundary: number; scale: number; chatId?: string; sourceNote?: string;
 }) {
   const systemParts = systemPartsFor({ cfg, tools, mcpServers, hub, summary });
-  const { working, epochIndex } = wireHistory(rows, boundary);
+  const { working, epochIndex } = wireHistory(rows, boundary, cfg.images);
   const requestCfg = withSystemParts(cfg, systemParts);
-  const plan = { turn: working, tools, lastCall: false, epochIndex, chatId };
+  const plan = { turn: working, tools, sourceNote, lastCall: false, epochIndex, chatId };
   const body = buildBody(requestCfg, plan, new Set());
   const empty = buildBody(requestCfg, { ...plan, turn: [] }, new Set());
   const attribution = { systemParts, owner: toolOwner(hub) };
@@ -426,23 +423,24 @@ export function measureContext({ cfg, tools, mcpServers = null, hub, summary, ro
   };
 }
 
-async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, stubSwap, attributionContext, onSaved, checkCapacity, plain = false }: {
+async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled, tools, epochIndex, messages, lastCall, pictures, sourceNote, stubSwap, attributionContext, onSaved, checkCapacity, plain = false }: {
   // plain: the assistant chat's, whose text never carries an em dash (noEmDash).
   plain?: boolean;
   cfg: Config; entryId: string | null; chatId: string; store: Store; emit: Emit; signal?: AbortSignal; disabled: Set<string>; tools: ToolDef[];
   epochIndex: number; messages: ChatMessage[]; lastCall: boolean; stubSwap: boolean;
   // The newest pictures tools made this run; the reply pass sends none, since it only writes text.
-  pictures?: Picture[];
+  pictures?: Picture[]; sourceNote?: string;
   checkCapacity: (body: RequestBody, estimated: number) => void;
   attributionContext: Parameters<typeof attributeRequest>[1]; onSaved?: (round: SavedRound) => void;
 }): Promise<AssistantMessage> {
   let input: InputEstimate | undefined;
   let prefix: PrefixFingerprint | undefined;
-  const request = () => post(cfg, { turn: messages, tools, lastCall, epochIndex, chatId, pictures,
+  const request = () => post(cfg, { turn: messages, tools, lastCall, epochIndex, chatId, pictures, sourceNote,
     onRequest: (body) => {
       input = attributeRequest(body, attributionContext);
       checkCapacity(body, input.estimatedTotal);
-      prefix = prefixFingerprint(body, lastChains.get(chatId));
+      // Only the system message and history persist across requests.
+      prefix = prefixFingerprint({ tools: body.tools, messages: body.messages.slice(0, messages.length + 1) }, lastChains.get(chatId));
       // Marks a break we chose (see swapsStubThisTurn), so Statistics doesn't
       // report it as a prefix bug.
       if (stubSwap && prefix.previous != null && prefix.matched < prefix.previous) prefix.stubSwap = true;
@@ -594,7 +592,7 @@ async function streamTurn({ cfg, entryId, chatId, store, emit, signal, disabled,
 
 /**
  * Summarises the rows a window move is about to drop, merged with the
- * previous checkpoint. Returns the summary, or null after a notice when it
+ * previous checkpoint. Returns the summary, or null when it
  * could not be made: the window then moves as it always has, dropping them
  * unsummarised, rather than failing the user's turn.
  */
@@ -618,7 +616,7 @@ async function summarizeDropped({ cfg, store, chatId, emit, signal, previous, dr
     return text;
   } catch (err) {
     if (signal?.aborted) throw err;
-    emit({ type: EVENT.NOTICE, text: `Could not summarise the earlier conversation (${err.message}); it is dropped without a summary.` });
+    log.warn('Could not summarise earlier messages: ' + err.message);
     return null;
   }
 }

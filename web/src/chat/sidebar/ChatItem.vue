@@ -13,6 +13,7 @@ import { useChats, type ChatRow } from '../../stores/chats.ts';
 import { useChat } from '../../stores/chat.ts';
 import Icon from '../../ui/Icon.vue';
 import Popover from '../../ui/Popover.vue';
+import ConfirmButton from '../../ui/ConfirmButton.vue';
 import { SEARCH_AS } from '../../../../shared/assistant.ts';
 
 const props = withDefaults(defineProps<{ chat: ChatRow, active: boolean, depth?: number }>(), { depth: 0 });
@@ -27,7 +28,6 @@ const pop = ref<InstanceType<typeof Popover>>();
 const editing = ref(false);
 const draft = ref('');
 const field = ref<HTMLInputElement>();
-const armed = ref(false);
 
 // A div with a click handler is unreachable without a mouse, so the row
 // carries the button contract itself: focusable, named, activated by key.
@@ -39,7 +39,6 @@ function onKey(e: KeyboardEvent) {
 
 function closeMenu(refocus = false) {
   menuOpen.value = false;
-  armed.value = false;
   if (refocus) menuBtn.value?.focus();
 }
 function onDocPointer(e: PointerEvent) {
@@ -99,7 +98,6 @@ async function toggleSearchable() {
 }
 
 async function remove() {
-  if (!armed.value) { armed.value = true; return; }
   closeMenu();
   const id = props.chat.id;
   try { await api.del<void>(`/api/chats/${id}`); } catch (err) { current.addError(`Could not delete the chat: ${err.message}`); return; }
@@ -138,9 +136,7 @@ async function remove() {
         <Icon :name="searchable ? 'check' : 'search'" /><span class="pop-name">Include in chat search</span>
       </button>
       <hr class="pop-sep">
-      <button type="button" class="pop-item pop-danger" role="menuitem" @click="remove">
-        <Icon :name="armed ? 'check' : 'trash'" /><span class="pop-name">{{ armed ? 'Click again to delete' : 'Delete' }}</span>
-      </button>
+      <ConfirmButton menu label="Delete" @confirm="remove" />
     </Popover>
   </div>
 </template>

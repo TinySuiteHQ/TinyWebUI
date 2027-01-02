@@ -91,7 +91,7 @@ const bars = computed(() => {
     const key = row.key === 'unknown' ? row.key : localKey(date);
     const bucket = buckets.get(key) ?? { first: row.key, last: row.key, amount: 0, priced: 0 };
     bucket.last = row.key;
-    bucket.amount += metric.value === 'tokens' ? row.input + row.output : metric.value === 'cost' ? row.cost ?? 0 : row.requests;
+    bucket.amount += metric.value === 'tokens' ? row.input + row.output + (row.unsplit ?? 0) : metric.value === 'cost' ? row.cost ?? 0 : row.requests;
     bucket.priced += row.priced;
     buckets.set(key, bucket);
   }
@@ -123,7 +123,7 @@ function selectRow(row: UsageBreakdown) {
     if (row.key !== 'unknown') dates(row.key, row.key);
     return;
   }
-  if (group.value === 'assistant' && row.label === 'Ordinary chats') {
+  if (group.value === 'assistant' && row.key === '') {
     remember();
     filters.value.activity = 'chat';
     filters.value.assistant = '';
@@ -197,7 +197,7 @@ const averages = computed(() => {
   return [
     { label: 'Cost per request', value: s.averageRoundCost == null ? null : money(s.averageRoundCost), hint: '' },
     { label: 'Cost per answer', value: s.averageAnswerCost == null ? null : money(s.averageAnswerCost), hint: 'All model requests of the answer, tool rounds included.' },
-    { label: 'Tokens per answer', value: s.averageAnswerTokens == null ? null : fmt(s.averageAnswerTokens), hint: 'All rounds of the answer.' },
+    { label: 'Tokens per answer', value: s.averageAnswerTokens == null ? null : fmt(s.averageAnswerTokens), hint: 'Chat rounds and reported image requests for the answer.' },
     { label: 'Requests per answer', value: s.averageRoundsPerAnswer == null ? null : s.averageRoundsPerAnswer.toFixed(1), hint: '' },
     { label: 'Saved by cache', value: c.saved == null ? null : `${money(c.saved)}${c.savedShare == null ? '' : ` (${pct(c.savedShare)})`}`,
       hint: 'Against what these requests would have cost with no cache. Where the provider does not report it, it is worked out from the input cost it charged at different cache ratios.' + (rates.value ? `\n\n${rates.value}` : '') }
@@ -281,7 +281,7 @@ const attribution = computed(() => {
         <div v-show="moreFilters" id="usageSecondaryFilters" class="usage-secondary-filters">
         <label>Model<select v-model="filters.model"><option value="">All models</option><option v-for="item in report?.choices.model" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
         <label>Provider<select v-model="filters.provider"><option value="*">All providers</option><option v-for="item in report?.choices.provider" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
-        <label>Request type<select v-model="filters.request"><option value="">All requests</option><option value="reply">Conversation replies</option><option value="title">Titles</option><option value="checkpoint">Conversation summaries</option></select></label>
+        <label>Request type<select v-model="filters.request"><option value="">All requests</option><option value="reply">Conversation replies</option><option value="title">Titles</option><option value="generate_image">Image generation</option><option value="edit_image">Image edits</option><option value="checkpoint">Conversation summaries</option></select></label>
         <label>Assistant<select v-model="filters.assistant"><option value="">All assistants</option><option v-for="item in report?.choices.assistant" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
         <label>Find conversation<input v-model="findConversation" type="search" placeholder="Search titles"></label>
         <label>Conversation<select v-model="filters.conversation"><option value="">All conversations</option><option v-for="item in conversations" :key="item.key" :value="item.key">{{ item.label }}</option></select></label>
@@ -298,6 +298,7 @@ const attribution = computed(() => {
           <div class="kpi"><div class="kpi-label">Input tokens</div><div class="kpi-value">{{ fmt(report.total.input) }}</div><div class="kpi-sub">{{ fmt(report.total.cached) }} cached</div></div>
           <div class="kpi"><div class="kpi-label">Output tokens</div><div class="kpi-value">{{ fmt(report.total.output) }}</div></div>
         </div>
+        <p v-if="report.total.unsplit" class="page-note">The chart includes {{ fmt(report.total.unsplit) }} more tokens reported without an input or output split.</p>
         <p class="page-note">Based on retained conversations and provider reports. A dash means cost was unavailable.</p>
         <section class="page-section">
           <div class="page-section-h"><h3>Usage over time</h3><label>Metric <select v-model="metric"><option value="tokens">Tokens</option><option value="cost">Cost</option><option value="requests">Requests</option></select></label></div>
@@ -318,7 +319,9 @@ const attribution = computed(() => {
                 <th v-for="key in (['requests', 'input', 'output', 'cost'] as const)" :key="key" class="num" :aria-sort="sort === key ? (ascending ? 'ascending' : 'descending') : undefined"><button type="button" @click="sortBy(key)">{{ key === 'cost' ? 'Cost' : key === 'input' ? 'Input' : key === 'output' ? 'Output' : 'Requests' }}</button></th>
               </tr></thead>
               <tbody><tr v-for="row in report.breakdown" :key="row.key">
-                <td><button type="button" class="crumb" :disabled="group === 'date' && row.key === 'unknown'" @click="selectRow(row)">{{ row.label }}</button></td>
+                <td><button type="button" class="crumb usage-title" :disabled="group === 'date' && row.key === 'unknown'" @click="selectRow(row)">{{ row.label }}</button>
+                  <span v-if="group === 'conversation' && row.activity === 'assistant'" class="chip assistant-tag">Assistant</span>
+                </td>
                 <td class="num">{{ fmt(row.requests) }}</td><td class="num">{{ fmt(row.input) }}</td><td class="num">{{ fmt(row.output) }}</td>
                 <td class="num" :title="row.priced < row.requests ? row.priced + ' of ' + row.requests + ' priced' : undefined">{{ money(row.cost) }}{{ row.priced && row.priced < row.requests ? '*' : '' }}</td>
               </tr></tbody>
@@ -326,13 +329,31 @@ const attribution = computed(() => {
           </div>
           <div v-if="report.breakdownCount > 25" class="page-toolbar">
             <button type="button" :disabled="!page" @click="page--">Previous</button>
-            <span>{{ page * 25 + 1 }}?{{ Math.min((page + 1) * 25, report.breakdownCount) }} of {{ report.breakdownCount }}</span>
+            <span>{{ page * 25 + 1 }}–{{ Math.min((page + 1) * 25, report.breakdownCount) }} of {{ report.breakdownCount }}</span>
             <button type="button" :disabled="(page + 1) * 25 >= report.breakdownCount" @click="page++">Next</button>
           </div>
         </section>
+        <section v-if="report.images || report.total.imageInput || report.total.imageOutput" class="page-section image-usage">
+          <h3>Images</h3>
+          <p class="page-note">Image requests include text and pictures. Image-only counts are shown when the provider reports them.</p>
+          <dl class="kv">
+            <template v-if="report.images">
+              <dt>Image request tokens</dt><dd>{{ report.images.reported ? fmt(report.images.input + report.images.output + (report.images.unsplit ?? 0)) : '—' }}</dd>
+              <dt>Image request input</dt><dd>{{ report.images.hasInput ? fmt(report.images.input) : '—' }}</dd>
+              <dt>Image request output</dt><dd>{{ report.images.hasOutput ? fmt(report.images.output) : '—' }}</dd>
+              <template v-if="report.images.unsplit"><dt>Unsplit tokens</dt><dd>{{ fmt(report.images.unsplit) }}</dd></template>
+            </template>
+            <template v-if="report.total.imageInput"><dt>Image input tokens</dt><dd>{{ fmt(report.total.imageInput) }}</dd></template>
+            <template v-if="report.total.imageOutput"><dt>Image output tokens</dt><dd>{{ fmt(report.total.imageOutput) }}</dd></template>
+          </dl>
+          <template v-if="report.images">
+          <p>{{ fmt(report.images.reported) }} of {{ fmt(report.images.requests) }} requests reported tokens · {{ fmt(report.images.failed) }} failed · {{ fmt(report.images.canceled) }} canceled</p>
+          <p>{{ money(report.images.cost) }} reported · {{ fmt(report.images.priced) }} of {{ fmt(report.images.requests) }} priced</p>
+          </template>
+        </section>
         <details v-if="report.background.requests" class="page-section page-details">
           <summary><h3>Background requests</h3></summary>
-          <p>{{ fmt(report.background.requests) }} requests for titles and conversation summaries ? {{ money(report.background.cost) }} reported</p>
+          <p>{{ fmt(report.background.requests) }} requests for titles and conversation summaries · {{ money(report.background.cost) }} reported</p>
         </details>
       <details v-if="stats?.rounds" class="page-section page-details">
         <summary><h3>Tool calls</h3></summary>
@@ -406,3 +427,9 @@ const attribution = computed(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.usage-title { text-align: left; overflow-wrap: anywhere; max-width: 100%; }
+.data-table td:first-child { min-width: 10rem; }
+.assistant-tag { display: inline-block; margin-inline-start: .4rem; white-space: nowrap; }
+</style>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EditImage from './EditImage.vue';
 /**
  * A question the person asked: a bubble, with its attachments. One that is in
  * the store (it has a seq) can be copied, edited, asked again, forked or
@@ -113,9 +114,13 @@ function onKey(e: KeyboardEvent) {
       </button>
     </div>
     <div v-if="!editing && item.images.length" class="msg-images">
-      <button v-for="(img, i) in item.images" :key="i" type="button" class="msg-image-btn" :title="`Open ${img.filename || 'image'}`" @click="view('image', i)">
-        <img class="msg-image-thumb" :src="src(img)" :alt="img.filename || 'attached image'">
-      </button>
+      <div v-for="(img, i) in item.images" :key="i" class="picture-actions">
+        <button type="button" class="msg-image-btn" :title="`Open ${img.filename || 'image'}`" @click="view('image', i)">
+          <img class="msg-image-thumb" :src="src(img)" :alt="img.filename || 'attached image'">
+        </button>
+        <small v-if="img.referenceOnly">Editing only</small>
+        <EditImage :src="src(img)" :name="img.filename || 'image'" />
+      </div>
     </div>
     <time v-if="messenger && item.at && !editing" class="msg-time" :datetime="new Date(item.at).toISOString()" :title="full(item.at)">{{ clock(item.at) }}</time>
     <form v-if="editing" class="composer composer-inline" @submit.prevent="save" @dragover.prevent @dragenter.prevent

@@ -51,7 +51,7 @@ function localAccount(body: Body): { error: string } | { error?: undefined; emai
   return { email, password };
 }
 
-export function authRoutes({ config, modelFor, multiUser, source, store, version }: Pick<RouteDeps, 'config' | 'modelFor' | 'multiUser' | 'source' | 'store' | 'version'>, setupCodeRequired = () => false): Route[] {
+export function authRoutes({ config, modelFor, multiUser, source, store, version, runs }: Pick<RouteDeps, 'runs' | 'config' | 'modelFor' | 'multiUser' | 'source' | 'store' | 'version'>, setupCodeRequired = () => false): Route[] {
   const loginFailures = new Map<string, { first: number; count: number }>();
   let sweptAt = 0;
   function reserveLogin(keys: string[]) {
@@ -119,7 +119,7 @@ export function authRoutes({ config, modelFor, multiUser, source, store, version
         model,
         modelLabel: signedIn ? labelFor(cfg, model!) : null,
         // What the admin left on for this model; both default to on.
-        modelImages: signedIn ? takesImages(findEntry(cfg, model)) : false,
+        modelImages: signedIn ? takesImages(findEntry(cfg, (chat && runs.assistantOf(chat.id)?.model) || model)) : false,
         modelTools: signedIn ? usesTools(findEntry(cfg, model)) : false,
         // The levels this model lets a person pick, and its default; null when it leaves thinking to the provider.
         thinking: signedIn ? thinkingView(findEntry(cfg, model)?.thinking) : null,

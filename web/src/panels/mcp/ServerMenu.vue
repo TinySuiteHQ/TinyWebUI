@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** One server's "…" menu on the MCP page. Everything in it is for everyone here, never for one chat. */
 import Icon from '../../ui/Icon.vue';
+import ConfirmButton from '../../ui/ConfirmButton.vue';
 import Popover from '../../ui/Popover.vue';
 import { useMenu } from '../../ui/use_menu.ts';
 
@@ -22,7 +23,8 @@ function pick(run: () => void) { open.value = false; run(); }
       <template v-if="!locked">
         <button type="button" class="pop-item" role="menuitem" @click="pick(() => emit('toggle', !off()))"><Icon :name="off() ? 'check' : 'stop'" />{{ off() ? 'Enable' : 'Disable' }} for everyone</button>
         <hr class="pop-sep">
-        <button type="button" class="pop-item pop-danger" role="menuitem" @click="pick(() => emit('remove'))"><Icon name="trash" />Remove server</button>
+        <ConfirmButton menu label="Remove server" verb="remove" @confirm="pick(() => emit('remove'))"
+                       hint="Its entry in the config file is deleted, with any credentials in it, and its tools are gone for everyone. To keep the entry, disable it instead." />
       </template>
     </Popover>
   </div>

@@ -12,12 +12,8 @@
  *   'all'     ask before every call
  *   'off'     never ask
  *
- * Built-in tools (expand_context, read_document, manage_automation) are the
- * harness's own and always run; everything here applies to MCP tools. The one
- * exception is a built-in that edits the MCP servers themselves (manage_mcp):
- * it is gated, and asks before any call that changes something. A call that
- * would change what an assistant may read or who may read it (manage_assistant)
- * asks every time, even once the tool was set to "always allow".
+ * Built-ins declare their own gates. Automation deletion and changes to
+ * assistant access ask every time, even under "always allow".
  *
  * Per-tool overrides win over the mode: `confirmTools` always asks,
  * `autoApproveTools` never does.

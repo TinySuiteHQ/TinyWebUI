@@ -449,7 +449,7 @@ export const useChat = defineStore('chat', () => {
     replyTo.value = null;
     addUser(m, message, null,
       staged.filter((s) => !s.isImage).map((s) => ({ id: `${UPLOADING}${s.key}`, filename: stagedName(s), char_len: 0 })),
-      staged.flatMap((s) => (s.isImage && s.normalized ? [{ filename: s.file?.name, mime: s.normalized.mime, dataBase64: s.normalized.data }] : [])),
+      staged.flatMap((s) => (s.isImage && s.normalized ? [{ filename: s.file?.name, referenceOnly: s.referenceOnly, mime: s.normalized.mime, dataBase64: s.normalized.data }] : [])),
       { reply, at: Date.now() });
     const shown = m.items[m.items.length - 1];
     const takeBack = () => { const at = m.items.indexOf(shown); if (at >= 0) m.items.splice(at, 1); };
@@ -775,7 +775,7 @@ export const useChat = defineStore('chat', () => {
         return await rewind({
           ...a.payload,
           documentIds: [...(payload.documentIds || []), ...added.docs.map((d) => d.id)],
-          images: [...(payload.images || []), ...added.images.map((i) => ({ mime: i.mime, data: i.dataBase64 }))]
+          images: [...(payload.images || []), ...added.images.map((i) => ({ mime: i.mime, data: i.dataBase64, referenceOnly: i.referenceOnly }))]
         });
       }
       if (a.kind === 'retry') return await rewind(a.payload);

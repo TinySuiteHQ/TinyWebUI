@@ -59,6 +59,11 @@ export function toWire(row: WireRow): ChatMessage {
   const msg = base(row);
   if (row.reasoning) msg.reasoning = row.reasoning;
   msg.content = row.role === 'tool' ? (row.stub_text ?? row.content) : (row.content ?? null);
+  if (msg.images?.some(i => i.referenceOnly === true)) {
+    const refs = msg.images.flatMap((i,n) => i.referenceOnly === true ? [n+1] : []);
+    msg.content = (msg.content ?? '') + '\n[Editing only, upload numbers ' + refs.join(', ') + '. You cannot see these images. For this message’s edits, call edit_image with a prompt only. The server attaches the selected images in order.]';
+    msg.images = msg.images.filter(i => i.referenceOnly !== true);
+  }
   // An epoch took these images off the wire. The note is a pure function of
   // the row, so every rebuild sends the same bytes.
   if (row.images_dropped && msg.images?.length) {

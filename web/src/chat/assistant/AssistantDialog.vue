@@ -18,6 +18,7 @@ import {
 import type { AssistantDetailReply, AssistantMemoryReply, AssistantToolsReply } from '../../../../shared/api.ts';
 import Modal from '../../ui/Modal.vue';
 import { APPROVAL_WORDS, MCP_WORDS, MEMORY_WORDS, REPLIES } from './assistant_options.ts';
+import ImageModelChoice from './ImageModelChoice.vue';
 import AssistantModel from './AssistantModel.vue';
 import AssistantTools from './AssistantTools.vue';
 import PersonaAvatar from './PersonaAvatar.vue';
@@ -43,7 +44,7 @@ const editable = computed(() => !!defaults.value && (!original.value || original
 
 type Tri = 'default' | 'on' | 'off';
 const form = reactive({
-  name: '', description: '', prompt: '', model: '', modelSettings: {} as AssistantModelSettings,
+  name: '', description: '', prompt: '', model: '', imageModel: undefined as string | null | undefined, modelSettings: {} as AssistantModelSettings,
   kind: 'emoji' as AvatarKind, emoji: '🤖', image: '', color: 'blue' as AvatarColor,
   toolsAll: null as boolean | null, picked: new Set<string>(),
   approval: 'default' as ApprovalPreset | 'default', memory: 'default' as MemoryMode | 'default',
@@ -104,6 +105,7 @@ function fill(d: AssistantDef) {
   form.description = d.description ?? '';
   form.prompt = d.prompt ?? '';
   form.model = d.model ?? '';
+  form.imageModel = d.imageModel;
   form.modelSettings = { ...d.modelSettings };
   const a = d.avatar ?? { kind: 'emoji', emoji: '🤖' };
   form.kind = a.kind; form.color = a.color ?? 'slate'; form.emoji = a.emoji ?? '🤖';
@@ -129,6 +131,7 @@ function toDef(): AssistantDef {
   if (form.description.trim()) d.description = form.description.trim();
   if (form.prompt.trim()) d.prompt = form.prompt;
   if (form.model) d.model = form.model;
+  if (form.imageModel !== undefined) d.imageModel = form.imageModel;
   if (Object.keys(form.modelSettings).length) d.modelSettings = { ...form.modelSettings };
   if (form.toolsAll !== null) d.tools = form.toolsAll ? null : [...form.picked];
   if (form.approval !== 'default') d.approval = form.approval;
@@ -148,7 +151,7 @@ function toDef(): AssistantDef {
 function patchOf(before: AssistantDef, after: AssistantDef): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof AssistantDef>;
-  for (const k of keys) if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out[k] = after[k] === undefined ? (k === 'tools' || k === 'checkIn' ? 'inherit' : null) : after[k];
+  for (const k of keys) if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) out[k] = after[k] === undefined ? (k === 'tools' || k === 'checkIn' || k === 'imageModel' ? 'inherit' : null) : after[k];
   return out;
 }
 
@@ -232,6 +235,8 @@ const memoryBusy = ref(false);
 const viewing = ref(false);
 /** Its memories go with it, or stay: asked only when it has some, and never answered for the person. */
 const fate = ref<'delete' | 'keep' | null>(null);
+/** The person's own conversation with it goes too. Off, it stays as an ordinary chat. */
+const threadToo = ref(false);
 /** How many it has, null when a server could not say. */
 const remembered = computed(() => (memories.value ?? []).reduce<number | null>((sum, s) => (sum === null || s.count === null ? null : sum + s.count), 0));
 const memoryViews = computed(() => (memories.value ?? []).flatMap((s) => s.views.filter((v) => v.kind === 'table').map((view) => ({ server: s.name, view }))));
@@ -253,7 +258,7 @@ async function remove() {
   if (!original.value) return;
   if (!armed.value) { await readMemories(); armed.value = true; return; }
   saving.value = true;
-  try { await assistants.remove(original.value.id, { memories: fate.value === 'delete' }); emit('close'); }
+  try { await assistants.remove(original.value.id, { memories: fate.value === 'delete', thread: threadToo.value }); emit('close'); }
   catch (err) { error.value = err.message; }
   saving.value = false;
 }
@@ -335,6 +340,8 @@ async function exportIt() {
         </section>
 
         <AssistantModel v-model:model="form.model" v-model:settings="form.modelSettings" :catalog="defaults?.catalog ?? []" :inherited="defaults?.inherited" />
+        <ImageModelChoice id="assistantImage" v-model="form.imageModel" :choices="defaults.imageModels"
+          :inherited="defaults.defaults.imageModel === undefined ? defaults.defaultImageModel : defaults.defaults.imageModel" />
         <AssistantTools v-model:all="form.toolsAll" v-model:picked="form.picked" :tools="tools" :loaded="toolsRead" :inherited="defaults?.defaults.tools" />
         <details class="assistant-section">
           <summary>Tool approvals <span class="meta">{{ approvalLabel(currentApproval) }}</span></summary>
@@ -418,9 +425,13 @@ async function exportIt() {
           <label class="choice"><input v-model="fate" type="radio" value="keep"><span><b>Keep them</b><small>They stay on the memory server, but no page here shows them and nothing uses them.</small></span></label>
         </div>
       </div>
+      <div v-if="armed && original?.chatId" class="field">
+        <p class="field-hint">{{ threadToo ? 'Your conversation with it goes too.' : 'Your conversation with it stays, in Chats.' }}</p>
+        <label class="choice"><input v-model="threadToo" type="checkbox"><span><b>Delete the conversation too</b><small>{{ original.shared ? 'Only yours: everyone else keeps theirs. ' : '' }}This can't be undone.</small></span></label>
+      </div>
       <p v-if="error" class="organize-error" role="alert">{{ error }}</p>
       <div class="dialog-actions">
-        <button v-if="original?.deletable" type="button" class="danger" :disabled="saving || memoryBusy || (armed && remembered !== 0 && !fate)" @click="remove">{{ armed ? 'Delete it' : 'Delete' }}</button>
+        <button v-if="original?.deletable" type="button" class="danger" :disabled="saving || memoryBusy || (armed && remembered !== 0 && !fate)" @click="remove">{{ armed ? 'Click again to delete' : 'Delete' }}</button>
         <button v-if="original" type="button" class="quiet" title="Save it as a file, to keep or to create again elsewhere" @click="exportIt">Export</button>
         <button type="button" @click="modal?.requestClose()">{{ editable ? 'Cancel' : 'Close' }}</button>
         <button v-if="editable" type="submit" class="primary" :disabled="saving || loading">{{ id ? 'Save' : 'Create' }}</button>
