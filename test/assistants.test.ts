@@ -115,12 +115,12 @@ test('an assistant is offered only the tools it names; the harness\'s own always
 
 test('approval presets decide over the workspace, and leave the built-ins to the harness', () => {
   const hub = { isLocal: (n: string) => !n.includes('__'), isReadOnly: (n: string) => n.endsWith('read') };
-  assert.equal(approvalPolicy('workspace', hub), null);
-  const writes = approvalPolicy('ask-writes', hub)!;
+  assert.equal(approvalPolicy('workspace', hub, 'own')('mail__send', {}), null);
+  const writes = approvalPolicy('ask-writes', hub, 'shared')!;
   assert.deepEqual([writes('mail__read', {}), writes('mail__send', {}), writes('manage_mcp', {})], ['auto', 'ask', null]);
-  const all = approvalPolicy('ask-all', hub)!;
+  const all = approvalPolicy('ask-all', hub, 'shared')!;
   assert.deepEqual([all('mail__read', {}), all('manage_tasks', {})], ['ask', null]);
-  const never = approvalPolicy('never', hub)!;
+  const never = approvalPolicy('never', hub, 'shared')!;
   assert.deepEqual([never('mail__send', {}), never('manage_mcp', {})], ['auto', null], 'manage_mcp still asks: the harness decides');
 });
 

@@ -21,9 +21,9 @@ test('no mcp.json, with sign-in: TinySearch and TinyContext served per person by
   assert.deepEqual(Object.keys(servers).sort(), ['tinycontext', 'tinysearch']);
   const { tinysearch, tinycontext } = servers;
   assert.equal(tinysearch.command, 'uvx');
-  assert.ok(tinysearch.args.includes('tinysuite-search[server]>=0.7.5'), 'the first release with scroll, hover, back and forward');
+  assert.ok(tinysearch.args.includes('tinysuite-search[server]>=0.7.7'), 'the first release whose lookups are marked read-only');
   assert.equal(tinycontext.command, 'uvx');
-  assert.ok(tinycontext.args.includes('tinysuite-context[server]>=0.5.4'));
+  assert.ok(tinycontext.args.includes('tinysuite-context[server]>=0.5.6'));
   assert.deepEqual(valid(servers), []);
   // Each in its own multi-user mode, every call proven with a proxy token.
   assert.deepEqual(tinycontext.identity, { header: 'X-TinyContext-User-Id' });
@@ -115,13 +115,14 @@ test('the bundled servers\' stateless read tools run alongside each other', () =
   assert.equal(bundledParallelTools(uvxFrom('tinysearch-fork[server]')).size, 0, 'a different package does not');
 });
 
-test('the hub runs them in parallel, still asks before each, and forgets them with the server', async () => {
+test('running in parallel does not skip approval, the server\'s read-only mark does, and both go with the server', async () => {
   const spec = { command: 'uvx', args: ['--python', '3.12', '--from', 'tinysuite-search[server]', 'tinysearch'] };
   const hub = new McpHub({ tinysearch: spec });
   const client = {
     listTools: async () => ({ tools: [
       { name: 'search', inputSchema: { type: 'object' } },
       { name: 'scrape_urls', inputSchema: { type: 'object' } },
+      { name: 'get_current_datetime', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
       { name: 'browser_act', inputSchema: { type: 'object' } }
     ] })
   };
@@ -134,6 +135,7 @@ test('the hub runs them in parallel, still asks before each, and forgets them wi
   for (const name of ['tinysearch__search', 'tinysearch__scrape_urls']) {
     assert.equal(approvalFor({ toolApproval: 'writes' }, hub, name, {}), 'ask', `${name} still waits for approval`);
   }
+  assert.equal(approvalFor({ toolApproval: 'writes' }, hub, 'tinysearch__get_current_datetime', {}), 'auto');
   assert.equal(hub.isIdempotent('tinysearch__search'), false, 'search results can change');
   assert.equal(hub.executionMode('tinysearch__browser_act'), 'sequential');
 
@@ -149,7 +151,7 @@ const uvx = (from) => ({ command: 'uvx', args: ['--python', '3.12', '--from', fr
 test('an older bundled floor is raised at launch, and screenshots and site icons are on', () => {
   const old = { command: 'uvx', args: ['--python', '3.12', '--from', 'tinysuite-search[server]>=0.6.8', 'tinysearch'], env: { TINYSEARCH_MANAGEMENT: 'on' } };
   const now = withCurrentFloor(old);
-  assert.equal(fromOf(now), 'tinysuite-search[server]>=0.7.5');
+  assert.equal(fromOf(now), 'tinysuite-search[server]>=0.7.7');
   assert.equal(now.env.TINYSEARCH_BROWSER_SCREENSHOTS, 'on');
   assert.equal(now.env.TINYSEARCH_SITE_ICONS, 'on');
   assert.equal(now.env.TINYSEARCH_MANAGEMENT, 'on');
@@ -158,20 +160,20 @@ test('an older bundled floor is raised at launch, and screenshots and site icons
   assert.equal(old.env.TINYSEARCH_BROWSER_SCREENSHOTS, undefined);
   // Release numbers compare as numbers, and TinyContext's own floor applies to it.
   assert.equal(fromOf(withCurrentFloor(uvx('tinysuite-context[server]>=0.5.10'))), 'tinysuite-context[server]>=0.5.10');
-  assert.equal(fromOf(withCurrentFloor(uvx('tinysuite-context[server]>=0.5.3'))), 'tinysuite-context[server]>=0.5.4');
+  assert.equal(fromOf(withCurrentFloor(uvx('tinysuite-context[server]>=0.5.3'))), 'tinysuite-context[server]>=0.5.6');
 });
 
 test('a chosen pin, a newer floor and a set screenshots value are kept', () => {
   for (const from of ['tinysuite-search[server]==0.6.8', 'tinysuite-search[server]>=0.6,<0.7', 'tinysuite-search[server]>=0.9.0', 'tinysuite-search[server]~=0.7']) {
     assert.equal(fromOf(withCurrentFloor(uvx(from))), from, from);
   }
-  const off = { ...uvx('tinysuite-search[server]>=0.7.5'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'off' } };
+  const off = { ...uvx('tinysuite-search[server]>=0.7.7'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'off' } };
   assert.equal(withCurrentFloor(off).env.TINYSEARCH_BROWSER_SCREENSHOTS, 'off');
   assert.equal(withCurrentFloor(off).env.TINYSEARCH_SITE_ICONS, 'on', 'each is its own choice');
   // Not bundled: returned untouched, the same object.
   const other = { command: 'npx', args: ['-y', 'tinysuite-search'] };
   assert.equal(withCurrentFloor(other), other);
   // Already current with both set: nothing to change, the same object.
-  const current = { ...uvx('tinysuite-search[server]>=0.7.5'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'on', TINYSEARCH_SITE_ICONS: 'off' } };
+  const current = { ...uvx('tinysuite-search[server]>=0.7.7'), env: { TINYSEARCH_BROWSER_SCREENSHOTS: 'on', TINYSEARCH_SITE_ICONS: 'off' } };
   assert.equal(withCurrentFloor(current), current);
 });

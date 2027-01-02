@@ -30,7 +30,7 @@ export function addMemory(server, store) {
     const offset = Number(query.get('offset') || 0), limit = Number(query.get('limit') || 50);
     return text(uri, { rows: all.slice(offset, offset + limit).map(([id, content]) => ({ id, content })), total: all.length, hasMore: offset + limit < all.length });
   });
-  server.registerTool('save_memory', { inputSchema: { content: z.string() } }, async ({ content }, extra) => {
+  server.registerTool('save_memory', { annotations: { destructiveHint: false }, inputSchema: { content: z.string() } }, async ({ content }, extra) => {
     const s = store(extra);
     s.write([...s.read(), [`m${process.pid}-${next++}`, content]]);
     return say('saved');

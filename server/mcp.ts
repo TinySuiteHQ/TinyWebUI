@@ -258,6 +258,7 @@ export class McpHub {
   routes: Map<string, { server: string; tool: string }>;
   locals: Map<string, ToolHandler>;
   idempotent: Set<string>;
+  additive: Set<string>;
   readOnly: Map<string, Flag>;
   gated: Map<string, Flag>;
   asksAlways: Map<string, (args: ToolArgs) => boolean>;
@@ -322,6 +323,8 @@ export class McpHub {
     // default policy: name -> true, or a function of the call's arguments.
     // Same opt-in rule -- silence means "may write".
     this.readOnly = new Map();
+    // MCP tools that declare they only add, never change or remove.
+    this.additive = new Set();
     // Local tools that change the deployment itself and so ask every time,
     // unlike the other built-ins: name -> true, or a function of the arguments.
     this.gated = new Map();
@@ -425,7 +428,7 @@ export class McpHub {
     this.errors = this.errors.filter((e) => !e.startsWith(`${name}: `));
     const gone = new Set([...this.routes].filter(([, route]) => route.server === name).map(([flat]) => flat));
     this.tools = this.tools.filter((t) => !gone.has(t.function.name));
-    for (const flat of gone) { this.routes.delete(flat); this.readOnly.delete(flat); this.idempotent.delete(flat); this.modes.delete(flat); }
+    for (const flat of gone) { this.routes.delete(flat); this.readOnly.delete(flat); this.idempotent.delete(flat); this.additive.delete(flat); this.modes.delete(flat); }
     for (const [opening, server] of this.opening) if (server === name) quietClose(Promise.resolve(opening));
     for (const entry of pool?.values() ?? []) quietClose(entry.client);
     try { await client?.close(); } catch { /* already gone */ }
@@ -504,6 +507,7 @@ export class McpHub {
       this.routes.set(flat, { server: name, tool: t.name });
       if (parallel.has(t.name)) this.modes.set(flat, 'parallel');
       if (t.annotations?.readOnlyHint) this.readOnly.set(flat, true);
+      if (t.annotations?.destructiveHint === false) this.additive.add(flat);
       // Both hints, not just readOnly: a read-only tool can still return
       // something new each time (a clock, a browser snapshot, a queue).
       if (t.annotations?.readOnlyHint && t.annotations?.idempotentHint) this.idempotent.add(flat);
@@ -1020,6 +1024,18 @@ export class McpHub {
   isReadOnly(flatName: string, args?: ToolArgs): boolean {
     const v = this.readOnly.get(flatName);
     return typeof v === 'function' ? Boolean(v(args || {})) : Boolean(v);
+  }
+
+  /** True for a memory server's tool that only adds: saving a memory. */
+  savesMemory(flatName: string): boolean {
+    const server = this.serverOf(flatName);
+    return server !== null && this.isMemory(server) && this.additive.has(flatName);
+  }
+
+  /** True for a memory server's tool, where an assistant with memory of its own reaches only that. */
+  keepsMemoryApart(flatName: string): boolean {
+    const server = this.serverOf(flatName);
+    return server !== null && this.isMemory(server) && this.keepsApart(server);
   }
 
   readOnlyLabel(flatName: string): boolean | 'partly' {

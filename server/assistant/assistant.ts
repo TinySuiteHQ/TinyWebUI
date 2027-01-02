@@ -198,11 +198,19 @@ export function toolAllowed(list: string[] | null, name: string, serverOf: (name
  * An approval preset as a rule over the workspace's: 'ask' or 'auto' decides,
  * null defers to the workspace. A built-in tool always defers: whether it
  * asks is the harness's (approval.ts), so manage_mcp still asks under 'never'.
+ *
+ * Under 'workspace' remembering does not wait: any assistant may save a memory,
+ * and one with memory of its own may change and delete there too, since its
+ * connection reaches nothing else. Shared memories are the person's, so
+ * changing those goes by the workspace. What an admin set to ask still asks
+ * (mandatoryApproval, checked first).
  */
-export function approvalPolicy(preset: ApprovalPreset, hub: ToolFacts): ((name: string, args: ToolArgs) => 'ask' | 'auto' | null) | null {
-  if (preset === 'workspace') return null;
+export function approvalPolicy(preset: ApprovalPreset, hub: ToolFacts, memory: MemoryMode): (name: string, args: ToolArgs) => 'ask' | 'auto' | null {
   return (name, args) => {
     if (hub.isLocal?.(name)) return null;
+    if (preset === 'workspace') {
+      return hub.savesMemory?.(name) || (memory === 'own' && hub.keepsMemoryApart?.(name)) ? 'auto' : null;
+    }
     if (preset === 'never') return 'auto';
     if (preset === 'ask-all') return 'ask';
     return hub.isReadOnly?.(name, args) ? 'auto' : 'ask';
