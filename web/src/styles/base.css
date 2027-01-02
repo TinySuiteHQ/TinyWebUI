@@ -370,6 +370,7 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height:
 .gate-who:empty { display:none; }
 .gate-actions { display:flex; gap:.5rem; justify-content:center; margin-top:.75rem; }
 .login-rule { margin-top:-.35rem; color:var(--muted); font-size:var(--fs-meta); }
+.login-rule code { overflow-wrap:anywhere; }
 .login-optional { color:var(--muted); font-weight:400; }
 #loginNote { resize:vertical; min-height:4.5rem; }
 .login-switch { margin:.25rem 0 0; text-align:center; color:var(--muted); font-size:var(--fs-meta); }

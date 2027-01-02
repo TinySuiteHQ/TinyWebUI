@@ -99,7 +99,7 @@ With Docker, run the image from [Docker Hub](https://hub.docker.com/r/marcellm01
 docker run -d --name tinywebui -p 127.0.0.1:7777:7777 -v tinywebui-data:/data marcellm01/tinywebui
 ```
 
-Get the first administrator’s setup code with `docker exec tinywebui node bin/tinywebui.ts users setup-code` and enter it on the setup screen.
+Then open the setup link in `docker logs tinywebui` and choose an email address and password. The link carries the setup code the first administrator needs; `docker exec tinywebui node bin/tinywebui.ts users setup-code` prints the code on its own. For a scripted install, set the code yourself in `TINYWEBUI_SETUP_CODE` (16 characters or more), or set it to `off` to need none, which makes whoever opens the page first the administrator.
 
 This publishes port 7777 on the host's loopback interface only. Keep the data volume: it contains the accounts, conversations and local password hashes.
 

@@ -28,12 +28,21 @@ rather than filing a public issue.
 
 A fresh local-account installation that listens beyond loopback or has
 configured trusted proxies requires an administrator setup code. This includes
-Docker, where the process listens on all container interfaces. Retrieve the
-code from the server with `tinywebui users setup-code`, or run
-`docker compose exec tinywebui node bin/tinywebui.ts users setup-code` in the
-bundled Compose deployment. Enter it on the setup screen. The server stores
-the code beside the database with owner-only permissions and removes it
-after setup. Keep access to that file and the container console private.
+Docker, where the process listens on all container interfaces. The server logs
+a setup link that carries the code, so `docker logs tinywebui` (or
+`docker compose logs tinywebui`) is enough to start. `tinywebui users setup-code`
+prints the code on its own, in a container through `docker exec`. The code sits
+after the `#` of the link, which browsers never send to a server.
+
+The server stores the code beside the database with owner-only permissions and
+removes it after setup, when the link in the log stops working too. Until then,
+keep the log, that file and the container console private: anyone who can read
+them can become the administrator.
+
+`TINYWEBUI_SETUP_CODE` presets the code for scripted installs (16 to 128
+letters, digits, `-` or `_`); a preset code is never logged or written to disk.
+Set to `off`, setup needs no code, and the first person to open the page becomes
+the administrator. Use that only where nobody else can reach the server yet.
 
 When configuring trusted proxies, ensure the edge proxy supplies accurate
 client addresses in `X-Forwarded-For`. TinyWebUI ignores forwarded addresses
